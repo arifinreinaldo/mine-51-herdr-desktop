@@ -16,7 +16,6 @@ A `// shortcut:` comment marks a deliberate simplification. The text states the 
 | `src/git/diffParse.ts:9` | combined conflict diffs (`@@@`) render as meta rows | parse them |
 | `src/links.ts:47` | file-path links: `C:\` paths without spaces, one row, ASCII columns; `open_local_path` opens only allowlisted document and media types | quoted and spaced paths, wrapped rows |
 | `src/keyboard/doubleShift.ts:3` | fixed 400 ms window | make it a setting |
-| `src-tauri/src/flutter.rs:359` | only the `app` module is checked | read `settings.gradle` includes |
 | `src-tauri/src/git.rs:309` | `kill_on_drop` ends git but not hook grandchildren | job object |
 | `src-tauri/src/git.rs:310` | a timeout kill can leave `.git/index.lock` | report the lock path |
 | `src-tauri/src/git.rs:496` | a staged rename shows only the new path's diff | pass `orig_path` |

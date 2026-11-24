@@ -2,6 +2,9 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-11-24 - drop stale flutter marker
+- Removed the `flutter.rs:359` marker row from `shortcut-markers.md` and the link in `areas/flutter-android.md`. Commit d3afbbda made module detection generic, so the marker is gone.
+
 ## 2026-11-24 - platform edge 6/6: mirror tracker
 - The Windows mirror tracker (`run`, `resize`, `apply`, `build_window`, `find_scrcpy_window`) moved to `mirror_tools_win32.rs`. `mirror_tools.rs` re-exports `run`. Page: `areas/flutter-android.md`.
 
