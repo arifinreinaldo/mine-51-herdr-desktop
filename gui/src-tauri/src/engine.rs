@@ -23,15 +23,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as AsyncCommand;
 
-/// Windows process creation flags (`std::os::windows::process::CommandExt`),
-/// matching herdr's own daemon (`src/platform/windows.rs:1374`, spec §3.3).
-#[cfg(windows)]
-mod creation_flags {
-    pub const DETACHED_PROCESS: u32 = 0x0000_0008;
-    pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-}
+use crate::platform::{BIN_BASE_ENV, HERDR_EXE_NAME};
 
 // ---------------------------------------------------------------------
 // §3.1 locate
@@ -51,26 +43,12 @@ pub enum EngineStatus {
 /// Linux: `~/.local/bin` (`distribution/install.sh`); `base` is `$HOME`.
 pub fn visible_bin_dir_from(base: Option<&str>) -> PathBuf {
     let base = base.map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    #[cfg(windows)]
-    return base.join("Programs").join("Herdr").join("bin");
-    #[cfg(not(windows))]
-    return base.join(".local").join("bin");
+    crate::platform::herdr_bin_dir(&base)
 }
-
-/// The environment variable `visible_bin_dir_from`'s `base` comes from.
-#[cfg(windows)]
-const BIN_BASE_ENV: &str = "LOCALAPPDATA";
-#[cfg(not(windows))]
-const BIN_BASE_ENV: &str = "HOME";
 
 pub fn visible_bin_dir() -> PathBuf {
     visible_bin_dir_from(std::env::var(BIN_BASE_ENV).ok().as_deref())
 }
-
-#[cfg(windows)]
-const HERDR_EXE_NAME: &str = "herdr.exe";
-#[cfg(not(windows))]
-const HERDR_EXE_NAME: &str = "herdr";
 
 /// The candidate binary paths in resolution order (spec §3.1): `HERDR_BIN`,
 /// then the visible junction, then every `PATH` directory. Pure function of
@@ -98,16 +76,12 @@ pub fn candidate_paths_from(
 }
 
 pub fn candidate_paths() -> Vec<PathBuf> {
-    #[allow(unused_mut)] // only the non-Windows branch below mutates it
     let mut candidates = candidate_paths_from(
         std::env::var("HERDR_BIN").ok().as_deref(),
         std::env::var(BIN_BASE_ENV).ok().as_deref(),
         std::env::var("PATH").ok().as_deref(),
     );
-    // A Finder-launched .app gets only `/usr/bin:/bin:/usr/sbin:/sbin`, so
-    // the Homebrew prefixes (Apple Silicon, then Intel) are tried explicitly.
-    #[cfg(not(windows))]
-    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+    for dir in crate::platform::HERDR_EXTRA_DIRS {
         candidates.push(PathBuf::from(dir).join(HERDR_EXE_NAME));
     }
     candidates
@@ -142,14 +116,7 @@ fn is_semverish(s: &str) -> bool {
             .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
 }
 
-pub(crate) fn apply_no_window(cmd: &mut AsyncCommand) {
-    // `tokio::process::Command::creation_flags` is a native inherent method
-    // on Windows (it forwards to `std::process::Command`'s own), so no
-    // `CommandExt` import is needed here.
-    #[cfg(windows)]
-    cmd.creation_flags(creation_flags::CREATE_NO_WINDOW);
-    let _ = cmd; // no-op on non-Windows
-}
+pub(crate) use crate::platform::apply_no_window;
 
 async fn run_version_probe(path: &Path) -> Result<String, String> {
     let mut cmd = AsyncCommand::new(path);
@@ -262,19 +229,7 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
 /// line to `on_line` as it arrives, and keeping the last 20 lines for the
 /// error message on a non-zero exit.
 pub async fn run_install(on_line: impl FnMut(&str)) -> Result<(), InstallError> {
-    #[cfg(windows)]
-    let cmd = {
-        let mut cmd = AsyncCommand::new(powershell_exe_path());
-        cmd.args(herdr_install_args());
-        cmd
-    };
-    // The one-liner `README.herdr.md` documents for macOS and Linux.
-    #[cfg(not(windows))]
-    let cmd = {
-        let mut cmd = AsyncCommand::new("sh");
-        cmd.args(["-c", "curl -fsSL https://herdr.dev/install.sh | sh"]);
-        cmd
-    };
+    let cmd = crate::platform::herdr_install_command();
     run_install_command(cmd, on_line, INSTALL_TIMEOUT).await
 }
 
@@ -371,12 +326,7 @@ async fn run_install_command(
 pub fn spawn_with_breakaway_fallback<T>(
     mut spawn: impl FnMut(u32) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
-    #[cfg(windows)]
-    let primary = creation_flags::DETACHED_PROCESS
-        | creation_flags::CREATE_NEW_PROCESS_GROUP
-        | creation_flags::CREATE_BREAKAWAY_FROM_JOB;
-    #[cfg(not(windows))]
-    let primary = 0u32;
+    let primary = crate::platform::SERVER_SPAWN_FLAGS;
 
     match spawn(primary) {
         Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -384,11 +334,7 @@ pub fn spawn_with_breakaway_fallback<T>(
                 "spawning the herdr server with CREATE_BREAKAWAY_FROM_JOB was denied; \
                  retrying without it (the server may not outlive this job)"
             );
-            #[cfg(windows)]
-            let fallback =
-                creation_flags::DETACHED_PROCESS | creation_flags::CREATE_NEW_PROCESS_GROUP;
-            #[cfg(not(windows))]
-            let fallback = 0u32;
+            let fallback = crate::platform::SERVER_SPAWN_FALLBACK_FLAGS;
             spawn(fallback)
         }
         other => other,
@@ -407,19 +353,7 @@ pub fn spawn_server(bin: &Path) -> std::io::Result<u32> {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(flags);
-        }
-        // Its own process group, so closing the app (or its terminal)
-        // does not signal the server.
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        let _ = flags;
+        crate::platform::detach_server(&mut cmd, flags);
         cmd.spawn().map(|child| child.id())
     })
 }
@@ -733,35 +667,11 @@ pub async fn node_version() -> Option<String> {
     run_fixed_version_command(AsyncCommand::new("node")).await
 }
 
-/// Finding #7 "gemini detection": npm installs the Gemini CLI as a
-/// `gemini.cmd` shell shim, not a real `gemini.exe`. `CreateProcess`
-/// resolves an unqualified name by assuming a literal `.exe` extension (the
-/// same rule `Command::new("gemini")` follows), so it never finds the
-/// `.cmd` shim -- typing `gemini --version` at a prompt only works because
-/// `cmd.exe` itself does its own `PATH`/`PATHEXT` search first. Routing
-/// this one probe through `cmd.exe /d /c` (no autorun scripts, `/c` exits
-/// after the command) reproduces exactly that search. `node_version` above
-/// needs none of this, because `node.exe` genuinely exists.
-fn gemini_version_command() -> AsyncCommand {
-    #[cfg(windows)]
-    {
-        let mut cmd = AsyncCommand::new("cmd.exe");
-        cmd.args(["/d", "/c", "gemini", "--version"]);
-        cmd
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = AsyncCommand::new("gemini");
-        cmd.arg("--version");
-        cmd
-    }
-}
-
 /// Wizard step 2's Gemini card detection (spec §4.2: "Gemini is not a
 /// herdr target... the GUI detects it with a fixed `gemini --version`").
 #[tauri::command]
 pub async fn gemini_version() -> Option<String> {
-    run_fixed_version_command(gemini_version_command()).await
+    run_fixed_version_command(crate::platform::gemini_version_command()).await
 }
 
 /// `herdr menu ▸ Start at Login` (spec §3.3): HKCU Run, via
@@ -1157,7 +1067,7 @@ mod tests {
                 "the retry must use different flags"
             );
             assert_eq!(
-                flags_seen[1] & creation_flags::CREATE_BREAKAWAY_FROM_JOB,
+                flags_seen[1] & crate::platform::creation_flags::CREATE_BREAKAWAY_FROM_JOB,
                 0,
                 "the retry must drop CREATE_BREAKAWAY_FROM_JOB"
             );
@@ -1428,14 +1338,14 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn gemini_version_command_runs_gemini_directly_off_windows() {
-        let cmd = gemini_version_command();
+        let cmd = crate::platform::gemini_version_command();
         assert_eq!(cmd.as_std().get_program(), std::ffi::OsStr::new("gemini"));
     }
 
     #[cfg(windows)]
     #[test]
     fn gemini_version_command_runs_through_cmd_exe_with_the_exact_expected_args() {
-        let cmd = gemini_version_command();
+        let cmd = crate::platform::gemini_version_command();
         let std_cmd = cmd.as_std();
         assert_eq!(std_cmd.get_program(), std::ffi::OsStr::new("cmd.exe"));
         let args: Vec<&std::ffi::OsStr> = std_cmd.get_args().collect();

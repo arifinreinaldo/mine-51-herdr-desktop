@@ -88,24 +88,6 @@ impl From<std::io::Error> for ConnError {
     }
 }
 
-/// Resolves `path` into the `interprocess` local-socket name used to
-/// connect, matching herdr's own `src/ipc.rs::connect_local_stream`
-/// cfg-gating (Windows named pipes vs. Unix filesystem sockets).
-fn local_socket_name(path: &Path) -> io::Result<interprocess::local_socket::Name<'static>> {
-    #[cfg(windows)]
-    {
-        use interprocess::local_socket::{GenericNamespaced, ToNsName};
-        path.to_string_lossy()
-            .to_string()
-            .to_ns_name::<GenericNamespaced>()
-    }
-    #[cfg(unix)]
-    {
-        use interprocess::local_socket::{GenericFilePath, ToFsName};
-        path.to_path_buf().to_fs_name::<GenericFilePath>()
-    }
-}
-
 /// Writes one `ClientMessage` frame: `[u32 LE length][bincode payload]`
 /// (spec §1 "Framing"), over any async writer.
 async fn write_frame_async<W: AsyncWrite + Unpin>(
@@ -264,7 +246,7 @@ impl Connection {
         socket_path: &Path,
         hello: &EndpointClientHello,
     ) -> Result<(RecvHalf, SendHalf, EndpointServerWelcome), ConnError> {
-        let name = local_socket_name(socket_path)?;
+        let name = crate::platform::local_socket_name(socket_path)?;
         let stream = LocalSocketStream::connect(name).await?;
         let (mut recv, mut send) = stream.split();
 

@@ -16,16 +16,16 @@
 4. `<config_dir>/herdr-client.sock`.
 
 ## Connection
-- `Connection::connect` opens the socket and does the handshake (`src-tauri/src/conn.rs:233`, `src-tauri/src/conn.rs:263`).
-- One reader task reads all frames. It routes endpoint replies by `request_id` (`src-tauri/src/conn.rs:305`).
+- `Connection::connect` opens the socket and does the handshake (`src-tauri/src/conn.rs:215`, `src-tauri/src/conn.rs:245`).
+- One reader task reads all frames. It routes endpoint replies by `request_id` (`src-tauri/src/conn.rs:287`).
 - `initial_hello` builds the hello message (`src-tauri/src/dispatch.rs:38`).
 - `run_reconnect_loop` reconnects every 2 s (`src-tauri/src/dispatch.rs:83`, `src-tauri/src/dispatch.rs:29`).
 - `commands::api` sends one method and waits 5 s (`src-tauri/src/commands.rs:260-272`).
 - A rejected surface patch triggers a same-size resize to resync (`src-tauri/src/dispatch.rs:340`).
 
 ## Server process
-- `engine.rs` finds the herdr binary with `locate_herdr` (`src-tauri/src/engine.rs:175`).
-- `engine.rs` installs herdr on request and starts the server (`src-tauri/src/engine.rs:642`, `src-tauri/src/engine.rs:659`).
+- `engine.rs` finds the herdr binary with `locate_herdr` (`src-tauri/src/engine.rs:142`).
+- `engine.rs` installs herdr on request and starts the server (`src-tauri/src/engine.rs:576`, `src-tauri/src/engine.rs:593`).
 
 ## Edges
 - A change to a copied wire type breaks the bincode layout. Re-check against the herdr source first.

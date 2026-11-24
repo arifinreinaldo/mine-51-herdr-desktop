@@ -14,15 +14,15 @@ A `// shortcut:` comment marks a deliberate simplification. The text states the 
 | `src/files/highlight.ts:3` | lexical only; PHP heredoc and regex literals can mis-color | none stated (spec section 8.4) |
 | `src/files/fuzzy.ts:75` | first keystroke and non-append edits rank every path (appends reuse survivors; `quickOpen.ts` debounces 30 ms) | worker or index if 50,000 files lag |
 | `src/git/diffParse.ts:9` | combined conflict diffs (`@@@`) render as meta rows | parse them |
-| `src/links.ts:46` | file-path links: `C:\` paths without spaces, one row, ASCII columns; `open_local_path` opens only allowlisted document and media types | quoted and spaced paths, wrapped rows |
+| `src/links.ts:47` | file-path links: `C:\` paths without spaces, one row, ASCII columns; `open_local_path` opens only allowlisted document and media types | quoted and spaced paths, wrapped rows |
 | `src/keyboard/doubleShift.ts:3` | fixed 400 ms window | make it a setting |
 | `src-tauri/src/flutter.rs:359` | only the `app` module is checked | read `settings.gradle` includes |
 | `src-tauri/src/git.rs:309` | `kill_on_drop` ends git but not hook grandchildren | job object |
 | `src-tauri/src/git.rs:310` | a timeout kill can leave `.git/index.lock` | report the lock path |
 | `src-tauri/src/git.rs:496` | a staged rename shows only the new path's diff | pass `orig_path` |
 | `src-tauri/src/git.rs:505` | one global lock for stage, unstage, commit | per-repo locks |
-| `src-tauri/src/mirror_tools.rs:298` | an install longer than 5 min loses the pin; the strip shrinks and hides behind other apps until the end event | renew the pin while the install runs |
-| `src-tauri/src/mirror_tools.rs:434` | the log text of scrcpy 4.1 is not a contract | read the adb child process of scrcpy instead (parent pid + `-s <id> install -r <apk>` command line) |
+| `src-tauri/src/mirror_tools.rs:294` | an install longer than 5 min loses the pin; the strip shrinks and hides behind other apps until the end event | renew the pin while the install runs |
+| `src-tauri/src/mirror_tools.rs:430` | the log text of scrcpy 4.1 is not a contract | read the adb child process of scrcpy instead (parent pid + `-s <id> install -r <apk>` command line) |
 | `src-tauri/src/android_db.rs:29` | at most 200 open files in one `head` argv | batches |
 | `src-tauri/src/android_db.rs:79` | names with spaces or non-ASCII are rejected | quote for the device `sh` |
 | `src-tauri/src/android_db.rs:204` | backups are never pruned | keep-last-N |

@@ -10,7 +10,7 @@ The status bar shows Claude plan usage and the context use of the focused pane. 
 - `src/ui/statusbar.ts` - `appendUsageBlock`, `appendUsageRow`, `openUsagePopover`, `renderUsageStatusItem`.
 - `src/appStatusBar.ts` - `renderUsageBarNow`, `wireUsageRefresh`.
 - `src-tauri/src/statusline.rs` - the only code that writes `~/.claude/settings.json` (lines 1-5). `classify_command`, `install_tap`, `undo_tap`. Commands: `statusline_status`, `statusline_install`, `statusline_undo`.
-- `src-tauri/resources/statusline/herdr-usage.ps1` and `herdr-usage.sh` - tap scripts. Windows embeds the `.ps1`, other systems the `.sh` (`statusline.rs`).
+- `src-tauri/resources/statusline/herdr-usage.ps1` and `herdr-usage.sh` - tap scripts. Windows embeds the `.ps1`, other systems the `.sh` (`TAP_SCRIPT` in `platform_win32.rs` and `platform_macos.rs`).
 - `src/wizard/stepUsage.ts` - `renderUsageStep`, the setup step in the first-run wizard. It holds the `Update tap` button.
 - `statusline.rs` also holds `TAP_VERSION_MARKER` and `installed_script_outdated`.
 - Test: `scripts/test-statusline.ps1`, `tests/unit/usage.test.ts`, `tests/unit/usagePopover.test.ts`, `tests/unit/ui/statusbar.test.ts`.

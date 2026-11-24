@@ -2,6 +2,24 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-11-24 - platform edge 6/6: mirror tracker
+- The Windows mirror tracker (`run`, `resize`, `apply`, `build_window`, `find_scrcpy_window`) moved to `mirror_tools_win32.rs`. `mirror_tools.rs` re-exports `run`. Page: `areas/flutter-android.md`.
+
+## 2026-11-24 - platform edge 5/6: process facts
+- Spawn flags, `apply_no_window`, `detach_server`, the herdr exe name and folders, the install and Gemini commands and `kill_process_tree` live in `crate::platform`. `engine.rs` re-exports `apply_no_window`. Pages: `protocol.md`, `areas/flutter-android.md`.
+
+## 2026-11-24 - platform edge 4/6: paths and gates
+- `config_base`, `app_data_base`, `log_dir`, the prevent-default plugin, the local socket name and both path gates live in `crate::platform`. `settings.rs` and `lib.rs` keep the temp-dir fallback. Pages: `settings.md`, `protocol.md`, `areas/macos-port.md`.
+
+## 2026-11-24 - platform edge 3/6: platform module
+- New `crate::platform` (`platform_win32.rs`, `platform_macos.rs`, mounted in `lib.rs`). Both files declare the same `pub` signatures. The tap script, its file name and `tap_command` live there. Pages: `conventions.md`, `code_map.md`, `areas/usage-statusline.md`, `areas/macos-port.md`.
+
+## 2026-11-24 - platform edge 2/6: browser args
+- `main_browser_args` and its callers in `android_db.rs` and `device_explorer.rs` have no `#[cfg(windows)]` now. Tauri 2.11.6 accepts `additional_browser_args` on every OS and applies it only on Windows.
+
+## 2026-11-24 - platform edge 1/6: link modifier
+- `isLinkModifier` moved from `src/links.ts` to `src/shortcuts.ts`, the TS platform edge. `links.ts` no longer imports `IS_MAC`. Pages: `areas/macos-port.md`, `shortcut-markers.md`.
+
 ## 2026-11-23 - Option+Arrow on macOS
 - Option+Left/Right switch tabs and Option+Up/Down switch workspaces on macOS, as on Windows. Option+Arrow no longer sends the shell word-jump. Page: `areas/keyboard.md`.
 

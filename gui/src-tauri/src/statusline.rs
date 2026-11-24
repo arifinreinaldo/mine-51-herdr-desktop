@@ -10,15 +10,6 @@ use serde_json::Value;
 
 use crate::commands::ApiError;
 
-/// The tap script, embedded at compile time from the same file the NSIS
-/// bundle also ships under `resources/statusline/*` (spec §2.1) -- so
-/// installing the tap needs no `AppHandle`/resource-path resolution at
-/// runtime, only the bytes that are already part of this binary.
-#[cfg(windows)]
-const TAP_SCRIPT: &[u8] = include_bytes!("../resources/statusline/herdr-usage.ps1");
-#[cfg(not(windows))]
-const TAP_SCRIPT: &[u8] = include_bytes!("../resources/statusline/herdr-usage.sh");
-
 /// The POSIX tap, installed in the shared-settings case on every OS (Claude
 /// Code runs statusLine commands through Git Bash on Windows).
 const SH_SCRIPT: &[u8] = include_bytes!("../resources/statusline/herdr-usage.sh");
@@ -99,10 +90,7 @@ pub fn statusline_dir() -> PathBuf {
 }
 
 pub fn tap_script_path() -> PathBuf {
-    #[cfg(windows)]
-    return statusline_dir().join("herdr-usage.ps1");
-    #[cfg(not(windows))]
-    return statusline_dir().join("herdr-usage.sh");
+    statusline_dir().join(crate::platform::TAP_SCRIPT_NAME)
 }
 
 pub fn chain_sidecar_path() -> PathBuf {
@@ -169,12 +157,7 @@ pub fn extract_statusline_command(value: &Value) -> Option<&str> {
 /// split into multiple arguments.
 pub fn statusline_command_value(tap_script_path: &Path) -> Value {
     let forward_slash_path = tap_script_path.to_string_lossy().replace('\\', "/");
-    #[cfg(windows)]
-    let command = format!(
-        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{forward_slash_path}\""
-    );
-    #[cfg(not(windows))]
-    let command = format!("sh \"{forward_slash_path}\"");
+    let command = crate::platform::tap_command(&forward_slash_path);
     serde_json::json!({ "type": "command", "command": command })
 }
 
@@ -612,7 +595,7 @@ pub struct StatuslineInstallWire {
 pub async fn statusline_install() -> Result<StatuslineInstallWire, ApiError> {
     let settings_path = settings_json_path();
     let shared = is_shared_settings(&settings_path);
-    install_tap(&settings_path, TAP_SCRIPT)
+    install_tap(&settings_path, crate::platform::TAP_SCRIPT)
         .map(|report| StatuslineInstallWire {
             backup_path: report.backup_path.map(|p| p.to_string_lossy().into_owned()),
             chained: report.chained,

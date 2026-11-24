@@ -885,7 +885,7 @@ pub fn check_recording_path(path: &Path, dir: &Path) -> Result<(), ApiError> {
     // Pure checks first: nothing touches the file system (a UNC or device
     // path could reach the network) until the path looks like ours.
     if !path.is_absolute()
-        || !has_disk_prefix(path)
+        || !crate::platform::has_disk_prefix(path)
         || path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -904,26 +904,6 @@ pub fn check_recording_path(path: &Path, dir: &Path) -> Result<(), ApiError> {
     match (parent, want) {
         (Some(a), Some(b)) if a == b => Ok(()),
         _ => Err(bad()),
-    }
-}
-
-/// True when the path starts with a drive letter (`C:\` or `\\?\C:\`). Other
-/// prefixes (UNC, device paths) are refused. Always true off Windows, where a
-/// path has no prefix.
-fn has_disk_prefix(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        matches!(
-            path.components().next(),
-            Some(Component::Prefix(p))
-                if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        true
     }
 }
 
@@ -1451,9 +1431,9 @@ mod tests {
         let dir = temp_dir("prefix");
         std::fs::write(dir.join(name), b"x").unwrap();
         // A plain drive path and its verbatim form pass.
-        assert!(has_disk_prefix(&dir.join(name)));
+        assert!(crate::platform::has_disk_prefix(&dir.join(name)));
         let verbatim = std::fs::canonicalize(dir.join(name)).unwrap();
-        assert!(has_disk_prefix(&verbatim));
+        assert!(crate::platform::has_disk_prefix(&verbatim));
         assert!(check_recording_path(&verbatim, &dir).is_ok());
         // UNC and device paths are refused before any file system call.
         for p in [
@@ -1463,7 +1443,7 @@ mod tests {
         ] {
             let err = check_recording_path(Path::new(&p), &dir).unwrap_err();
             assert_eq!(err.code, "bad_path", "{p}");
-            assert!(!has_disk_prefix(Path::new(&p)), "{p}");
+            assert!(!crate::platform::has_disk_prefix(Path::new(&p)), "{p}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

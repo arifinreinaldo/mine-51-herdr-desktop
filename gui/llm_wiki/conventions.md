@@ -16,9 +16,9 @@
 
 ## Comments
 - A `// shortcut:` comment marks a deliberate simplification with a ceiling. See [[shortcut-markers]].
-- Platform code: gate with `#[cfg(windows)]` (`src-tauri/src/lib.rs:19-24`).
+- Platform code: add the item to `platform_win32.rs` and `platform_macos.rs` with one signature (`crate::platform`, mounted in `src-tauri/src/lib.rs`).
 
 ## Gotchas
 - Windows is the primary platform. macOS is in progress ([[macos-port]]).
-- The data folder keeps the old name `herdr-gui` on purpose (`src-tauri/src/settings.rs:133`; `PRODUCT.md:28`).
+- The data folder keeps the old name `herdr-gui` on purpose (`src-tauri/src/settings.rs:122`; `PRODUCT.md:28`).
 - `mirror.rs` is the terminal grid mirror. `mirror_tools.rs` is the scrcpy tools window. Do not mix them (`src-tauri/src/mirror_tools.rs:3`).

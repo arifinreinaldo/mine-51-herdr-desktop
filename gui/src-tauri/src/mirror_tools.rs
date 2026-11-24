@@ -11,10 +11,6 @@ use std::time::{Duration, Instant};
 
 use crate::commands::ApiError;
 use crate::flutter::api_error;
-#[cfg(windows)]
-use crate::mirror_tools_win32;
-#[cfg(windows)]
-use crate::record::StopCause;
 
 pub const TRACK_INTERVAL: Duration = Duration::from_millis(100);
 pub const FIND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -459,7 +455,6 @@ pub fn follow_scrcpy_log(
 /// The main window's `additional_browser_args`. All webviews share one
 /// WebView2 environment and user data folder, and a webview built with other
 /// browser arguments fails to create.
-#[cfg(windows)]
 pub(crate) fn main_browser_args(app: &tauri::AppHandle) -> Option<String> {
     app.config()
         .app
@@ -469,210 +464,10 @@ pub(crate) fn main_browser_args(app: &tauri::AppHandle) -> Option<String> {
         .and_then(|w| w.additional_browser_args.clone())
 }
 
-/// Builds the hidden tools window. Call it from a task, never from a
-/// synchronous command on the main thread (that deadlocks on Windows).
-#[cfg(windows)]
-fn build_window(
-    app: &tauri::AppHandle,
-    label: &str,
-    device_id: &str,
-    device_name: &str,
-) -> tauri::Result<tauri::WebviewWindow> {
-    let url = tools_url(device_id, device_name);
-    let mut builder =
-        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
-            .title("Cowbell mirror tools")
-            // Logical px; the tracker sets the real size at once.
-            .inner_size(STRIP_WIDTH, STRIP_HEIGHT)
-            .decorations(false)
-            // `true` draws a 1 px white border on an undecorated window.
-            .shadow(false)
-            .resizable(false)
-            .skip_taskbar(true)
-            // Topmost is set by `SetWindowPos` only.
-            .always_on_top(false)
-            .focused(false)
-            .visible(false)
-            .zoom_hotkeys_enabled(false)
-            .background_color(tauri::window::Color(0x1f, 0x1f, 0x1f, 0xff));
-    if let Some(args) = main_browser_args(app) {
-        builder = builder.additional_browser_args(&args);
-    }
-    builder.build()
-}
-
-#[cfg(windows)]
-enum Tick {
-    Continue,
-    Stop,
-}
-
-/// One placement step, shared by the tracker and `mirror_tools_resize`:
-/// snapshot scrcpy, dock, decide visibility, place when it changed, and tell
-/// the page when the dock side flipped. `last` `None` forces a placement.
-#[cfg(windows)]
-fn apply(
-    app: &tauri::AppHandle,
-    label: &str,
-    tools_hwnd: isize,
-    last: &mut Option<mirror_tools_win32::Placement>,
-) -> Tick {
-    use tauri::{Emitter, Manager};
-
-    let state = app.state::<MirrorToolsState>();
-    let Some(entry) = state.get(label) else {
-        return Tick::Stop;
-    };
-    let Some(snap) = mirror_tools_win32::snapshot(entry.scrcpy_hwnd) else {
-        return Tick::Stop;
-    };
-    // An open Screenshot or Record panel is never forced on top of another app.
-    let pinned = !entry.expanded && entry.pinned(Instant::now());
-    let size = fit_height_to(
-        tools_size(entry.expanded, pinned, snap.scale, snap.work_area),
-        snap.frame,
-        entry.expanded,
-        snap.scale,
-    );
-    let gap = (DOCK_GAP * snap.scale).round() as i32;
-    let dock = dock_position(snap.frame, size, snap.work_area, gap);
-    let visible = tools_visible(
-        VisibilityInput {
-            scrcpy_exists: true,
-            scrcpy_minimized: snap.minimized,
-            ready: entry.ready,
-            fits: dock.is_some(),
-            foreground: mirror_tools_win32::foreground(entry.scrcpy_hwnd, tools_hwnd),
-            pinned,
-        },
-        last.is_some_and(|p| p.visible),
-    );
-    let placement = match dock {
-        // A hidden window keeps the default position, so a moving scrcpy
-        // does not repeat the hide.
-        Some(d) if visible => mirror_tools_win32::Placement {
-            visible: true,
-            x: d.x,
-            y: d.y,
-            width: size.width,
-            height: size.height,
-        },
-        _ => mirror_tools_win32::Placement::default(),
-    };
-    // Place only on a change: the idle cost stays near zero. One more case:
-    // moving the window to a monitor with another DPI makes tao resize it
-    // (`WM_DPICHANGED`), so its real size no longer matches `last`. Place
-    // again; the second `SetWindowPos` lands on the same monitor and sticks.
-    // The 2 px slack keeps a rounding difference from re-placing every tick.
-    let resized_by_dpi = placement.visible
-        && last.is_some_and(|p| p.visible)
-        && mirror_tools_win32::window_size(tools_hwnd).is_some_and(|(w, h)| {
-            (w - placement.width).abs() > 2 || (h - placement.height).abs() > 2
-        });
-    if *last != Some(placement) || resized_by_dpi {
-        mirror_tools_win32::place(tools_hwnd, placement);
-        *last = Some(placement);
-    }
-    if let Some(d) = dock {
-        if d.side != entry.side {
-            state.update(label, |e| e.side = d.side);
-            let _ = app.emit_to(label, "mirror-tools-side", d.side);
-        }
-    }
-    Tick::Continue
-}
-
-/// Waits for the scrcpy window to appear, up to `FIND_TIMEOUT`. `None` when
-/// it never shows or scrcpy exits first.
-#[cfg(windows)]
-async fn find_scrcpy_window(child: &mut tokio::process::Child, device_id: &str) -> Option<isize> {
-    let pid = child.id()?;
-    let title = scrcpy_window_title(device_id);
-    let deadline = tokio::time::Instant::now() + FIND_TIMEOUT;
-    loop {
-        if let Some(hwnd) = mirror_tools_win32::find_window(&title, pid) {
-            return Some(hwnd);
-        }
-        if tokio::time::Instant::now() >= deadline || !matches!(child.try_wait(), Ok(None)) {
-            return None;
-        }
-        tokio::time::sleep(TRACK_INTERVAL).await;
-    }
-}
-
-/// Owns the tools window for one scrcpy: find the scrcpy window, build the
-/// tools window, follow it until either side closes. Spawned by
-/// `android_mirror`. A failure only logs: scrcpy itself works.
-#[cfg(windows)]
-pub async fn run(
-    app: tauri::AppHandle,
-    mut child: tokio::process::Child,
-    device_id: String,
-    device_name: String,
-) {
-    use tauri::Manager;
-
-    let state = app.state::<MirrorToolsState>();
-    let label = tools_label(&device_id);
-    if !state.claim(&label) {
-        tracing::info!("mirror tools window already open for {device_id}");
-        return;
-    }
-    let Some(scrcpy_hwnd) = find_scrcpy_window(&mut child, &device_id).await else {
-        tracing::warn!("scrcpy window not found for {device_id}");
-        state.release(&label);
-        return;
-    };
-    state.update(&label, |e| e.scrcpy_hwnd = scrcpy_hwnd);
-    let window = match build_window(&app, &label, &device_id, &device_name) {
-        Ok(window) => window,
-        Err(err) => {
-            tracing::warn!("mirror tools window failed for {device_id}: {err}");
-            state.release(&label);
-            return;
-        }
-    };
-    let tools_hwnd = match window.hwnd() {
-        Ok(hwnd) => Some(hwnd.0 as isize),
-        Err(err) => {
-            tracing::warn!("mirror tools window has no hwnd: {err}");
-            None
-        }
-    };
-    // Why the tracker stopped, for the recorder that may be running.
-    let mut cause = StopCause::MirrorClosed;
-    if let Some(tools_hwnd) = tools_hwnd {
-        // Once, while the window is still hidden (see the function's note).
-        mirror_tools_win32::make_tool_window(tools_hwnd);
-        let mut last = None;
-        loop {
-            tokio::select! {
-                _ = child.wait() => break,
-                _ = tokio::time::sleep(TRACK_INTERVAL) => {}
-            }
-            // The user closed the tools window.
-            if app.get_webview_window(&label).is_none() {
-                cause = StopCause::ToolsClosed;
-                break;
-            }
-            if let Tick::Stop = apply(&app, &label, tools_hwnd, &mut last) {
-                break;
-            }
-        }
-    }
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.destroy();
-    }
-    // After the window is gone, so a finalize of up to 5 s never leaves a
-    // frozen strip on screen; the recorder does not need the window. Before
-    // `release`, so a mirror re-opened during the stop does not get
-    // `already_recording`.
-    crate::record::stop_for_device(&app, &device_id, cause).await;
-    state.release(&label);
-}
-
 #[cfg(target_os = "macos")]
 pub use crate::mirror_tools_macos::run;
+#[cfg(windows)]
+pub use crate::mirror_tools_win32::run;
 
 /// Not Windows or macOS: no tools window. Dropping `child` does not kill
 /// scrcpy (`kill_on_drop` is off by default).
@@ -714,45 +509,7 @@ pub async fn mirror_tools_resize(
     }
     #[cfg(windows)]
     {
-        use tauri::Manager;
-
-        let snap = mirror_tools_win32::snapshot(entry.scrcpy_hwnd)
-            .ok_or_else(|| api_error("mirror_closed", "The mirror window is closed"))?;
-        let pinned = !expanded && entry.pinned(Instant::now());
-        let size = fit_height_to(
-            tools_size(expanded, pinned, snap.scale, snap.work_area),
-            snap.frame,
-            expanded,
-            snap.scale,
-        );
-        let gap = (DOCK_GAP * snap.scale).round() as i32;
-        let dock = dock_position(snap.frame, size, snap.work_area, gap);
-        // No room: leave `expanded` as it is.
-        if expanded && dock.is_none() {
-            return Err(api_error(
-                "no_room",
-                "No room next to the mirror for the preview",
-            ));
-        }
-        let updated = state
-            .update(&label, |e| {
-                e.expanded = expanded;
-                e.ready = true;
-            })
-            .ok_or_else(|| {
-                api_error(
-                    "not_mirror_tools",
-                    "This window is not a mirror tools window",
-                )
-            })?;
-        let tools_hwnd = window
-            .hwnd()
-            .map_err(|err| api_error("window_failed", err.to_string()))?
-            .0 as isize;
-        // Post the resize now. `SWP_ASYNCWINDOWPOS` applies it a moment later,
-        // so the page may render once into the old size before it lands.
-        apply(window.app_handle(), &label, tools_hwnd, &mut None);
-        Ok(dock.map_or(updated.side, |d| d.side))
+        crate::mirror_tools_win32::resize(&window, &state, entry, expanded)
     }
 }
 

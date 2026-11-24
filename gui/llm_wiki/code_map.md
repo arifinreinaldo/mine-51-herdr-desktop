@@ -7,6 +7,7 @@
 | `src-tauri/src/lib.rs`, `main.rs` | app start, command registry | [[architecture]] |
 | `src-tauri/src/commands.rs`, `dispatch.rs`, `conn.rs`, `socket.rs`, `mirror.rs`, `surface_encode.rs`, `crates/herdr-wire/` | herdr link, grid mirror | [[protocol]] |
 | `src-tauri/src/engine.rs` | find, install, start herdr | [[protocol]] |
+| `src-tauri/src/platform_win32.rs`, `platform_macos.rs` | per-OS facts, one signature set | [[macos-port]] |
 | `src/keyboard/`, `src/shortcuts.ts`, `src/input/keymap.ts`, `src/appMenuBar.ts` | key routing, shortcuts | [[keyboard]] |
 | `src/colors.ts`, `src/render/`, `src/themes/`, `src/appLookups.ts`, `src-tauri/src/theme_import.rs` | canvas, colors, themes | [[render-themes]] |
 | `src/ui/sidebar.ts`, `tabs.ts`, `menus.ts`, `titlebar.ts`, `src/appSidebarPanel.ts`, `src/appTabStrip.ts`, `src/workspace/`, `src/notifications/`, `src-tauri/src/window_chrome.rs`, `notify.rs` | chrome, workspaces | [[workspace-ui]] |

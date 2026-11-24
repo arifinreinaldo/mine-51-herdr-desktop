@@ -942,7 +942,6 @@ pub async fn android_db_window(
             .min_inner_size(640.0, 400.0)
             .background_color(tauri::window::Color(0x1f, 0x1f, 0x1f, 0xff));
     // One WebView2 environment for all webviews: other browser args fail to create (mirror_tools.rs).
-    #[cfg(windows)]
     let builder = match mirror_tools::main_browser_args(&app) {
         Some(args) => builder.additional_browser_args(&args),
         None => builder,

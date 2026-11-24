@@ -70,24 +70,6 @@ pub fn is_valid_device_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
 }
 
-/// Windows only: `kill_on_drop` kills `flutter.bat`'s `cmd.exe` but not the
-/// `dart.exe` grandchild, which keeps flutter's startup lock. `taskkill /T`
-/// ends the whole tree; its result is ignored. Elsewhere `kill_on_drop`
-/// is enough.
-async fn kill_process_tree(pid: Option<u32>) {
-    #[cfg(windows)]
-    if let Some(pid) = pid {
-        let mut kill = AsyncCommand::new("taskkill");
-        kill.args(["/T", "/F", "/PID", &pid.to_string()]);
-        kill.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        apply_no_window(&mut kill);
-        let _ = kill.status().await;
-    }
-    let _ = pid; // no-op on non-Windows
-}
-
 /// Runs `cmd` with no stdin and piped output, under `timeout`. A timeout
 /// drops the child, which kills it (`kill_on_drop`). A non-zero exit gives
 /// `failed_code` with stderr cut to `STDERR_MAX_CHARS`.
@@ -109,7 +91,7 @@ pub(crate) async fn run_capture(
     let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
         Ok(result) => result.map_err(|err| api_error(failed_code, err.to_string()))?,
         Err(_) => {
-            kill_process_tree(pid).await;
+            crate::platform::kill_process_tree(pid).await;
             return Err(api_error(
                 timeout_code,
                 format!("timed out after {}s", timeout.as_secs()),

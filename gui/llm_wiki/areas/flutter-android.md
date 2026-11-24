@@ -4,12 +4,12 @@
 In a Flutter or native Android workspace, a toolbar lets the user pick a device and flavor, run, and use scrcpy tools.
 
 ## Key files
-- `src-tauri/src/flutter.rs` - `flutter_project` (line 416), `android_devices` (235, adb), `flutter_devices` (311), `flutter_flavors` (581), `flutter_run_alive` (592). `parse_flavors` (line 463). `is_valid_device_id` (line 65).
-- `src-tauri/src/flutter.rs:415-453` - `match_android_dir` detects a native Android project: `settings.gradle(.kts)` plus `src/main/AndroidManifest.xml` in `app` or in any other module folder (`has_module_manifest`).
+- `src-tauri/src/flutter.rs` - `flutter_project` (line 473), `android_devices` (275, adb), `flutter_devices` (351), `flutter_flavors` (641), `flutter_run_alive` (652). `parse_flavors` (line 520). `is_valid_device_id` (line 65).
+- `src-tauri/src/flutter.rs:397-438` - `match_android_dir` detects a native Android project: `settings.gradle(.kts)` plus `src/main/AndroidManifest.xml` in `app` or in any other module folder (`has_module_manifest`).
 - `src/flutter/flutterApi.ts` - all typed wrappers, including mirror, screenshot, record and database calls. `src/flutter/runState.ts` - `onPlay`, `onStop`, `reconcile` (lines 17-29), `isValidFlavor` (line 42).
 - `src/appFlutterRun.ts` - `wireFlutterRun` (line 614). `src/ui/runToolbar.ts` - `createRunToolbar` (line 63). The Explorer button (`run-btn--explorer`, "Browse device files") opens [[device-explorer]]. `src/ui/flavorPicker.ts` - flavor menu.
 - `src-tauri/src/android.rs` - `android_mirror` (line 125, starts scrcpy), `start_scrcpy` (81, takes an `on_spawn` callback), `install_scrcpy` (144), `android_screenshot` (315), `screenshot_copy` (339), `screenshot_save` (352).
-- `src-tauri/src/mirror_tools.rs` - docked tools window; `mirror_tools_resize` (line 690), `InstallEvent` (276), `send_install_status` (286), `follow_scrcpy_log` (435), `install_log_event` (347), `drain_scrcpy_log` (392), `should_show` (374). Win32 calls: `mirror_tools_win32.rs`. Page: `mirror-tools.html`, `src/mirrorTools.ts` (`mirror-install` listener, line 410).
+- `src-tauri/src/mirror_tools.rs` - docked tools window; `mirror_tools_resize` (line 488), `InstallEvent` (272), `send_install_status` (282), `follow_scrcpy_log` (431), `install_log_event` (343), `drain_scrcpy_log` (388), `should_show` (370). Win32 calls: `mirror_tools_win32.rs`. The Windows tracker (`run`, `resize`) is in `mirror_tools_win32.rs`. Page: `mirror-tools.html`, `src/mirrorTools.ts` (`mirror-install` listener, line 410).
 - `src-tauri/src/mirror_tools_macos.rs` - the macOS strip: `find_scrcpy` (match by owner pid, layer 0), `front_pid`, `classify_foreground`, `work_area_points`, `on_screen_windows` (`CGWindowListCopyWindowInfo`), `run`, `resize`. It works in points, scale 1.0. No Screen Recording or Accessibility permission: the window title is not read.
 - `src-tauri/src/record.rs` - scrcpy screen recording (`mirror_record_start`, `mirror_record_stop`). Win32 calls: `record_win32.rs`. `reveal_in_folder` also lives here.
 - `src-tauri/capabilities/mirror-tools.json` - window ACL for `mirror-tools-*`.
@@ -32,7 +32,7 @@ In a Flutter or native Android workspace, a toolbar lets the user pick a device 
 - The mirror tools and record modules have Windows-only parts under `#[cfg(windows)]` (`src-tauri/src/lib.rs`). The strip has a macOS twin; Record has none.
 - On macOS `resolve_scrcpy` also checks `/opt/homebrew/bin` and `/usr/local/bin` (`MAC_TOOL_DIRS`, `android.rs`), because a Dock-launched app has a bare `PATH`.
 - `resolve_adb` (`flutter.rs`) also tries `MAC_TOOL_DIRS` last on macOS (`resolve_adb_in` is the test seam). `resolve_flutter` checks `PATH`, then `flutter_extra_dirs`: the Homebrew folders, `~/flutter/bin`, `~/development/flutter/bin`, `~/fvm/default/bin` (`resolve_flutter_in` is the test seam). Both extras are macOS only.
-- Markers: [[shortcut-markers]] (`flutter.rs:359`, `mirror_tools.rs:298`, `mirror_tools.rs:434`).
+- Markers: [[shortcut-markers]] (`flutter.rs:359`, `mirror_tools.rs:294`, `mirror_tools.rs:430`).
 - Known limit: the log text of scrcpy is not a contract. A scrcpy update can change the lines that `install_log_event` parses.
 - Keys: Ctrl+Shift+F5, Ctrl+Shift+R and Alt+Shift+R press Run, Hot Reload and Hot Restart. `triggerRunAction` calls `RunToolbar.trigger`, which clicks the button only when it shows and is enabled.
 - Tests: `tests/unit/flutterRunState.test.ts`, `mirrorToolsParams.test.ts`, `screenshotFormat.test.ts`, `recordFormat.test.ts`.

@@ -22,6 +22,12 @@ pub mod mirror_tools_macos;
 #[cfg(windows)]
 pub mod mirror_tools_win32;
 pub mod notify;
+#[cfg(not(windows))]
+#[path = "platform_macos.rs"]
+pub mod platform;
+#[cfg(windows)]
+#[path = "platform_win32.rs"]
+pub mod platform;
 pub mod record;
 #[cfg(windows)]
 pub mod record_win32;
@@ -264,22 +270,7 @@ fn build_prevent_default_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     // just on Windows.
     let flags = tauri_plugin_prevent_default::Flags::all()
         .difference(tauri_plugin_prevent_default::Flags::FOCUS_MOVE);
-    #[cfg(target_os = "windows")]
-    {
-        tauri_plugin_prevent_default::Builder::new()
-            .with_flags(flags)
-            .platform(
-                tauri_plugin_prevent_default::PlatformOptions::new()
-                    .browser_accelerator_keys(false),
-            )
-            .build()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        tauri_plugin_prevent_default::Builder::new()
-            .with_flags(flags)
-            .build()
-    }
+    crate::platform::prevent_default_plugin(flags)
 }
 
 /// Polls `~/.claude/herdr-usage.json`'s `mtime` every 2s (spec §4
@@ -341,18 +332,6 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
 /// `%LOCALAPPDATA%\herdr-gui\logs` on Windows, `~/Library/Logs/herdr-gui`
 /// on macOS (spec §4 "Logging").
 fn log_dir() -> std::path::PathBuf {
-    #[cfg(target_os = "macos")]
-    let dir = std::env::var_os("HOME").map(|home| {
-        std::path::PathBuf::from(home)
-            .join("Library")
-            .join("Logs")
-            .join("herdr-gui")
-    });
-    #[cfg(not(target_os = "macos"))]
-    let dir = std::env::var_os("LOCALAPPDATA").map(|base| {
-        std::path::PathBuf::from(base)
-            .join("herdr-gui")
-            .join("logs")
-    });
-    dir.unwrap_or_else(|| std::env::temp_dir().join("herdr-gui").join("logs"))
+    crate::platform::log_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join("herdr-gui").join("logs"))
 }

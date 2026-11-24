@@ -50,7 +50,6 @@ import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import {
   activateLink,
   hoverCallAllowed,
-  isLinkModifier,
   isStaleError,
   MAX_WRAP_ROWS,
   openLocalPath,
@@ -88,6 +87,7 @@ import { WheelAccumulator } from "./mouse/wheelAccumulator";
 import { requestClosePane } from "./paneClose";
 import { clearPane, pasteIntoPane, toggleRightClickPassthrough, writeToClipboard } from "./paneActions";
 import type { TerminalRenderer } from "./render/renderer";
+import { isLinkModifier } from "./shortcuts";
 import { openPaneContextMenu } from "./ui/paneContextMenu";
 
 interface PaneMouseScrollHit {

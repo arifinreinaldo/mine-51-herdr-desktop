@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { hoverCallAllowed, isUnsupportedMethod, pathAtColumn, pathAtWrappedRows, wrapsOntoNextRow } from "../../src/links";
+import { isLinkModifier } from "../../src/shortcuts";
 
 describe("hoverCallAllowed", () => {
   it("always allows the first call (lastCallAt is null)", () => {
@@ -154,5 +155,13 @@ describe("wrapsOntoNextRow", () => {
   it("is false for a row that stops short of the edge", () => {
     expect(wrapsOntoNextRow("x".repeat(133), 136)).toBe(false);
     expect(wrapsOntoNextRow("", 136)).toBe(false);
+  });
+});
+
+describe("isLinkModifier", () => {
+  // jsdom UA has no "Macintosh": Ctrl branch.
+  it("is Ctrl, not Cmd, off macOS", () => {
+    expect(isLinkModifier({ ctrlKey: true, metaKey: false })).toBe(true);
+    expect(isLinkModifier({ ctrlKey: false, metaKey: true })).toBe(false);
   });
 });

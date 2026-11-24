@@ -1,8 +1,8 @@
 # Settings persistence
 
 ## Facts
-- File: `<app data>/herdr-gui/settings.json` (`src-tauri/src/settings.rs:133,136`). The folder name `herdr-gui` is fixed on purpose.
-- App data base: `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `~/.local/share` elsewhere (`src-tauri/src/settings.rs:117-127`).
+- File: `<app data>/herdr-gui/settings.json` (`src-tauri/src/settings.rs:122,125`). The folder name `herdr-gui` is fixed on purpose.
+- App data base: `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `~/.local/share` elsewhere (`crate::platform::app_data_base` in `platform_win32.rs` and `platform_macos.rs`). `settings.rs::app_data_base` adds the temp-dir fallback (`src-tauri/src/settings.rs:117-119`).
 - Rust struct `Settings` (line 26). Each field has a `serde` default, so an old file still loads.
 - `load_settings_from` (line 143) and `save_settings_to` (line 200). Commands `settings_get` (213) and `settings_set` (222).
 - A corrupt file gives defaults and `corrupted: true` (`src-tauri/src/settings.rs:108-112`). The frontend then shows a notice.

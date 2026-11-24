@@ -691,22 +691,7 @@ fn local_file_ok(p: &std::path::Path, exts: &[&str]) -> bool {
             .to_ascii_lowercase();
         exts.contains(&ext.as_str())
     };
-    // Drive-letter paths only: a UNC path (`\\host\share`) would make
-    // `canonicalize` connect to a remote host. A `:` past the drive letter is
-    // an NTFS alternate data stream (`evil.bat:s.txt`). A mapped drive or a
-    // symlink to a UNC path can still reach the network; accepted.
-    #[cfg(windows)]
-    {
-        let b = p.to_str().unwrap_or("").as_bytes();
-        if !(b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
-            || b[2..].contains(&b':')
-        {
-            return false;
-        }
-    }
-    // Unix: absolute paths only; the symlink and extension checks below still apply.
-    #[cfg(unix)]
-    if !p.is_absolute() {
+    if !crate::platform::local_path_shape_ok(p) {
         return false;
     }
     // Canonicalize resolves symlinks/junctions and drops a trailing dot or

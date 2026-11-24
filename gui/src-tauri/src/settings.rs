@@ -115,18 +115,7 @@ pub struct SettingsGetResponse {
 /// The per-user app data base: `%APPDATA%` on Windows,
 /// `~/Library/Application Support` on macOS, `~/.local/share` elsewhere.
 pub fn app_data_base() -> PathBuf {
-    #[cfg(windows)]
-    let base = std::env::var_os("APPDATA").map(PathBuf::from);
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME").map(|home| {
-        PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-    });
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let base =
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"));
-    base.unwrap_or_else(std::env::temp_dir)
+    crate::platform::app_data_base().unwrap_or_else(std::env::temp_dir)
 }
 
 fn settings_dir() -> PathBuf {

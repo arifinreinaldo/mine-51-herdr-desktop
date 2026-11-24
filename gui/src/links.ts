@@ -9,7 +9,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { api, errorMessage, invokeSafe, showErrorNotice } from "./appApi";
 import { openConsentDialog } from "./ui/consentDialog";
-import { IS_MAC } from "./shortcuts";
 
 export interface PaneLinkParams {
   pane_id: string;
@@ -54,11 +53,6 @@ const POSIX_PATH = /(?<=^|[\s"'`(\[<=])\/[^\s"'`<>|*?]+/g;
 /** Every path match in `text`, drive paths first. */
 function pathMatches(text: string): RegExpMatchArray[] {
   return [...text.matchAll(WIN_PATH), ...text.matchAll(POSIX_PATH)];
-}
-
-/** The link click modifier: Cmd on macOS (Ctrl+click is a right click there), Ctrl elsewhere. */
-export function isLinkModifier(event: { ctrlKey: boolean; metaKey: boolean }): boolean {
-  return IS_MAC ? event.metaKey : event.ctrlKey;
 }
 
 /** The path in `m`, without trailing punctuation. */

@@ -39,21 +39,7 @@ pub fn client_socket_path() -> PathBuf {
     )
 }
 
-/// herdr's per-user config base when `XDG_CONFIG_HOME` is unset:
-/// `%APPDATA%` on Windows, `~/.config` on macOS and Linux (herdr's own
-/// `src/config/io.rs`).
-pub fn config_base() -> Option<String> {
-    #[cfg(windows)]
-    {
-        std::env::var("APPDATA").ok()
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var("HOME")
-            .ok()
-            .map(|home| format!("{home}/.config"))
-    }
-}
+pub use crate::platform::config_base;
 
 fn client_socket_path_from_env(
     api_socket_override: Option<&str>,
