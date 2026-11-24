@@ -688,7 +688,7 @@ pub async fn flutter_run_alive(device_id: String) -> Result<bool, ApiError> {
         Ok(out
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
-            .map_or(true, |n| n > 0))
+            .is_none_or(|n| n > 0))
     }
     #[cfg(not(windows))]
     {
