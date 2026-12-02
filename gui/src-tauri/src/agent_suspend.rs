@@ -1,4 +1,5 @@
-//! Suspend and Resume of a Claude agent pane (`src/appAgentSuspend.ts`).
+//! Suspend and Resume of a Claude agent pane (`src/appAgentSuspend.ts`), and
+//! the `/rename` that a Cowbell tab rename types into Claude (`renameTab`).
 //!
 //! The GUI client socket cannot call `agent.list`, `agent.start` or
 //! `pane.process_info`: herdr marks them `client_shell = false` (herdr
@@ -24,19 +25,25 @@ const START_WAIT_MS: &str = "60000";
 /// Longer than `START_WAIT_MS`, so herdr answers before `kill_on_drop` fires.
 const START_TIMEOUT: Duration = Duration::from_secs(75);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest tab name, in chars, that `rename_claude` types as `/rename <name>`.
+const MAX_RENAME_CHARS: usize = 100;
+/// Ctrl+U presses that empty Claude's prompt: `PROMPT_CLEAR_KEYS` in `src/agentSuspend.ts`.
+const PROMPT_CLEAR_KEYS: usize = 64;
 
 /// The herdr binary, found once: `locate_herdr` runs `herdr --version` (up to
 /// 3 s) on every call, and one suspend makes three CLI calls.
 // shortcut: a herdr moved to another path while the GUI runs is not seen until restart, upgrade when that matters.
 static HERDR_PATH: OnceLock<PathBuf> = OnceLock::new();
 
-/// One CLI call: `{"op":"agent_list"}` or
-/// `{"op":"resume_claude","pane_id":"w1:p2","session_id":"<uuid>"}`.
+/// One CLI call: `{"op":"agent_list"}`,
+/// `{"op":"resume_claude","pane_id":"w1:p2","session_id":"<uuid>"}` or
+/// `{"op":"rename_claude","pane_id":"w1:p2","name":"<tab name>"}`.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum HerdrCliOp {
     AgentList,
     ResumeClaude { pane_id: String, session_id: String },
+    RenameClaude { pane_id: String, name: String },
 }
 
 /// The tap's pane rule, with a first character that cannot start a CLI flag.
@@ -52,6 +59,52 @@ pub fn valid_pane_id(id: &str) -> bool {
 /// (herdr `src/app/agents.rs:15-20,165`). The time makes each name new.
 pub fn resume_agent_name(now_ms: u128) -> String {
     format!("cowbell-{now_ms:x}")
+}
+
+/// The tab name for `/rename`, trimmed, or why it is refused. herdr sends
+/// it to Claude as a bracketed paste (herdr `src/app/api_helpers.rs:25-31`):
+/// a CR or LF would submit early and can start a paid turn, and ESC can end
+/// the paste.
+pub fn rename_arg(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("the name is empty".into());
+    }
+    if name.chars().count() > MAX_RENAME_CHARS {
+        return Err(format!(
+            "the name is longer than {MAX_RENAME_CHARS} characters"
+        ));
+    }
+    if name.chars().any(|c| c.is_control() || is_hidden_char(c)) {
+        return Err("the name has a control or invisible character".into());
+    }
+    Ok(name)
+}
+
+/// Zero-width, bidi and line-separator characters: `is_control` misses them,
+/// and they hide or reorder text in Claude's prompt.
+fn is_hidden_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
+/// `herdr agent send-keys`: Ctrl+E, then 64 Ctrl+U, as `suspendEvents` does
+/// (`src/agentSuspend.ts`). `agent prompt` types after a draft, and its Enter
+/// would send both as one paid prompt.
+pub fn clear_prompt_args(pane_id: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["agent", "send-keys", pane_id, "ctrl+e"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    args.resize(args.len() + PROMPT_CLEAR_KEYS, "ctrl+u".into());
+    args
 }
 
 /// The argv after the herdr binary.
@@ -86,6 +139,14 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<String>, String> {
             .into_iter()
             .map(String::from)
             .collect())
+        }
+        HerdrCliOp::RenameClaude { pane_id, name } => {
+            if !valid_pane_id(pane_id) {
+                return Err(format!("invalid pane id: {pane_id}"));
+            }
+            // Fixed prefix: the name stays one `/rename` argument, never a flag or another command.
+            let text = format!("/rename {}", rename_arg(name)?);
+            Ok(vec!["agent".into(), "prompt".into(), pane_id.clone(), text])
         }
     }
 }
@@ -153,8 +214,9 @@ async fn run_herdr(args: Vec<String>, timeout: Duration) -> Result<Value, ApiErr
     parse_cli_output(output.status.success(), &output.stdout, &output.stderr)
 }
 
-/// `herdr agent list`, or `herdr agent start ... -- --resume <id>`. Returns
-/// the response `result` object.
+/// `herdr agent list`, `herdr agent start ... -- --resume <id>`, or
+/// `herdr agent send-keys` then `herdr agent prompt <pane> "/rename <name>"`.
+/// Returns the response `result` object.
 #[tauri::command]
 pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
     let now_ms = SystemTime::now()
@@ -166,9 +228,13 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         message,
     })?;
     let timeout = match op {
-        HerdrCliOp::AgentList => QUERY_TIMEOUT,
+        HerdrCliOp::AgentList | HerdrCliOp::RenameClaude { .. } => QUERY_TIMEOUT,
         HerdrCliOp::ResumeClaude { .. } => START_TIMEOUT,
     };
+    // Only after `cli_args` accepted the pane id and the name: a refused name clears no draft.
+    if let HerdrCliOp::RenameClaude { pane_id, .. } = &op {
+        run_herdr(clear_prompt_args(pane_id), QUERY_TIMEOUT).await?;
+    }
     run_herdr(args, timeout).await
 }
 
@@ -314,6 +380,79 @@ mod tests {
         );
         let usage = parse_cli_output(false, b"", b"Usage: herdr agent ...").unwrap_err();
         assert_eq!(usage.code, "herdr_cli_failed");
+    }
+
+    fn rename(pane_id: &str, name: &str) -> HerdrCliOp {
+        HerdrCliOp::RenameClaude {
+            pane_id: pane_id.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn rename_argv_is_exact() {
+        assert_eq!(
+            cli_args(&rename("w1W:p1", "  Fix the build  "), "n").unwrap(),
+            ["agent", "prompt", "w1W:p1", "/rename Fix the build"]
+        );
+        // The whole name stays one argument after the fixed prefix.
+        for (name, text) in [
+            ("-x", "/rename -x"),
+            ("/clear", "/rename /clear"),
+            ("\"q\" C:\\dir", "/rename \"q\" C:\\dir"),
+            ("Café 修正 🚀", "/rename Café 修正 🚀"),
+        ] {
+            assert_eq!(cli_args(&rename("w1:p1", name), "n").unwrap()[3], text);
+        }
+        assert!(cli_args(&rename("w1:p1", &"é".repeat(100)), "n").is_ok());
+    }
+
+    #[test]
+    fn rename_rejects_bad_values() {
+        let long = "a".repeat(101);
+        for (pane, name) in [
+            ("-x", "ok"),
+            ("w1 p1", "ok"),
+            ("w1:p1", ""),
+            ("w1:p1", "   "),
+            ("w1:p1", "a\nb"),
+            ("w1:p1", "a\rb"),
+            ("w1:p1", "a\x1b[201~b"),
+            ("w1:p1", "a\tb"),
+            ("w1:p1", "a\u{7f}b"),
+            ("w1:p1", "a\u{85}b"),
+            ("w1:p1", "a\u{200b}b"),
+            ("w1:p1", "a\u{200f}b"),
+            ("w1:p1", "a\u{2028}b"),
+            ("w1:p1", "a\u{202e}b"),
+            ("w1:p1", "a\u{2066}b"),
+            ("w1:p1", "a\u{feff}b"),
+            ("w1:p1", long.as_str()),
+        ] {
+            assert!(
+                cli_args(&rename(pane, name), "n").is_err(),
+                "{pane:?} {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clear_prompt_argv_is_exact() {
+        let args = clear_prompt_args("w1:p1");
+        assert_eq!(args.len(), 68);
+        assert_eq!(args[..4], ["agent", "send-keys", "w1:p1", "ctrl+e"]);
+        assert!(args[4..].iter().all(|key| key == "ctrl+u"));
+    }
+
+    #[test]
+    fn rename_json_shape_deserializes() {
+        let op: HerdrCliOp =
+            serde_json::from_str(r#"{"op":"rename_claude","pane_id":"w1:p2","name":"Fix"}"#)
+                .unwrap();
+        assert!(matches!(
+            op,
+            HerdrCliOp::RenameClaude { ref pane_id, ref name } if pane_id == "w1:p2" && name == "Fix"
+        ));
     }
 
     #[test]

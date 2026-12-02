@@ -19,7 +19,7 @@
 | SQLite inspector on an Android device | [[sqlite-inspector]] |
 | Device explorer: browse an Android device (shared storage, app data of debug builds, device root), save files to the PC, upload, sync, drop and delete | [[device-explorer]] |
 | Claude usage bar and statusLine tap | [[usage-statusline]] |
-| Suspend or resume a Claude pane, the Sessions centre, freed MB | [[agent-suspend]] |
+| Suspend or resume a Claude pane, the Sessions centre, freed MB, the `/rename` that a tab rename types into Claude | [[agent-suspend]] |
 | Settings file, defaults, persistence | [[settings]] |
 | Build, package, test commands | [[build-test]] |
 | macOS port: what works, what sits in the stash | [[macos-port]] |

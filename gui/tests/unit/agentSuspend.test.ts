@@ -3,6 +3,7 @@ import {
   type CliAgent,
   type SuspendedAgent,
   reconcileSuspended,
+  renameSyncPlan,
   resumeBlockReason,
   resumeFailureText,
   sameCwd,
@@ -249,5 +250,37 @@ describe("sessionRows", () => {
     const bad = record({ freedMB: "x" as unknown as number });
     expect(sessionRows([pane("c")], [], { c: bad }, new Map(), where)[0].mb).toBeNull();
     expect(sessionRows([pane("a")], [rawAgent("a", "claude")], {}, new Map(), where)[0].mb).toBeNull();
+  });
+});
+
+describe("renameSyncPlan", () => {
+  const live = (pane_id: string, tab_id: string, agent: string | null, agent_status: RawAgent["agent_status"] = "idle") => ({
+    pane_id,
+    tab_id,
+    agent,
+    agent_status,
+  });
+  const notSynced = "the tab name was not synced to the Claude app";
+
+  it("types into the one idle or done Claude of the tab", () => {
+    expect(renameSyncPlan([live("a", "t1", "claude")], "t1")).toEqual({ paneId: "a" });
+    expect(renameSyncPlan([live("a", "t1", "claude", "done"), live("b", "t1", "codex")], "t1")).toEqual({ paneId: "a" });
+  });
+
+  it("returns null without a Claude in the tab", () => {
+    expect(renameSyncPlan([], "t1")).toBeNull();
+    expect(renameSyncPlan([live("a", "t2", "claude"), live("b", "t1", "codex"), live("c", "t1", null)], "t1")).toBeNull();
+  });
+
+  it("names a busy Claude", () => {
+    expect(renameSyncPlan([live("a", "t1", "claude", "working")], "t1")).toEqual({ notice: `Claude is working: ${notSynced}` });
+    expect(renameSyncPlan([live("a", "t1", "claude", "blocked")], "t1")).toEqual({ notice: `Claude is waiting for you: ${notSynced}` });
+    expect(renameSyncPlan([live("a", "t1", "claude", "unknown")], "t1")).toEqual({ notice: `Claude is not idle: ${notSynced}` });
+  });
+
+  it("counts two Claudes in the tab", () => {
+    expect(renameSyncPlan([live("a", "t1", "claude"), live("b", "t1", "claude")], "t1")).toEqual({
+      notice: "2 Claude sessions in this tab: the name was not synced to the Claude app",
+    });
   });
 });

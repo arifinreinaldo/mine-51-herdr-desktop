@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-02 - tab rename sync to the Claude app
+- A tab rename committed in Cowbell calls `renameTab` (`src/appAgentSuspend.ts`). After `tab.rename`, it types `/rename <name>` into the one idle Claude of the tab. The Claude app thread then gets the same name. Two or more Claudes, or a busy Claude, show a notice and get no keys. Pages: `areas/agent-suspend.md`, `areas/workspace-ui.md`, `areas/keyboard.md`, `map.md`, `code_map.md`.
+- New `herdr_cli` op `rename_claude` (`src-tauri/src/agent_suspend.rs`): `rename_arg` checks the name, `herdr agent send-keys` empties a draft, and `herdr agent prompt` types the command. The live smoke test has not run.
+
 ## 2026-12-01 - suspend, resume and the Sessions centre
 - `settings.suspendedAgents` now persists: `suspended_agents` in `settings.rs` keeps each record untyped. `lib.rs` registers the `herdr_cli` and `agent_private_bytes` commands from `agent_suspend.rs`. Pages: `areas/agent-suspend.md`, `settings.md`.
 - The per-OS `process_tree_private_bytes` moved to `crate::platform` (`platform_win32.rs`, `platform_macos.rs`). The macOS version returns `None`. Page: `areas/macos-port.md`.

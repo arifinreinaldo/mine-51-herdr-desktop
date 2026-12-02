@@ -9,7 +9,7 @@ One capture-phase router sends every key. It checks the shortcut table, then the
 - `src/keyboard/focusCapture.ts` - `#keyboard-capture` focus helpers (lines 19, 35, 45).
 - `src/shortcuts.ts` - the shortcut table. `ShortcutAction` (line 33), `matchesCombo` (line 514), `findShortcut` (line 529), `shortcutDisplay` (line 502).
 - `src/input/keymap.ts` - `mapKeyboardEvent` (line 105) maps a key to the wire key. `macCmdTextKey` (line 147) and `altGrTextCommit` (line 174) handle special cases.
-- `src/appMenuBar.ts` - `onShortcut` runs a claimed action (line 436).
+- `src/appMenuBar.ts` - `onShortcut` runs a claimed action (line 443).
 - `src/main.ts:159` - passes `onDoubleShift: openFindFile`.
 
 ## Flow

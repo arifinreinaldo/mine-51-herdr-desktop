@@ -21,6 +21,7 @@ import { findInFileViewer } from "./appFiles";
 import { triggerRunAction } from "./appFlutterRun";
 import { focusSidebarForKeyboard } from "./appSidebarPanel";
 import { appState, persistSettings, tabMru } from "./appState";
+import { renameTab } from "./appAgentSuspend";
 import { focusAgentSequence, openOrRefreshAgentPopover } from "./appStatusBar";
 import { copyLastSelection } from "./appTerminalMouse";
 import { sendKeyEvent, sendPaste, sendTextCommit } from "./appTerminalInput";
@@ -79,7 +80,7 @@ function renameFocusedTab(): void {
   if (!tabEl || !labelEl) return;
   const row: TabRow = { tab_id: active.tab_id, label: active.label, focused: active.focused, agent_status: active.agent_status };
   startTabInlineRename(labelEl, row, {
-    onRenameTab: (id, label) => void api("tab.rename", { tab_id: id, label }),
+    onRenameTab: (id, label) => void renameTab(id, label),
   });
 }
 

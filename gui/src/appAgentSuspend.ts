@@ -1,9 +1,10 @@
-// Suspend / Resume of one Claude pane: the flow around the pure layer in `agentSuspend.ts`.
+// Suspend / Resume of one Claude pane, and the `/rename` a tab rename types into Claude: the flow around the pure layer in `agentSuspend.ts`.
 
 import { invoke } from "@tauri-apps/api/core";
 import { agentTaskTitle } from "./agentText";
 import {
   reconcileSuspended,
+  renameSyncPlan,
   resumeBlockReason,
   resumeFailureText,
   suspendBlockReason,
@@ -14,7 +15,7 @@ import {
   toMB,
   type CliAgent,
 } from "./agentSuspend";
-import { errorMessage, invokeOk, invokeSafe, showErrorNotice, showInfoNotice } from "./appApi";
+import { api, errorMessage, invokeOk, invokeSafe, showErrorNotice, showInfoNotice } from "./appApi";
 import { requireConnected } from "./appConnectionGuard";
 import { canvas, errorNoticesEl, overlayRoot } from "./appDom";
 import { appState, persistSettings } from "./appState";
@@ -222,4 +223,35 @@ function onSnapshot(snapshot: RawSnapshot): void {
 
 export function wireAgentSuspend(): void {
   subscribeSnapshot(onSnapshot);
+}
+
+/** The one commit path of an inline tab rename: the tab strip (double-click,
+ * context menu) and F2 / `Tab ▸ Rename Tab…` (appMenuBar.ts). After
+ * `tab.rename` it types `/rename <label>` into the tab's one idle Claude, so
+ * the Claude app thread (Remote Control) gets the same name. Renames from the
+ * herdr CLI, the TUI or another client never come here: the GUI gets no
+ * `tab.renamed` event. */
+export async function renameTab(tabId: string, label: string): Promise<void> {
+  if (!requireConnected()) return;
+  // `undefined`: `invokeSafe` already showed the error. A failed rename types nothing.
+  if ((await api("tab.rename", { tab_id: tabId, label })) === undefined) return;
+  // Read after the await, right before typing: Claude may have started work, or a second Claude may have joined the tab.
+  const plan = renameSyncPlan(appState.snapshot?.agents ?? [], tabId);
+  if (!plan) return;
+  if ("notice" in plan) {
+    showInfoNotice(plan.notice);
+    return;
+  }
+  const { paneId } = plan;
+  // A suspend, resume or earlier rename of this pane is in flight: its keys must not mix with these.
+  if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) return;
+  busy.add(paneId);
+  try {
+    // The CLI, not `send_input`: herdr drops `send_input` keys for a pane the GUI does not view (herdr src/server/headless.rs:2394-2424).
+    await invoke("herdr_cli", { op: { op: "rename_claude", pane_id: paneId, name: label } });
+  } catch (err) {
+    showErrorNotice(`The tab name was not synced to the Claude app: ${errorMessage(err)}`);
+  } finally {
+    busy.delete(paneId);
+  }
 }

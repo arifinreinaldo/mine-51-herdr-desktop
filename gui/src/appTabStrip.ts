@@ -8,6 +8,7 @@ import { requireConnected } from "./appConnectionGuard";
 import { overlayRoot, tabListEl, tabOverflowEl, tabPlusEl } from "./appDom";
 import { focusedWorkspaceTabs, tabLabel } from "./appLookups";
 import { appState, seenDoneTabs, statusAge } from "./appState";
+import { renameTab } from "./appAgentSuspend";
 import type { RawTab } from "./appTypes";
 import { shortcutDisplay } from "./shortcuts";
 import { seenTrackingInput } from "./notifications/seenDoneTabs";
@@ -103,10 +104,7 @@ export function renderTabsNow(force = false): void {
       if (!requireConnected()) return;
       requestCloseTab(id);
     },
-    onRenameTab: (id, label) => {
-      if (!requireConnected()) return;
-      void api("tab.rename", { tab_id: id, label });
-    },
+    onRenameTab: (id, label) => void renameTab(id, label),
     onMoveTab: (id, insertIndex) => {
       if (!requireConnected()) return;
       // Finding #11 "Tab drag: optimistic reorder + snap back on error"

@@ -5,47 +5,49 @@ Suspend ends the Claude Code process in one pane and frees its memory. The pane,
 Claude and its MCP servers stop. Resume starts `claude --resume <id>` in the same pane. The conversation continues.
 The user starts both actions from the Sessions centre, the `Sessions` button in the status bar. No shortcut or menu item exists.
 "Suspended" is GUI-local. herdr has no such status, and `AgentStatus` in `src/agents.ts` does not change.
+A tab rename in Cowbell also types `/rename <name>` into the one idle Claude of the tab. See "Tab rename sync".
 
 ## Key files
 - `src/agentSuspend.ts` - the pure layer: gates, record type, `reconcileSuspended`, failure texts. It has no side effect.
-- `src/appAgentSuspend.ts` - the flow: confirm, keys, timers, snapshot reconcile. `wireAgentSuspend` (line 223) subscribes to `snapshotBus`. `src/main.ts:151` calls it.
-- `src-tauri/src/agent_suspend.rs` - Tauri commands `herdr_cli` (line 159) and `agent_private_bytes` (line 180).
+- `src/appAgentSuspend.ts` - the flow: confirm, keys, timers, snapshot reconcile. `wireAgentSuspend` (line 224) subscribes to `snapshotBus`. `src/main.ts:151` calls it. `renameTab` (line 234) is the tab rename sync.
+- `src-tauri/src/agent_suspend.rs` - Tauri commands `herdr_cli` (line 221) and `agent_private_bytes` (line 246).
 - `src/appSessions.ts` - the orchestration of the Sessions centre. `wireSessionsCentre` (line 120) wires the button and the snapshot refresh. `src/main.ts:152` calls it.
 - `src/ui/sessionsPopover.ts` - the view of the centre. `openSessionsPopover` (line 99) builds the popover.
 - `sessionRows` (`src/agentSuspend.ts:211`) - the pure row list of the centre.
 - `crate::platform::process_tree_private_bytes` (`platform_win32.rs:183`, `platform_macos.rs:157`) - the private bytes of a process tree. `agent_private_bytes` calls it. The macOS version returns `None`.
 - `src/settings.ts:31` and `src-tauri/src/settings.rs` - the stored field `suspendedAgents`. See [[settings]].
-- Tests: `tests/unit/agentSuspend.test.ts`, `tests/unit/appAgentSuspend.test.ts` (13 tests), `tests/unit/ui/sessionsPopover.test.ts`, `tests/unit/appSessions.test.ts`. Rust tests sit in `agent_suspend.rs` and `platform_win32.rs`.
+- Tests: `tests/unit/agentSuspend.test.ts`, `tests/unit/appAgentSuspend.test.ts` (22 tests), `tests/unit/ui/sessionsPopover.test.ts`, `tests/unit/appSessions.test.ts`. Rust tests sit in `agent_suspend.rs` and `platform_win32.rs`.
 
 ## Why the Rust commands run the herdr CLI
 - The GUI client socket cannot call `agent.list`, `agent.start` or `pane.process_info`. herdr rejects them for a client socket.
-- `run_herdr` (`agent_suspend.rs:138`) runs the herdr binary instead. The binary path is found once and kept in `HERDR_PATH`.
-- The webview sends a typed operation: `{op:"agent_list"}` or `{op:"resume_claude", pane_id, session_id}`. It never sends a command line.
-- `cli_args` (line 58) checks the pane id and the session id. An id with a leading `-` is rejected.
-- `parse_cli_output` (line 95) turns the CLI stdout or stderr into the result or an `ApiError {code, message}`.
+- `run_herdr` (`agent_suspend.rs:199`) runs the herdr binary instead. The binary path is found once and kept in `HERDR_PATH`.
+- The webview sends a typed operation: `{op:"agent_list"}`, `{op:"resume_claude", pane_id, session_id}` or `{op:"rename_claude", pane_id, name}`. It never sends a command line.
+- `cli_args` (line 111) checks the pane id and the session id. An id with a leading `-` is rejected.
+- `parse_cli_output` (line 156) turns the CLI stdout or stderr into the result or an `ApiError {code, message}`.
 - `agent_list` has a 10 s timeout. `resume_claude` has a 75 s timeout, longer than the 60 s that herdr waits.
+- `rename_claude` makes two CLI calls with a 10 s timeout each.
 - `agent_private_bytes` sums the private bytes of the pane foreground process and all its child processes. It returns `None` on macOS and Linux, and when a value is unknown.
 
 ## Flow: suspend
-1. The Suspend button of a centre row calls `requestSuspend` (`appAgentSuspend.ts:52`) for one pane.
+1. The Suspend button of a centre row calls `requestSuspend` (`appAgentSuspend.ts:53`) for one pane.
 2. `requestSuspend` stops when the GUI is not connected, when a request is busy for the pane, or when an exit timer runs.
 3. `suspendSnapshotReason` (`agentSuspend.ts:48`) checks the snapshot. The agent must be `claude` and its status `idle` or `done`.
 4. `requestSuspend` runs `agent list` and `agent_private_bytes` together. `suspendBlockReason` (line 57) adds two checks: a session id and a folder.
 5. `openConfirmPopover` shows "Suspend <title>?" and "Frees about X MB. Unsent text in the prompt is discarded." The title comes from `agentTaskTitle`, or is "Claude".
-6. On confirm, `runSuspend` (line 87) reads `agent list` again and repeats both gates. Claude may start work while the confirm is open.
+6. On confirm, `runSuspend` (line 88) reads `agent list` again and repeats both gates. Claude may start work while the confirm is open.
 7. `runSuspend` starts the 10 s exit timer and sets the record with `exited:false`. Then it awaits `saveSettings`. A failed save shows an error, forgets the record and sends no key.
 8. `runSuspend` then calls `focusAgentSequence` (`appStatusBar.ts:62`) for the workspace, the tab and the pane. The view moves to that pane.
    herdr drops key presses for a pane that the GUI client does not view (herdr `src/server/headless.rs:2394-2424`, `src/server/headless/client_views.rs:493-518`).
    A pane that left the snapshot gets `forget` and no key.
-9. `safeToType` (line 143) runs before each key batch. It is true only while the exit timer runs and the snapshot gate gives no reason.
+9. `safeToType` (line 144) runs before each key batch. It is true only while the exit timer runs and the snapshot gate gives no reason.
 10. The first batch is `suspendEvents` (`agentSuspend.ts:71`): Ctrl+E, 64 times Ctrl+U, and the text `/exit`. `invokeOk("send_input")` sends it.
 11. `runSuspend` waits 300 ms (`SUBMIT_DELAY_MS`). It runs `safeToType` again and sends Enter.
 12. If a `safeToType` check fails, or `send_input` fails, `runSuspend` calls `forget`. `forget` shows no notice.
     A failed check before Enter also shows an info notice: "Suspend stopped". `/exit` can still be in the prompt.
-13. Claude exits. The next snapshot has no agent in the pane. `onSnapshot` (line 198) sets `exited:true` and shows "Suspended <title>. Freed about X MB."
+13. Claude exits. The next snapshot has no agent in the pane. `onSnapshot` (line 199) sets `exited:true` and shows "Suspended <title>. Freed about X MB."
 
 ## Flow: resume
-1. The Resume button of a suspended row calls `requestResume` (`appAgentSuspend.ts:157`). It resolves `true` only on success. The centre then focuses the pane.
+1. The Resume button of a suspended row calls `requestResume` (`appAgentSuspend.ts:158`). It resolves `true` only on success. The centre then focuses the pane.
 2. A second Resume during the `agent list` await returns with no notice, because the `busy` set holds the pane.
    After that await, the pane is in `resuming`. A Resume then shows "Still resuming <title>…" and sends nothing, for example from a reopened centre.
 3. `requestResume` runs `agent list`. `resumeBlockReason` (`agentSuspend.ts:164`) checks the record, the pane, the other agents and the folder.
@@ -71,7 +73,7 @@ The user starts both actions from the Sessions centre, the `Sessions` button in 
 - The age check runs before the flip. A Claude that exits after the window never shows a record with an old session id.
 - `onSnapshot` returns at once when the snapshot has no panes. A starting server must not wipe the records.
 - `onSnapshot` also watches the exit window. If the agent turns `working`, `forget` runs and the error "Not suspended: Claude got the text as a prompt and started a turn. Check the pane." shows.
-- `onExitTimeout` (line 148) fires after 10 s without an exit. It shows an error that names the dialog hazard and the 1-minute window. The record stays dormant.
+- `onExitTimeout` (line 149) fires after 10 s without an exit. It shows an error that names the dialog hazard and the 1-minute window. The record stays dormant.
 - The GUI can quit or reload in the exit window. The timer dies, and the record stays `exited:false`. The first snapshot after the start flips it, or `DORMANT_MS` drops it.
 - Cowbell never kills Claude. A kill ends `claude.exe` only. The MCP servers would stay alive.
 
@@ -121,7 +123,39 @@ Rust error codes: `not_installed`, `invalid_argument`, `herdr_cli_failed`, `herd
 ## UI surfaces
 - Sessions centre: the `Sessions` button in the status bar opens a popover with one row per Claude pane. A live row has Suspend and Close. A suspended row has a hollow idle dot with `aria-label="suspended"`, Resume and Close. A click on a row outside its buttons focuses the pane.
 
+## Tab rename sync
+- `renameTab` (`appAgentSuspend.ts:234`) is the one commit path of an inline tab rename.
+  The tab strip (double-click, context menu) and F2 / `Tab ▸ Rename Tab…` call it. The workspace rename does not call it.
+- A rename from the herdr CLI, the TUI or another client types nothing. The GUI gets no `tab.renamed` event.
+  A diff of two snapshots would misfire, and two Cowbell windows would type twice.
+- The order:
+  1. `requireConnected` stops the rename when herdr is not connected.
+  2. `api("tab.rename")` renames the tab. A failed rename shows the error and types nothing.
+  3. `renameSyncPlan` (`agentSuspend.ts:232`) reads the current snapshot after that await. It gives one of three outcomes:
+     - No Claude in the tab: `null`. Nothing happens and no notice shows.
+     - Two or more Claudes: the info notice "N Claude sessions in this tab: the name was not synced to the Claude app".
+     - One Claude that is not idle or done: the info notice "<suspendSnapshotReason>: the tab name was not synced to the Claude app".
+     - One idle or done Claude: its `paneId`.
+  4. `renameTab` types nothing when the pane is in `busy`, `exitTimers` or `resuming`. A suspend or resume is in flight, and the clear would wipe its `/exit`.
+     The pane goes into `busy` for the CLI call, so a second quick rename is a no-op.
+  5. `herdr_cli` runs the op `rename_claude`.
+- `rename_arg` (`agent_suspend.rs:68`) trims the name. The name must then have 1 to 100 chars.
+  It refuses `char::is_control` and the zero-width, bidi and line-separator characters of `is_hidden_char`.
+  herdr sends the text as a bracketed paste. A CR or LF would submit early, and ESC can end the paste.
+- `rename_claude` makes two CLI calls, after `cli_args` accepts the pane id and the name. A refused name clears no draft.
+  1. `clear_prompt_args` (line 101): `herdr agent send-keys <P> ctrl+e` and 64 `ctrl+u`.
+  2. `herdr agent prompt <P> "/rename <name>"`, with no `--wait`. A slash command never turns `working`, so `--wait` would fail.
+- The CLI, not `send_input`, types the keys. herdr drops `send_input` keys for a pane that the GUI does not view (herdr `src/server/headless.rs:2394-2424`).
+- herdr refuses both calls when Claude is not the pane foreground process (`agent_not_ready`). `agent prompt` also refuses a blocked Claude.
+  herdr does not refuse a working Claude. The snapshot gate in `renameSyncPlan` is the only check for that.
+- A CLI error shows the error notice "The tab name was not synced to the Claude app: <message>".
+- `renameSyncPlan` does not use `seenDoneTabs.effectiveStatus`. That map only changes `done` to `idle`, and the gate passes both.
+
 ## Limits
+- A tab rename: Ctrl+E reaches only the end of the cursor line. A draft line after the cursor joins `/rename`. Enter then sends it as a paid prompt. No watcher detects it.
+- A tab rename: the gate runs once, before the two CLI calls. Claude can turn `working` in the short window between the gate and the prompt.
+- A tab rename: herdr reports the "Switch model?" dialog as `done`. The keys and the Enter can land in that dialog.
+- A tab rename: a name with a ZWJ emoji is refused, because U+200D is in the `is_hidden_char` range. The error notice shows.
 - Ctrl+E reaches only the end of the cursor line. A draft line after the cursor joins `/exit`. Enter can then send it as a prompt and start a paid turn. The suspend then stops with "Claude got the text as a prompt".
 - herdr reports the "Switch model?" dialog as `done`. The `/exit` keys can land in that dialog. The only guard is the 10 s timeout notice.
 - A late exit within 1 minute (`DORMANT_MS`) can resume an old session id if the user ran `/clear` in that minute. After 1 minute the record is dropped, and a later exit offers no Resume.
@@ -157,3 +191,8 @@ The live smoke test of the Sessions centre (step 10 of `docs/session-centre-spec
 - Enter or Space on `Sessions` opens the centre with focus on the first row button.
 - The centre comes back after the auto-opened agent popover closes.
 - A row click moves the view to the workspace, the tab and the pane of the row, and closes the centre.
+
+The live smoke test of the tab rename sync (step 7 of `docs/tab-rename-sync-spec.md`) has not run. These points are open:
+- Claude runs a `/rename` that arrives as a bracketed paste through `agent prompt`, and starts no turn.
+- `agent send-keys ctrl+u` empties a Claude draft on Windows. In plain pwsh it arrived as a literal `^U`. If it fails, a draft plus `/rename` goes to Claude as a paid prompt.
+- The full name reaches the Claude app thread, also for a hidden tab.

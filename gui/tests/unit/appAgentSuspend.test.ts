@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SuspendedAgent } from "../../src/agentSuspend";
-import { requestResume, requestSuspend, wireAgentSuspend } from "../../src/appAgentSuspend";
+import { renameTab, requestResume, requestSuspend, wireAgentSuspend } from "../../src/appAgentSuspend";
 import { errorNoticesEl } from "../../src/appDom";
 import type { RawAgent, RawSnapshot } from "../../src/appTypes";
 import { publishSnapshot } from "../../src/snapshotBus";
@@ -281,5 +281,91 @@ describe("requestResume", () => {
     expect(record()).toBeDefined();
     expect(Array.from(errorNoticesEl.children).some((el) => el.textContent === "Resuming Fix the build…")).toBe(false);
     expect(noticeText()).toContain("Resume failed: agent process exited before becoming interactive");
+  });
+});
+
+describe("renameTab", () => {
+  const T = "w1:t1";
+
+  function renameCalls(): unknown[][] {
+    return callsOf("herdr_cli").filter((c) => (c[1] as { op: { op: string } }).op.op === "rename_claude");
+  }
+
+  it("renames the tab first, then types /rename into its one idle Claude", async () => {
+    await renameTab(T, "Fix the build");
+
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["api", { method: "tab.rename", params: { tab_id: T, label: "Fix the build" } }],
+      ["herdr_cli", { op: { op: "rename_claude", pane_id: P, name: "Fix the build" } }],
+    ]);
+  });
+
+  it("types nothing when tab.rename fails", async () => {
+    mocks.invoke.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
+      cmd === "api" ? Promise.reject({ code: "tab_not_found", message: "tab w1:t1 not found" }) : defaultInvoke(cmd, args),
+    );
+    await renameTab(T, "x");
+
+    expect(renameCalls()).toHaveLength(0);
+    expect(noticeText()).toContain("tab w1:t1 not found");
+  });
+
+  it("shows the busy notice and types nothing for a working Claude", async () => {
+    mocks.appState.snapshot = snapshotWith([rawAgent("working")]);
+    await renameTab(T, "x");
+
+    expect(renameCalls()).toHaveLength(0);
+    expect(noticeText()).toContain("Claude is working: the tab name was not synced to the Claude app");
+  });
+
+  it("shows the count and types nothing for two Claudes in the tab", async () => {
+    mocks.appState.snapshot = snapshotWith([rawAgent("idle"), { ...rawAgent("idle"), pane_id: "w1:p2" }]);
+    await renameTab(T, "x");
+
+    expect(renameCalls()).toHaveLength(0);
+    expect(noticeText()).toContain("2 Claude sessions in this tab");
+  });
+
+  it("does nothing more for a tab without Claude", async () => {
+    await renameTab("w1:t2", "x");
+
+    expect(callsOf("api")).toHaveLength(1);
+    expect(renameCalls()).toHaveLength(0);
+    expect(noticeText()).toBe("");
+  });
+
+  it("reads the status after tab.rename resolves", async () => {
+    mocks.invoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "api") mocks.appState.snapshot = snapshotWith([rawAgent("working")]);
+      return defaultInvoke(cmd, args);
+    });
+    await renameTab(T, "x");
+
+    expect(renameCalls()).toHaveLength(0);
+  });
+
+  it("types once for two quick renames of the same tab", async () => {
+    await Promise.all([renameTab(T, "a"), renameTab(T, "b")]);
+
+    expect(renameCalls()).toHaveLength(1);
+  });
+
+  it("types nothing while a suspend waits for Claude to exit", async () => {
+    await suspendThroughEnter();
+    await renameTab(T, "x");
+
+    expect(renameCalls()).toHaveLength(0);
+    publishSnapshot(snapshotWith([])); // Claude exits: clears the module's exit timer for the next test
+  });
+
+  it("names a failed sync", async () => {
+    mocks.invoke.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
+      cmd === "herdr_cli"
+        ? Promise.reject({ code: "agent_not_ready", message: "agent w1:p1 is no longer the pane foreground process" })
+        : defaultInvoke(cmd, args),
+    );
+    await renameTab(T, "x");
+
+    expect(noticeText()).toContain("The tab name was not synced to the Claude app: agent w1:p1 is no longer the pane foreground process");
   });
 });

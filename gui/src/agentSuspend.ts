@@ -226,3 +226,17 @@ export function sessionRows(
     return [{ ...base, title: record.title, status: "suspended", mb: typeof record.freedMB === "number" ? record.freedMB : null }];
   });
 }
+
+/** What a tab rename committed in Cowbell does in Claude (`renameTab`, appAgentSuspend.ts):
+ * type `/rename` into `paneId`, show `notice`, or nothing (`null`: no Claude in the tab). */
+export function renameSyncPlan(
+  agents: readonly Pick<RawAgent, "pane_id" | "tab_id" | "agent" | "agent_status">[],
+  tabId: string,
+): { paneId: string } | { notice: string } | null {
+  const claudes = agents.filter((a) => a.tab_id === tabId && a.agent === "claude");
+  if (claudes.length === 0) return null;
+  if (claudes.length > 1) return { notice: `${claudes.length} Claude sessions in this tab: the name was not synced to the Claude app` };
+  // Idle and done both pass, so the seen-done mapping (`seenDoneTabs.effectiveStatus`) would change nothing here.
+  const reason = suspendSnapshotReason(claudes[0]);
+  return reason ? { notice: `${reason}: the tab name was not synced to the Claude app` } : { paneId: claudes[0].pane_id };
+}
