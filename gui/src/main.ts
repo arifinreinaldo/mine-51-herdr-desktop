@@ -21,6 +21,8 @@ import {
   winMaximizeEl,
   winMinimizeEl,
 } from "./appDom";
+import { wireAgentSuspend } from "./appAgentSuspend";
+import { wireSessionsCentre } from "./appSessions";
 import { wireEvents } from "./appEvents";
 import { wireFlutterRun } from "./appFlutterRun";
 import { wireFocusReporting } from "./appFocusReporting";
@@ -146,6 +148,8 @@ async function main(): Promise<void> {
   wireNewWorkspaceControls();
   wireTabStripControls();
   wireUsageRefresh();
+  wireAgentSuspend();
+  wireSessionsCentre();
   wireAgeRefresh();
   wireTitlebarControls(winMinimizeEl, winMaximizeEl, winCloseEl);
   wireMenuBarNow();

@@ -2,6 +2,14 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-01 - suspend, resume and the Sessions centre
+- `settings.suspendedAgents` now persists: `suspended_agents` in `settings.rs` keeps each record untyped. `lib.rs` registers the `herdr_cli` and `agent_private_bytes` commands from `agent_suspend.rs`. Pages: `areas/agent-suspend.md`, `settings.md`.
+- The per-OS `process_tree_private_bytes` moved to `crate::platform` (`platform_win32.rs`, `platform_macos.rs`). The macOS version returns `None`. Page: `areas/macos-port.md`.
+- The `Sessions` button in the status bar (`src/appSessions.ts`, `src/ui/sessionsPopover.ts`) is the only entry point for Suspend, Resume and Close. No shortcut or menu item exists. Pages: `areas/agent-suspend.md`, `map.md`, `code_map.md`.
+- Suspend now focuses the workspace, the tab and the pane before it sends `/exit`. herdr drops key presses for a pane that the GUI client does not view. Page: `areas/agent-suspend.md`.
+- Review fixes: a resume does not take the focus when the user moved it. A stopped suspend shows a notice about `/exit` in the prompt. `agent_start_failed` adds a folder hint. A Rust test pins the `suspendedAgents` key. Page: `areas/agent-suspend.md`.
+- A click on a Sessions centre row outside its buttons focuses the workspace, the tab and the pane, and closes the centre (`onFocusRow`). Enter or Space on a focused row does the same. Page: `areas/agent-suspend.md`.
+
 ## 2026-11-24 - drop stale flutter marker
 - Removed the `flutter.rs:359` marker row from `shortcut-markers.md` and the link in `areas/flutter-android.md`. Commit d3afbbda made module detection generic, so the marker is gone.
 

@@ -368,7 +368,7 @@ const STOP_SERVER_TIMEOUT: Duration = Duration::from_secs(15);
 /// `stop_server` (spec §3.4 "dependency injection") so a test can exercise
 /// the timeout-and-kill behavior against any long-running command with a
 /// short timeout, without needing a real herdr binary or a 15s wait.
-async fn run_output_with_timeout(
+pub(crate) async fn run_output_with_timeout(
     mut cmd: AsyncCommand,
     timeout: Duration,
 ) -> Result<std::process::Output, String> {

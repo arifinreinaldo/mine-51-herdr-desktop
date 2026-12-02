@@ -16,4 +16,5 @@
 - Unit tests always run the Windows shortcut table (`src/shortcuts.ts:493-494`).
 - Several Rust modules have Windows-only parts (`src-tauri/src/lib.rs:19-24`). Check `#[cfg]` gates before you add a macOS path.
 - Rust platform facts live in `platform_macos.rs` (`crate::platform`). `record.rs` and `mirror_tools.rs` still have Windows-only parts.
+- `process_tree_private_bytes` returns `None` on macOS (`platform_macos.rs`). The suspend confirm says "Frees its memory.", and the Sessions centre skips the MB read (`IS_MAC`, `src/appSessions.ts`).
 - Plan: `docs/phase1_7-plan.md` (old; see [[doc-mismatches]]).

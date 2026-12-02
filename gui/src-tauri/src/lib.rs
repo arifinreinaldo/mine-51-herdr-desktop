@@ -1,6 +1,7 @@
 //! herdr GUI Tauri backend (spec §4). See each module's doc comment for what
 //! is stubbed vs. implemented for real.
 
+pub mod agent_suspend;
 pub mod android;
 pub mod android_db;
 pub mod clipboard;
@@ -189,6 +190,8 @@ pub fn run(start: Instant) {
             statusline::statusline_status,
             statusline::statusline_install,
             statusline::statusline_undo,
+            agent_suspend::herdr_cli,
+            agent_suspend::agent_private_bytes,
         ])
         .setup(move |app| {
             let app_handle = app.handle().clone();

@@ -30,6 +30,7 @@ export const perfHudEl = document.getElementById("perf-hud") as HTMLDivElement;
 export const errorNoticesEl = document.getElementById("error-notices") as HTMLDivElement;
 export const copyNoticeEl = document.getElementById("copy-notice") as HTMLDivElement;
 export const statusAgentCountsEl = document.getElementById("status-agent-counts") as HTMLDivElement;
+export const statusSessionsEl = document.getElementById("status-sessions") as HTMLDivElement;
 export const statusConnectionEl = document.getElementById("status-connection") as HTMLDivElement;
 export const statusUsageEl = document.getElementById("status-usage") as HTMLDivElement;
 // The title text only: `#titlebar-center` also holds `#run-toolbar`, so

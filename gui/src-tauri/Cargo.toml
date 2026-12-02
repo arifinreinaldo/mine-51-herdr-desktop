@@ -104,6 +104,8 @@ windows = { version = "0.61", features = [
     "Win32_System_JobObjects",        # kill-on-close job for the recorder
     "Win32_System_Threading",         # OpenProcess; the job limit struct needs it
     "Win32_Security",                 # CreateJobObjectW's SECURITY_ATTRIBUTES parameter
+    "Win32_System_Diagnostics_ToolHelp", # platform_win32.rs: process_tree_private_bytes walks the process tree
+    "Win32_System_ProcessStatus",     # platform_win32.rs: GetProcessMemoryInfo (private bytes)
 ] }
 
 # macOS only: restores the main window's size and position between launches.

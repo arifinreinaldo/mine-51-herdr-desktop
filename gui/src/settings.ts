@@ -3,6 +3,7 @@
 // field-for-field (camelCase on the wire both sides).
 
 import { invoke } from "@tauri-apps/api/core";
+import type { SuspendedAgent } from "./agentSuspend";
 
 export type AgentSort = "priority" | "server_order";
 
@@ -26,6 +27,8 @@ export interface Settings {
   flutterFlavors: Record<string, string>;
   /** Git MVP spec §6.1: the Source Control section is open. */
   sourceControlOpen: boolean;
+  /** Suspend / Resume: `{pane id -> suspended Claude record}`, reconciled on each snapshot (`appAgentSuspend.ts`). */
+  suspendedAgents: Record<string, SuspendedAgent>;
 }
 
 export interface SettingsGetResponse {
@@ -47,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   flutterDevices: {},
   flutterFlavors: {},
   sourceControlOpen: false,
+  suspendedAgents: {},
 };
 
 export async function loadSettings(): Promise<SettingsGetResponse> {

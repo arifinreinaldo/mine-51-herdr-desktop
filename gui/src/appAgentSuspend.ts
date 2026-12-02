@@ -1,0 +1,225 @@
+// Suspend / Resume of one Claude pane: the flow around the pure layer in `agentSuspend.ts`.
+
+import { invoke } from "@tauri-apps/api/core";
+import { agentTaskTitle } from "./agentText";
+import {
+  reconcileSuspended,
+  resumeBlockReason,
+  resumeFailureText,
+  suspendBlockReason,
+  suspendDetail,
+  suspendedNotice,
+  suspendEvents,
+  suspendSnapshotReason,
+  toMB,
+  type CliAgent,
+} from "./agentSuspend";
+import { errorMessage, invokeOk, invokeSafe, showErrorNotice, showInfoNotice } from "./appApi";
+import { requireConnected } from "./appConnectionGuard";
+import { canvas, errorNoticesEl, overlayRoot } from "./appDom";
+import { appState, persistSettings } from "./appState";
+import { focusAgentSequence } from "./appStatusBar";
+import { keyEvent } from "./appTerminalInput";
+import type { RawSnapshot } from "./appTypes";
+import { saveSettings } from "./settings";
+import { subscribeSnapshot } from "./snapshotBus";
+import { openConfirmPopover } from "./ui/confirmPopover";
+
+const SUBMIT_DELAY_MS = 300;
+const EXIT_TIMEOUT_MS = 10_000;
+const exitTimers = new Map<string, number>();
+const busy = new Set<string>();
+const resuming = new Set<string>();
+
+function agentInPane(paneId: string) {
+  return appState.snapshot?.agents.find((a) => a.pane_id === paneId);
+}
+
+/** `undefined` means the CLI failed (`invokeSafe` already showed the error). `[]` is a valid answer. */
+async function liveAgents(): Promise<CliAgent[] | undefined> {
+  return (await invokeSafe<{ agents: CliAgent[] }>("herdr_cli", { op: { op: "agent_list" } }))?.agents;
+}
+
+function forget(paneId: string): void {
+  window.clearTimeout(exitTimers.get(paneId));
+  exitTimers.delete(paneId);
+  const records = { ...appState.settings.suspendedAgents };
+  delete records[paneId];
+  appState.settings.suspendedAgents = records;
+  persistSettings();
+}
+
+export async function requestSuspend(paneId: string): Promise<void> {
+  if (!requireConnected() || busy.has(paneId)) return;
+  if (exitTimers.has(paneId)) {
+    showInfoNotice("Claude is already closing in this pane");
+    return;
+  }
+  const quick = suspendSnapshotReason(agentInPane(paneId));
+  if (quick) {
+    showInfoNotice(quick);
+    return;
+  }
+  busy.add(paneId);
+  try {
+    const [agents, bytes] = await Promise.all([liveAgents(), invokeSafe<number | null>("agent_private_bytes", { paneId })]);
+    if (agents === undefined) return; // CLI failed; [] is a valid answer
+    const reason = suspendBlockReason(agents.find((a) => a.pane_id === paneId));
+    if (reason) {
+      showInfoNotice(reason);
+      return;
+    }
+    const title = agentTaskTitle(agentInPane(paneId)) ?? "Claude";
+    const freedMB = toMB(bytes);
+    openConfirmPopover(overlayRoot, canvas, {
+      titlePrefix: "Suspend ",
+      titleName: title,
+      titleSuffix: "?",
+      detail: suspendDetail(freedMB),
+      confirmLabel: "Suspend",
+      onConfirm: () => void runSuspend(paneId, title, freedMB),
+    });
+  } finally {
+    busy.delete(paneId);
+  }
+}
+
+async function runSuspend(paneId: string, title: string, freedMB: number | null): Promise<void> {
+  if (busy.has(paneId) || exitTimers.has(paneId)) return;
+  busy.add(paneId);
+  try {
+    // Re-check: Claude can start work while the confirm is open.
+    const agents = await liveAgents();
+    if (agents === undefined) return; // CLI failed; [] is a valid answer
+    const agent = agents.find((a) => a.pane_id === paneId);
+    const reason = suspendSnapshotReason(agentInPane(paneId)) ?? suspendBlockReason(agent);
+    const sessionId = agent?.agent_session?.value;
+    const cwd = agent?.cwd;
+    if (reason || !sessionId || !cwd) {
+      showInfoNotice(reason ?? "Claude has no session id yet");
+      return;
+    }
+    // Same tick, no await in between: herdr clears the session id when Claude exits (herdr src/terminal/state.rs:551-560).
+    exitTimers.set(paneId, window.setTimeout(() => onExitTimeout(paneId), EXIT_TIMEOUT_MS));
+    appState.settings.suspendedAgents = {
+      ...appState.settings.suspendedAgents,
+      [paneId]: { sessionId, cwd, title, suspendedAt: Date.now(), freedMB, exited: false },
+    };
+    try {
+      await saveSettings(appState.settings);
+    } catch (err) {
+      showErrorNotice(`Not suspended: the session id could not be saved (${errorMessage(err)})`);
+      forget(paneId);
+      return;
+    }
+    // herdr drops key presses for a pane the client does not view (herdr src/server/headless.rs:2394-2424): show it first.
+    const pane = appState.snapshot?.panes.find((p) => p.pane_id === paneId);
+    if (!pane) {
+      forget(paneId);
+      return;
+    }
+    await focusAgentSequence(pane);
+    // onSnapshot forgets the pane when Claude turns working: send nothing more then.
+    if (!exitTimers.has(paneId)) return;
+    if (!safeToType(paneId) || !(await invokeOk("send_input", { paneId, events: suspendEvents(keyEvent) }))) {
+      forget(paneId);
+      return;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, SUBMIT_DELAY_MS));
+    if (!exitTimers.has(paneId)) return;
+    if (!safeToType(paneId)) {
+      forget(paneId);
+      // The first batch already typed `/exit`: the user must know it may still sit in the prompt.
+      showInfoNotice("Suspend stopped: Claude is no longer idle. Check the pane's prompt: /exit may still be typed there.");
+      return;
+    }
+    if (!(await invokeOk("send_input", { paneId, events: [keyEvent("Enter", 0)] }))) forget(paneId);
+  } finally {
+    busy.delete(paneId);
+  }
+}
+
+/** Re-check right before each key batch: the gates ran before the save await and the 300 ms gap, and Claude may have turned working or blocked since. */
+function safeToType(paneId: string): boolean {
+  return exitTimers.has(paneId) && suspendSnapshotReason(agentInPane(paneId)) === null;
+}
+
+/** The record stays dormant; `reconcileSuspended` drops it after `DORMANT_MS`. */
+function onExitTimeout(paneId: string): void {
+  exitTimers.delete(paneId);
+  if (appState.settings.suspendedAgents[paneId]?.exited !== false) return;
+  showErrorNotice(
+    "Claude did not exit in 10 s. A dialog in the pane may have taken the keys. Resume shows only if Claude exits within 1 minute.",
+  );
+}
+
+/** `true` only when herdr started Claude with `--resume`: the Sessions centre then focuses the pane (`appSessions.ts`). */
+export async function requestResume(paneId: string): Promise<boolean> {
+  if (!requireConnected()) return false;
+  if (resuming.has(paneId)) {
+    showInfoNotice(`Still resuming ${appState.settings.suspendedAgents[paneId]?.title ?? "Claude"}…`);
+    return false;
+  }
+  if (busy.has(paneId)) return false;
+  busy.add(paneId);
+  try {
+    const agents = await liveAgents();
+    if (agents === undefined) return false; // CLI failed; [] is a valid answer
+    const record = appState.settings.suspendedAgents[paneId];
+    const pane = appState.snapshot?.panes.find((p) => p.pane_id === paneId);
+    const reason = resumeBlockReason(record, pane, paneId, agents);
+    if (reason || !record) {
+      showInfoNotice(reason ?? "No suspended Claude session for this pane");
+      return false;
+    }
+    // Sticky until the CLI returns: `showInfoNotice` removes itself after 4 s (appApi.ts:8), and herdr waits up to 60 s.
+    const pending = document.createElement("div");
+    pending.className = "error-notice info-notice";
+    pending.textContent = `Resuming ${record.title}…`;
+    errorNoticesEl.appendChild(pending);
+    // reconcileSuspended skips the pane until the CLI answers: a Claude that starts and exits again must not take the record with it.
+    resuming.add(paneId);
+    try {
+      await invoke("herdr_cli", { op: { op: "resume_claude", pane_id: paneId, session_id: record.sessionId } });
+      forget(paneId);
+      return true;
+    } catch (err) {
+      showErrorNotice(resumeFailureText(err));
+      return false;
+    } finally {
+      resuming.delete(paneId);
+      pending.remove();
+    }
+  } finally {
+    busy.delete(paneId);
+  }
+}
+
+function onSnapshot(snapshot: RawSnapshot): void {
+  // A starting server sends no panes: it must not drop every record.
+  if (snapshot.panes.length === 0) return;
+  // A draft after the cursor can turn `/exit` into a prompt (the Ctrl+E limit in `suspendEvents`): a turn starts, and nothing is suspended.
+  for (const id of [...exitTimers.keys()]) {
+    if (snapshot.agents.some((a) => a.pane_id === id && a.agent_status === "working")) {
+      forget(id);
+      showErrorNotice("Not suspended: Claude got the text as a prompt and started a turn. Check the pane.");
+    }
+  }
+  const result = reconcileSuspended(appState.settings.suspendedAgents, snapshot.panes, snapshot.agents, Date.now(), resuming);
+  if (!result.changed) return;
+  appState.settings.suspendedAgents = result.records;
+  persistSettings();
+  for (const id of result.exited) {
+    if (exitTimers.has(id)) showInfoNotice(suspendedNotice(result.records[id]));
+  }
+  for (const [id, timer] of exitTimers) {
+    if (result.records[id]?.exited !== false) {
+      window.clearTimeout(timer);
+      exitTimers.delete(id);
+    }
+  }
+}
+
+export function wireAgentSuspend(): void {
+  subscribeSnapshot(onSnapshot);
+}

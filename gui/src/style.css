@@ -1458,6 +1458,51 @@ body.has-workspace-colors #tab-strip {
   color: var(--descriptionForeground);
 }
 
+/* Sessions centre (`ui/sessionsPopover.ts`). */
+.sessions-popover {
+  width: 380px;
+  padding: 6px 0;
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+
+.sessions-popover__header {
+  padding: 2px 12px 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--descriptionForeground);
+}
+
+.sessions-popover__empty {
+  padding: 4px 12px;
+  color: var(--descriptionForeground);
+}
+
+.session-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.session-row:hover {
+  background: var(--list-hoverBackground);
+}
+
+.session-row__title,
+.session-row__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-row__meta {
+  font-size: var(--fs-xs);
+  color: var(--descriptionForeground);
+}
+
 /* ---------------------------------------------------------------------- */
 /* Keyboard shortcuts / About / What's New modal                          */
 /* ---------------------------------------------------------------------- */

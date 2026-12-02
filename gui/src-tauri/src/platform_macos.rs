@@ -147,3 +147,9 @@ pub fn gemini_version_command() -> tokio::process::Command {
 pub async fn kill_process_tree(pid: Option<u32>) {
     let _ = pid; // no-op on non-Windows
 }
+
+/// Not measured off Windows: `agent_private_bytes` returns `None`, and the
+/// suspend confirm says "Frees its memory."
+pub fn process_tree_private_bytes(_root: u32) -> Option<u64> {
+    None
+}

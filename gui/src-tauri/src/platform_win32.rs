@@ -173,3 +173,65 @@ pub async fn kill_process_tree(pid: Option<u32>) {
         let _ = kill.status().await;
     }
 }
+
+/// Private bytes (commit charge) of `root` and all of its descendants, for
+/// `agent_suspend::agent_private_bytes`. `None` when `root` cannot be read.
+pub fn process_tree_private_bytes(root: u32) -> Option<u64> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let mut procs = Vec::new();
+    // SAFETY: `entry` is a sized PROCESSENTRY32W that lives across every call;
+    // the snapshot handle is closed below.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            procs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    crate::agent_suspend::tree_sum(root, &procs, |pid| {
+        // SAFETY: the handle comes from `OpenProcess` and is closed below;
+        // `counters` is sized by its own `cb` field.
+        unsafe {
+            // The query right alone: the test `private_bytes_of_this_process` proves it is enough.
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+                cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                ..Default::default()
+            };
+            let read = GetProcessMemoryInfo(
+                process,
+                (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX)
+                    .cast::<PROCESS_MEMORY_COUNTERS>(),
+                counters.cb,
+            );
+            let _ = CloseHandle(process);
+            read.ok().map(|()| counters.PrivateUsage as u64)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    /// `OpenProcess` gives a handle with only the rights it asks for, so this
+    /// also proves `PROCESS_QUERY_LIMITED_INFORMATION` is enough for
+    /// `GetProcessMemoryInfo`.
+    #[test]
+    fn private_bytes_of_this_process() {
+        assert!(super::process_tree_private_bytes(std::process::id()).unwrap_or(0) > 0);
+    }
+}

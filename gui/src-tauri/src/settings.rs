@@ -66,6 +66,11 @@ pub struct Settings {
     /// `#[serde(default)]` keeps an older `settings.json` loading (`false`).
     #[serde(default)]
     pub source_control_open: bool,
+    /// Suspend / Resume (`src/agentSuspend.ts`): `{pane_id -> record}`. Untyped on
+    /// purpose: one malformed record must not mark the whole file corrupted
+    /// (that resets every setting). The frontend checks each record.
+    #[serde(default)]
+    pub suspended_agents: HashMap<String, serde_json::Value>,
 }
 
 fn default_theme() -> String {
@@ -100,6 +105,7 @@ impl Default for Settings {
             flutter_devices: HashMap::new(),
             flutter_flavors: HashMap::new(),
             source_control_open: false,
+            suspended_agents: HashMap::new(),
         }
     }
 }
@@ -255,10 +261,26 @@ mod tests {
             ..Settings::default()
         };
         settings.workspace_colors.insert("ws-1".to_string(), 3);
+        // One valid record and one malformed one. The field is untyped, so both
+        // survive, and the file does not load as corrupted.
+        let valid = serde_json::json!({
+            "sessionId": "53ed52ed-6ecb-4216-95c4-8d7899d52363",
+            "cwd": "C:\\proj",
+            "title": "Fix the build",
+            "suspendedAt": 1,
+            "freedMB": 600,
+            "exited": true
+        });
+        let malformed = serde_json::json!({ "exited": "not a bool" });
+        settings.suspended_agents.insert("w1:p1".to_string(), valid);
+        settings
+            .suspended_agents
+            .insert("w1:p2".to_string(), malformed.clone());
         save_settings_to(&path, &settings).unwrap();
         let response = load_settings_from(&path);
         assert!(!response.corrupted);
         assert_eq!(response.settings, settings);
+        assert_eq!(response.settings.suspended_agents["w1:p2"], malformed);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -339,6 +361,25 @@ mod tests {
         // field existed must still load fine, defaulting to unpinned.
         assert!(!response.settings.agent_list_pinned);
         assert!(!response.settings.source_control_open);
+        assert!(response.settings.suspended_agents.is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn suspended_agents_loads_from_its_camel_case_wire_name() {
+        // The frontend writes `suspendedAgents`: a rename on either side must fail here.
+        let path = temp_path("suspended-wire");
+        std::fs::write(
+            &path,
+            r#"{"suspendedAgents": {"w1:p1": {"sessionId":"abc","cwd":"C:/x","title":"T","suspendedAt":1,"freedMB":null,"exited":true}}}"#,
+        )
+        .unwrap();
+        let response = load_settings_from(&path);
+        assert!(!response.corrupted);
+        assert_eq!(
+            response.settings.suspended_agents["w1:p1"]["sessionId"],
+            "abc"
+        );
         let _ = std::fs::remove_file(&path);
     }
 }
