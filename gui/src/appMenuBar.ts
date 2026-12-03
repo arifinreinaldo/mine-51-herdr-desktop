@@ -222,6 +222,12 @@ export const menuBarContext: MenuBarContext = {
     menuBarContext.desktopNotifications = appState.settings.desktopNotifications;
     persistSettings();
   },
+  syncTabNameToClaude: appState.settings.syncTabNameToClaude,
+  onToggleSyncTabNameToClaude: () => {
+    appState.settings.syncTabNameToClaude = !appState.settings.syncTabNameToClaude;
+    menuBarContext.syncTabNameToClaude = appState.settings.syncTabNameToClaude;
+    persistSettings();
+  },
   onOpenSettings: () => void invokeSafe("open_settings"),
   onSetupWizard: () => openSetupWizard(),
   onStopServer: () => {
@@ -330,6 +336,7 @@ export function refreshMenuBarContext(): void {
   menuBarContext.currentThemeId = appState.settings.theme;
   menuBarContext.themes = appState.themeRegistry.list();
   menuBarContext.desktopNotifications = appState.settings.desktopNotifications;
+  menuBarContext.syncTabNameToClaude = appState.settings.syncTabNameToClaude;
   menuBarContext.autostartEnabled = autostartEnabled;
   menuBarContext.updateAvailable = Boolean(appState.snapshot?.update_available);
   menuBarContext.latestReleaseNotesAvailable = Boolean(appState.snapshot?.latest_release_notes_available);

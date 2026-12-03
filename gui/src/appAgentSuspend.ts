@@ -235,6 +235,8 @@ export async function renameTab(tabId: string, label: string): Promise<void> {
   if (!requireConnected()) return;
   // `undefined`: `invokeSafe` already showed the error. A failed rename types nothing.
   if ((await api("tab.rename", { tab_id: tabId, label })) === undefined) return;
+  // Opt-in: the draft clear before `/rename` is not verified live, and a failed clear sends the draft as a paid prompt.
+  if (!appState.settings.syncTabNameToClaude) return;
   // Read after the await, right before typing: Claude may have started work, or a second Claude may have joined the tab.
   const plan = renameSyncPlan(appState.snapshot?.agents ?? [], tabId);
   if (!plan) return;
@@ -244,7 +246,10 @@ export async function renameTab(tabId: string, label: string): Promise<void> {
   }
   const { paneId } = plan;
   // A suspend, resume or earlier rename of this pane is in flight: its keys must not mix with these.
-  if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) return;
+  if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) {
+    showInfoNotice("Claude is busy with another action: the tab name was not synced to the Claude app");
+    return;
+  }
   busy.add(paneId);
   try {
     // The CLI, not `send_input`: herdr drops `send_input` keys for a pane the GUI does not view (herdr src/server/headless.rs:2394-2424).

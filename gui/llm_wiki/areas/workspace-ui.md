@@ -28,5 +28,5 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 - `renderTabsNow` and `renderSidebarNow` keep a JSON key of what they draw (rows, ages, seen-done dots; workspaces, agent lines, workspace colors, theme colors, `filesExpanded`) and return early when it is unchanged. `force=true` skips that check.
 - One Tauri `snapshot` listener lives in `src/appEvents.ts`. It calls `publishSnapshot` (`src/snapshotBus.ts`); `appFiles`, `appSourceControl`, `appFlutterRun` and `appTabStrip` use `subscribeSnapshot`. A throwing subscriber is logged and does not stop the others.
 - `#menubar` has `role="menubar"`. `wireMenuBar` sets the title roles and `aria-expanded`. Left and Right move focus between the titles.
-- A committed tab rename (tab strip, F2, `Tab ▸ Rename Tab…`) calls `renameTab` (`src/appAgentSuspend.ts`). It can type `/rename` into the Claude of the tab. See [[agent-suspend]].
+- A committed tab rename (tab strip, F2, `Tab ▸ Rename Tab…`) calls `renameTab` (`src/appAgentSuspend.ts`). When the View option `Sync Tab Name to the Claude App` is on (default off), it types `/rename` into the Claude of the tab. See [[agent-suspend]].
 - Tests: `tests/unit/workspace/`, `tests/unit/notifications/`, `tests/unit/ui/`.

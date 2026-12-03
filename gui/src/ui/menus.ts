@@ -56,6 +56,8 @@ export interface MenuBarContext {
   onZoomReset(): void;
   desktopNotifications: boolean;
   onToggleDesktopNotifications(): void;
+  syncTabNameToClaude: boolean;
+  onToggleSyncTabNameToClaude(): void;
 
   onOpenSettings(): void;
   onOpenKeyboardShortcuts(): void;
@@ -223,6 +225,12 @@ function viewMenuItems(ctx: MenuBarContext): MenuItemSpec[] {
       checked: ctx.desktopNotifications,
       separatorBefore: true,
       onSelect: ctx.onToggleDesktopNotifications,
+    },
+    {
+      id: "view.syncTabNameToClaude",
+      label: "Sync Tab Name to the Claude App (types /rename into an idle Claude)",
+      checked: ctx.syncTabNameToClaude,
+      onSelect: ctx.onToggleSyncTabNameToClaude,
     },
     {
       id: "view.sourceControl",

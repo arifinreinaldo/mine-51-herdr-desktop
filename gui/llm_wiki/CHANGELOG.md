@@ -2,6 +2,12 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-03 - tab rename sync is opt-in and re-checks Claude
+- New setting `syncTabNameToClaude` (Rust `sync_tab_name_to_claude`), off by default. `View ▸ Sync Tab Name to the Claude App` toggles it. When it is off, `renameTab` renames the tab and types nothing. The live check of the draft clear has not run. Pages: `areas/agent-suspend.md`, `settings.md`.
+- `rename_calls` (`src-tauri/src/agent_suspend.rs`) gives the rename key calls in run order. `cli_args` now gives one argv list per CLI call, and `herdr_cli` stops at the first failure. Page: `areas/agent-suspend.md`.
+- Before the clear keys, `herdr_cli` runs `herdr agent list`. `rename_block_reason` requires an idle or done Claude in the pane, else the op fails with `agent_not_ready` and sends no key. Page: `areas/agent-suspend.md`.
+- A rename while a suspend, resume or other rename of the pane runs now shows an info notice instead of nothing. Page: `areas/agent-suspend.md`.
+
 ## 2026-12-03 - Sessions centre names rows by tab
 - `sessionRows` titles a row with `sessionTabName` (`src/agentSuspend.ts`): the tab name if renamed, else `workspace - index`. The task title moves to the meta line. Page: `areas/agent-suspend.md`.
 

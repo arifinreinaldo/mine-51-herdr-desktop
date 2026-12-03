@@ -52,6 +52,8 @@ function fakeContext(): MenuBarContext {
     onZoomReset: noop,
     desktopNotifications: true,
     onToggleDesktopNotifications: noop,
+    syncTabNameToClaude: false,
+    onToggleSyncTabNameToClaude: noop,
     onOpenSettings: noop,
     onOpenKeyboardShortcuts: noop,
     onReloadConfig: noop,

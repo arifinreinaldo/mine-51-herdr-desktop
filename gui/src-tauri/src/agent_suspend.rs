@@ -107,10 +107,40 @@ pub fn clear_prompt_args(pane_id: &str) -> Vec<String> {
     args
 }
 
-/// The argv after the herdr binary.
-pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<String>, String> {
+/// The rename op's CLI calls, in run order: the draft clear, then `/rename`.
+/// A refused pane id or name gives `Err` and no call, so it clears no draft.
+pub fn rename_calls(pane_id: &str, name: &str) -> Result<[Vec<String>; 2], String> {
+    if !valid_pane_id(pane_id) {
+        return Err(format!("invalid pane id: {pane_id}"));
+    }
+    // Fixed prefix: the name stays one `/rename` argument, never a flag or another command.
+    let text = format!("/rename {}", rename_arg(name)?);
+    Ok([
+        clear_prompt_args(pane_id),
+        vec!["agent".into(), "prompt".into(), pane_id.into(), text],
+    ])
+}
+
+/// Why the rename keys must not go to `pane_id`, from the `agent list`
+/// result, or `None`. The webview gate ran before `tab.rename` resolved, and
+/// herdr does not refuse a working Claude, so the clear could eat its input.
+pub fn rename_block_reason(list: &Value, pane_id: &str) -> Option<&'static str> {
+    let agent = list["agents"]
+        .as_array()
+        .and_then(|agents| agents.iter().find(|a| a["pane_id"] == pane_id));
+    match agent {
+        Some(a) if a["agent"] == "claude" => match a["agent_status"].as_str() {
+            Some("idle" | "done") => None,
+            _ => Some("Claude is not idle"),
+        },
+        _ => Some("Claude is not in the pane"),
+    }
+}
+
+/// The argv lists after the herdr binary, one per CLI call, in run order.
+pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<Vec<String>>, String> {
     match op {
-        HerdrCliOp::AgentList => Ok(vec!["agent".into(), "list".into()]),
+        HerdrCliOp::AgentList => Ok(vec![vec!["agent".into(), "list".into()]]),
         HerdrCliOp::ResumeClaude {
             pane_id,
             session_id,
@@ -122,7 +152,7 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<String>, String> {
             if !crate::usage::is_valid_session_id(session_id) || session_id.starts_with('-') {
                 return Err("invalid Claude session id".into());
             }
-            Ok([
+            Ok(vec![[
                 "agent",
                 "start",
                 name,
@@ -138,16 +168,9 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<String>, String> {
             ]
             .into_iter()
             .map(String::from)
-            .collect())
+            .collect()])
         }
-        HerdrCliOp::RenameClaude { pane_id, name } => {
-            if !valid_pane_id(pane_id) {
-                return Err(format!("invalid pane id: {pane_id}"));
-            }
-            // Fixed prefix: the name stays one `/rename` argument, never a flag or another command.
-            let text = format!("/rename {}", rename_arg(name)?);
-            Ok(vec!["agent".into(), "prompt".into(), pane_id.clone(), text])
-        }
+        HerdrCliOp::RenameClaude { pane_id, name } => rename_calls(pane_id, name).map(Vec::from),
     }
 }
 
@@ -216,14 +239,14 @@ async fn run_herdr(args: Vec<String>, timeout: Duration) -> Result<Value, ApiErr
 
 /// `herdr agent list`, `herdr agent start ... -- --resume <id>`, or
 /// `herdr agent send-keys` then `herdr agent prompt <pane> "/rename <name>"`.
-/// Returns the response `result` object.
+/// Returns the response `result` object of the last call.
 #[tauri::command]
 pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let args = cli_args(&op, &resume_agent_name(now_ms)).map_err(|message| ApiError {
+    let calls = cli_args(&op, &resume_agent_name(now_ms)).map_err(|message| ApiError {
         code: "invalid_argument".into(),
         message,
     })?;
@@ -231,11 +254,22 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         HerdrCliOp::AgentList | HerdrCliOp::RenameClaude { .. } => QUERY_TIMEOUT,
         HerdrCliOp::ResumeClaude { .. } => START_TIMEOUT,
     };
-    // Only after `cli_args` accepted the pane id and the name: a refused name clears no draft.
+    // Only after `cli_args` accepted the pane id and the name: a refused name runs no call.
     if let HerdrCliOp::RenameClaude { pane_id, .. } = &op {
-        run_herdr(clear_prompt_args(pane_id), QUERY_TIMEOUT).await?;
+        let list = run_herdr(vec!["agent".into(), "list".into()], QUERY_TIMEOUT).await?;
+        if let Some(reason) = rename_block_reason(&list, pane_id) {
+            return Err(ApiError {
+                code: "agent_not_ready".into(),
+                message: reason.into(),
+            });
+        }
     }
-    run_herdr(args, timeout).await
+    let mut result = Value::Null;
+    // `?` stops at the first failed call: a failed clear types no `/rename`.
+    for args in calls {
+        result = run_herdr(args, timeout).await?;
+    }
+    Ok(result)
 }
 
 /// Private bytes of the pane's foreground process (Claude) and all of its
@@ -302,15 +336,16 @@ mod tests {
     fn agent_list_argv() {
         assert_eq!(
             cli_args(&HerdrCliOp::AgentList, "n").unwrap(),
-            ["agent", "list"]
+            [["agent", "list"]]
         );
     }
 
     #[test]
     fn resume_argv_is_exact() {
-        let args = cli_args(&resume("w1W:p1", ID), "cowbell-1").unwrap();
+        let calls = cli_args(&resume("w1W:p1", ID), "cowbell-1").unwrap();
+        assert_eq!(calls.len(), 1);
         assert_eq!(
-            args,
+            calls[0],
             [
                 "agent",
                 "start",
@@ -392,7 +427,7 @@ mod tests {
     #[test]
     fn rename_argv_is_exact() {
         assert_eq!(
-            cli_args(&rename("w1W:p1", "  Fix the build  "), "n").unwrap(),
+            cli_args(&rename("w1W:p1", "  Fix the build  "), "n").unwrap()[1],
             ["agent", "prompt", "w1W:p1", "/rename Fix the build"]
         );
         // The whole name stays one argument after the fixed prefix.
@@ -402,7 +437,7 @@ mod tests {
             ("\"q\" C:\\dir", "/rename \"q\" C:\\dir"),
             ("Café 修正 🚀", "/rename Café 修正 🚀"),
         ] {
-            assert_eq!(cli_args(&rename("w1:p1", name), "n").unwrap()[3], text);
+            assert_eq!(cli_args(&rename("w1:p1", name), "n").unwrap()[1][3], text);
         }
         assert!(cli_args(&rename("w1:p1", &"é".repeat(100)), "n").is_ok());
     }
@@ -442,6 +477,57 @@ mod tests {
         assert_eq!(args.len(), 68);
         assert_eq!(args[..4], ["agent", "send-keys", "w1:p1", "ctrl+e"]);
         assert!(args[4..].iter().all(|key| key == "ctrl+u"));
+    }
+
+    #[test]
+    fn rename_calls_clear_then_prompt() {
+        let calls = cli_args(&rename("w1:p1", "Fix"), "n").unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], clear_prompt_args("w1:p1"));
+        assert_eq!(calls[0][..4], ["agent", "send-keys", "w1:p1", "ctrl+e"]);
+        assert_eq!(calls[0].len(), 4 + PROMPT_CLEAR_KEYS);
+        assert!(calls[0][4..].iter().all(|key| key == "ctrl+u"));
+        assert_eq!(calls[1], ["agent", "prompt", "w1:p1", "/rename Fix"]);
+    }
+
+    #[test]
+    fn rename_calls_refuse_before_any_call() {
+        assert!(rename_calls("w1:p1", "a\nb").is_err());
+        assert!(rename_calls("-x", "ok").is_err());
+        assert!(cli_args(&rename("w1:p1", ""), "n").is_err());
+    }
+
+    #[test]
+    fn rename_block_reason_needs_an_idle_claude_in_the_pane() {
+        let list = |agent: &str, status: &str| {
+            serde_json::json!({"type": "agent_list", "agents": [
+                {"pane_id": "w1:p9", "agent": "claude", "agent_status": "idle"},
+                {"pane_id": "w1:p1", "agent": agent, "agent_status": status},
+            ]})
+        };
+        assert_eq!(rename_block_reason(&list("claude", "idle"), "w1:p1"), None);
+        assert_eq!(rename_block_reason(&list("claude", "done"), "w1:p1"), None);
+        for status in ["working", "blocked", "unknown", ""] {
+            assert_eq!(
+                rename_block_reason(&list("claude", status), "w1:p1"),
+                Some("Claude is not idle"),
+                "{status:?}"
+            );
+        }
+        let not_there = Some("Claude is not in the pane");
+        assert_eq!(
+            rename_block_reason(&list("codex", "idle"), "w1:p1"),
+            not_there
+        );
+        assert_eq!(
+            rename_block_reason(&list("claude", "idle"), "w1:p2"),
+            not_there
+        );
+        assert_eq!(
+            rename_block_reason(&serde_json::json!({}), "w1:p1"),
+            not_there
+        );
+        assert_eq!(rename_block_reason(&Value::Null, "w1:p1"), not_there);
     }
 
     #[test]
