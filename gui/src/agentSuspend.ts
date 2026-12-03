@@ -208,22 +208,29 @@ export interface SessionRow {
 
 /** Every Claude pane in Cowbell, in snapshot pane order, so a row keeps its
  * place when it turns suspended. `where` is passed in so this module stays pure. */
+/** A renamed tab keeps its name. A default tab (herdr names it by its position: "1", "2") reads "workspace - index".
+ * shortcut: a tab the user renamed to digits only reads as a default one, change it if herdr exposes the custom flag. */
+export function sessionTabName(workspace: string, tab: string): string {
+  return /^\d+$/.test(tab) ? `${workspace} - ${tab}` : tab;
+}
+
 export function sessionRows(
   panes: readonly Pick<RawPane, "pane_id" | "workspace_id" | "tab_id">[],
   agents: readonly RawAgent[],
   records: SuspendedAgents,
   liveMB: ReadonlyMap<string, number | null>,
-  where: (workspaceId: string, tabId: string) => string,
+  tabName: (workspaceId: string, tabId: string) => string,
 ): SessionRow[] {
   const suspended = new Set(visibleSuspendedPaneIds(records, agents));
   return panes.flatMap((pane): SessionRow[] => {
     const agent = agents.find((a) => a.pane_id === pane.pane_id && a.agent === "claude");
     if (!agent && !suspended.has(pane.pane_id)) return [];
-    const base = { pane_id: pane.pane_id, where: where(pane.workspace_id, pane.tab_id) };
-    if (agent) return [{ ...base, title: agentTaskTitle(agent) ?? "Claude", status: agent.agent_status, mb: liveMB.get(pane.pane_id) ?? null }];
+    // The row name is the tab's; the Claude task title moves to the meta line (`where`).
+    const base = { pane_id: pane.pane_id, title: tabName(pane.workspace_id, pane.tab_id) };
+    if (agent) return [{ ...base, where: agentTaskTitle(agent) ?? "Claude", status: agent.agent_status, mb: liveMB.get(pane.pane_id) ?? null }];
     const record = records[pane.pane_id];
     // `isRecord` does not check `freedMB`: a hand-edited settings.json may hold anything there.
-    return [{ ...base, title: record.title, status: "suspended", mb: typeof record.freedMB === "number" ? record.freedMB : null }];
+    return [{ ...base, where: record.title, status: "suspended", mb: typeof record.freedMB === "number" ? record.freedMB : null }];
   });
 }
 

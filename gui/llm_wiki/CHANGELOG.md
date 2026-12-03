@@ -2,6 +2,9 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-03 - Sessions centre names rows by tab
+- `sessionRows` titles a row with `sessionTabName` (`src/agentSuspend.ts`): the tab name if renamed, else `workspace - index`. The task title moves to the meta line. Page: `areas/agent-suspend.md`.
+
 ## 2026-12-02 - tab rename sync to the Claude app
 - A tab rename committed in Cowbell calls `renameTab` (`src/appAgentSuspend.ts`). After `tab.rename`, it types `/rename <name>` into the one idle Claude of the tab. The Claude app thread then gets the same name. Two or more Claudes, or a busy Claude, show a notice and get no keys. Pages: `areas/agent-suspend.md`, `areas/workspace-ui.md`, `areas/keyboard.md`, `map.md`, `code_map.md`.
 - New `herdr_cli` op `rename_claude` (`src-tauri/src/agent_suspend.rs`): `rename_arg` checks the name, `herdr agent send-keys` empties a draft, and `herdr agent prompt` types the command. The live smoke test has not run.

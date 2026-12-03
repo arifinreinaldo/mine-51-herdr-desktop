@@ -175,7 +175,7 @@ describe("Sessions centre", () => {
     button(P, "Close")!.click();
     const confirm = document.querySelector(".confirm-popover");
     expect(confirm).not.toBeNull();
-    expect(confirm?.textContent).toContain("Old task");
+    expect(confirm?.textContent).toContain("w1:t1");
     expect(centre()).toBeNull();
     expect(mocks.requestClosePane).not.toHaveBeenCalled();
     document.querySelector<HTMLButtonElement>(".confirm-popover .btn--danger")!.click();

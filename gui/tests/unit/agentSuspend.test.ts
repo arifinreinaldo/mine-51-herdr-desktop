@@ -8,6 +8,7 @@ import {
   resumeFailureText,
   sameCwd,
   sessionRows,
+  sessionTabName,
   suspendBlockReason,
   suspendDetail,
   suspendEvents,
@@ -224,6 +225,12 @@ describe("sessionRows", () => {
   const pane = (id: string) => ({ pane_id: id, workspace_id: "w1", tab_id: "w1:t1" });
   const where = (w: string, t: string) => `${w}/${t}`;
 
+  it("names a default tab workspace - index and keeps a renamed tab's name", () => {
+    expect(sessionTabName("herdr", "2")).toBe("herdr - 2");
+    expect(sessionTabName("herdr", "api")).toBe("api");
+    expect(sessionTabName("herdr", "api 2")).toBe("api 2");
+  });
+
   it("lists live Claude panes and suspended panes in pane order", () => {
     const rows = sessionRows(
       [pane("a"), pane("b"), pane("c"), pane("d")],
@@ -233,8 +240,8 @@ describe("sessionRows", () => {
       where,
     );
     expect(rows.map((r) => r.pane_id)).toEqual(["a", "c"]);
-    expect(rows[0]).toMatchObject({ title: "Fix the build", status: "idle", mb: 512, where: "w1/w1:t1" });
-    expect(rows[1]).toMatchObject({ title: "Old", status: "suspended", mb: 600 });
+    expect(rows[0]).toMatchObject({ title: "w1/w1:t1", where: "Fix the build", status: "idle", mb: 512 });
+    expect(rows[1]).toMatchObject({ title: "w1/w1:t1", where: "Old", status: "suspended", mb: 600 });
   });
 
   it("shows a live row while Claude is still in the pane", () => {

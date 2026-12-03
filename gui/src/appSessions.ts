@@ -4,7 +4,7 @@
 // and `requestClosePane` (paneClose.ts). This module adds the focus after a
 // resume, the memory read on open, and the confirm before a suspended pane closes.
 
-import { sessionRows, toMB, type SessionRow } from "./agentSuspend";
+import { sessionRows, sessionTabName, toMB, type SessionRow } from "./agentSuspend";
 import { requestResume, requestSuspend } from "./appAgentSuspend";
 import { invokeSafe } from "./appApi";
 import { requireConnected } from "./appConnectionGuard";
@@ -29,7 +29,7 @@ function currentRows(): SessionRow[] {
   // The status the status bar counts: a done in a tab the user has seen reads idle (appStatusBar.ts:34,47).
   const agents = (snap?.agents ?? []).map((a) => ({ ...a, agent_status: seenDoneTabs.effectiveStatus(a.tab_id, a.agent_status) }));
   return sessionRows(snap?.panes ?? [], agents, appState.settings.suspendedAgents, liveMB, (workspaceId, tabId) =>
-    `${workspaceLabel(workspaceId)} · ${tabLabel(tabId)}`,
+    sessionTabName(workspaceLabel(workspaceId), tabLabel(tabId)),
   );
 }
 
