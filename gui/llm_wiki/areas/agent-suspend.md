@@ -13,7 +13,7 @@ A tab rename in Cowbell also types `/rename <name>` into the one idle Claude of 
 - `src-tauri/src/agent_suspend.rs` - Tauri commands `herdr_cli` (line 221) and `agent_private_bytes` (line 246).
 - `src/appSessions.ts` - the orchestration of the Sessions centre. `wireSessionsCentre` (line 120) wires the button and the snapshot refresh. `src/main.ts:152` calls it.
 - `src/ui/sessionsPopover.ts` - the view of the centre. `openSessionsPopover` (line 99) builds the popover.
-- `sessionRows` (`src/agentSuspend.ts:211`) - the pure row list of the centre. The row `title` is the tab name from `sessionTabName` (a renamed tab keeps its name; a default tab reads `workspace - index`). The Claude task title is the meta line (`where`). Limit: a tab renamed to digits only reads as a default tab.
+- `sessionRows` (`src/agentSuspend.ts:211`) - the pure row list of the centre. The row `title` is the tab name from `sessionTabName` (a renamed tab keeps its name; a default tab reads `workspace - index`). The Claude task title is the meta line (`detail`). Limit: a tab renamed to digits only reads as a default tab.
 - `crate::platform::process_tree_private_bytes` (`platform_win32.rs:183`, `platform_macos.rs:157`) - the private bytes of a process tree. `agent_private_bytes` calls it. The macOS version returns `None`.
 - `src/settings.ts:31` and `src-tauri/src/settings.rs` - the stored field `suspendedAgents`. See [[settings]].
 - Tests: `tests/unit/agentSuspend.test.ts`, `tests/unit/appAgentSuspend.test.ts` (22 tests), `tests/unit/ui/sessionsPopover.test.ts`, `tests/unit/appSessions.test.ts`. Rust tests sit in `agent_suspend.rs` and `platform_win32.rs`.

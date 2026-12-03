@@ -198,22 +198,22 @@ export function resumeFailureText(err: unknown): string {
 export interface SessionRow {
   pane_id: string;
   title: string;
-  /** "<workspace> · <tab>", from the caller's labels. */
-  where: string;
+  /** Line 2 of the row: the Claude task title (a suspended row keeps the title it had). */
+  detail: string;
   /** herdr's status for a live Claude, or "suspended". */
   status: AgentStatus | "suspended";
   /** About this many MB: read when the centre opens for a live row, the stored `freedMB` for a suspended row. `null` when not known. */
   mb: number | null;
 }
 
-/** Every Claude pane in Cowbell, in snapshot pane order, so a row keeps its
- * place when it turns suspended. `where` is passed in so this module stays pure. */
 /** A renamed tab keeps its name. A default tab (herdr names it by its position: "1", "2") reads "workspace - index".
  * shortcut: a tab the user renamed to digits only reads as a default one, change it if herdr exposes the custom flag. */
 export function sessionTabName(workspace: string, tab: string): string {
   return /^\d+$/.test(tab) ? `${workspace} - ${tab}` : tab;
 }
 
+/** Every Claude pane in Cowbell, in snapshot pane order, so a row keeps its
+ * place when it turns suspended. `tabName` is passed in so this module stays pure. */
 export function sessionRows(
   panes: readonly Pick<RawPane, "pane_id" | "workspace_id" | "tab_id">[],
   agents: readonly RawAgent[],
@@ -225,12 +225,12 @@ export function sessionRows(
   return panes.flatMap((pane): SessionRow[] => {
     const agent = agents.find((a) => a.pane_id === pane.pane_id && a.agent === "claude");
     if (!agent && !suspended.has(pane.pane_id)) return [];
-    // The row name is the tab's; the Claude task title moves to the meta line (`where`).
+    // The row name is the tab's; the Claude task title moves to the meta line (`detail`).
     const base = { pane_id: pane.pane_id, title: tabName(pane.workspace_id, pane.tab_id) };
-    if (agent) return [{ ...base, where: agentTaskTitle(agent) ?? "Claude", status: agent.agent_status, mb: liveMB.get(pane.pane_id) ?? null }];
+    if (agent) return [{ ...base, detail: agentTaskTitle(agent) ?? "Claude", status: agent.agent_status, mb: liveMB.get(pane.pane_id) ?? null }];
     const record = records[pane.pane_id];
     // `isRecord` does not check `freedMB`: a hand-edited settings.json may hold anything there.
-    return [{ ...base, where: record.title, status: "suspended", mb: typeof record.freedMB === "number" ? record.freedMB : null }];
+    return [{ ...base, detail: record.title, status: "suspended", mb: typeof record.freedMB === "number" ? record.freedMB : null }];
   });
 }
 

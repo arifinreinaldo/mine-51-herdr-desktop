@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   requestClosePane: vi.fn(),
   invokeSafe: vi.fn(),
   requireConnected: vi.fn(),
+  labels: {} as Record<string, string>,
   appState: { snapshot: null as unknown, settings: { suspendedAgents: {} as Record<string, unknown> } },
 }));
 
@@ -29,7 +30,10 @@ vi.mock("../../src/appState", () => ({
   appState: mocks.appState,
   seenDoneTabs: { effectiveStatus: (_tab: string, s: unknown) => s },
 }));
-vi.mock("../../src/appLookups", () => ({ workspaceLabel: (id: string) => id, tabLabel: (id: string) => id }));
+vi.mock("../../src/appLookups", () => ({
+  workspaceLabel: (id: string) => mocks.labels[id] ?? id,
+  tabLabel: (id: string) => mocks.labels[id] ?? id,
+}));
 vi.mock("../../src/appDom", () => ({
   overlayRoot: document.createElement("div"),
   statusSessionsEl: document.createElement("div"),
@@ -170,12 +174,20 @@ describe("Sessions centre", () => {
     expect(document.querySelector(".confirm-popover")).toBeNull();
   });
 
+  it("names a row by the tab, or workspace - index for a default tab", () => {
+    mocks.labels = { w1: "herdr", "w1:t1": "2" };
+    statusSessionsEl.click();
+    expect(rowEl(Q)?.querySelector(".session-row__title")?.textContent).toBe("herdr - 2");
+    mocks.labels = {};
+  });
+
   it("confirms before a suspended row closes, and the centre comes back", () => {
     statusSessionsEl.click();
     button(P, "Close")!.click();
     const confirm = document.querySelector(".confirm-popover");
     expect(confirm).not.toBeNull();
     expect(confirm?.textContent).toContain("w1:t1");
+    expect(confirm?.textContent).toContain("Old task");
     expect(centre()).toBeNull();
     expect(mocks.requestClosePane).not.toHaveBeenCalled();
     document.querySelector<HTMLButtonElement>(".confirm-popover .btn--danger")!.click();

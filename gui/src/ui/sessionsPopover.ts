@@ -27,11 +27,11 @@ export interface SessionsPopoverHandle {
   focusFirst(): void;
 }
 
-/** Line 2 of a row, e.g. "api · main · idle · about 512 MB". */
+/** Line 2 of a row, e.g. "Fix the build · idle · about 512 MB". */
 export function sessionMetaText(row: SessionRow): string {
   const word = row.status === "suspended" ? "suspended" : statusWord(row.status);
   const mb = row.mb ? `${row.status === "suspended" ? "freed about" : "about"} ${row.mb} MB` : null;
-  return [row.where, word, mb].filter(Boolean).join(" · ");
+  return [row.detail, word, mb].filter(Boolean).join(" · ");
 }
 
 function actionButton(label: string, onClick: () => void): HTMLButtonElement {
@@ -71,7 +71,7 @@ function buildRowEl(row: SessionRow, callbacks: SessionsPopoverCallbacks): HTMLE
   meta.className = "session-row__meta";
   meta.textContent = sessionMetaText(row);
   text.append(title, meta);
-  // The buttons and the row click keep this row object. A meta-only update can leave its `where` and `mb` older; no callback reads them.
+  // The buttons and the row click keep this row object. A meta-only update can leave its `detail` and `mb` older; no callback reads them.
   const primary = suspended
     ? actionButton("Resume", () => callbacks.onResume(row))
     : actionButton("Suspend", () => callbacks.onSuspend(row));

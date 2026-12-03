@@ -11,7 +11,7 @@ let overlayRoot: HTMLDivElement;
 let anchor: HTMLDivElement;
 
 function row(overrides: Partial<SessionRow> = {}): SessionRow {
-  return { pane_id: "w1:p1", title: "Fix the build", where: "ws · tab", status: "idle", mb: null, ...overrides };
+  return { pane_id: "w1:p1", title: "api", detail: "Fix the build", status: "idle", mb: null, ...overrides };
 }
 
 function callbacks(): SessionsPopoverCallbacks & {
@@ -47,9 +47,9 @@ afterEach(() => {
 
 describe("sessionsPopover", () => {
   it("formats the meta line", () => {
-    expect(sessionMetaText(row({ mb: 512 }))).toBe("ws · tab · idle · about 512 MB");
-    expect(sessionMetaText(row({ status: "working" }))).toBe("ws · tab · working");
-    expect(sessionMetaText(row({ status: "suspended", mb: 600 }))).toBe("ws · tab · suspended · freed about 600 MB");
+    expect(sessionMetaText(row({ mb: 512 }))).toBe("Fix the build · idle · about 512 MB");
+    expect(sessionMetaText(row({ status: "working" }))).toBe("Fix the build · working");
+    expect(sessionMetaText(row({ status: "suspended", mb: 600 }))).toBe("Fix the build · suspended · freed about 600 MB");
   });
 
   it("shows Suspend or Resume, and Close, and calls back with the row", () => {
@@ -156,7 +156,7 @@ describe("sessionsPopover", () => {
     const after = Array.from(popover.querySelectorAll("button"));
     expect(after).toHaveLength(before.length);
     after.forEach((btn, i) => expect(btn).toBe(before[i]));
-    expect(popover.querySelector(".session-row__meta")?.textContent).toBe("ws · tab · idle · about 700 MB");
+    expect(popover.querySelector(".session-row__meta")?.textContent).toBe("Fix the build · idle · about 700 MB");
     expect(document.activeElement).toBe(before[0]);
   });
 });

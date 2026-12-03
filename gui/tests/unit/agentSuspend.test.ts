@@ -240,8 +240,8 @@ describe("sessionRows", () => {
       where,
     );
     expect(rows.map((r) => r.pane_id)).toEqual(["a", "c"]);
-    expect(rows[0]).toMatchObject({ title: "w1/w1:t1", where: "Fix the build", status: "idle", mb: 512 });
-    expect(rows[1]).toMatchObject({ title: "w1/w1:t1", where: "Old", status: "suspended", mb: 600 });
+    expect(rows[0]).toMatchObject({ title: "w1/w1:t1", detail: "Fix the build", status: "idle", mb: 512 });
+    expect(rows[1]).toMatchObject({ title: "w1/w1:t1", detail: "Old", status: "suspended", mb: 600 });
   });
 
   it("shows a live row while Claude is still in the pane", () => {

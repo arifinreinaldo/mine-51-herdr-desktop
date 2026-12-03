@@ -60,7 +60,7 @@ function closeRow(row: SessionRow): void {
     titlePrefix: "Close ",
     titleName: row.title,
     titleSuffix: "?",
-    detail: "Cowbell forgets this suspended session. You cannot resume it from Cowbell after this.",
+    detail: `${row.detail}. Cowbell forgets this suspended session. You cannot resume it from Cowbell after this.`,
     confirmLabel: "Close pane",
     onConfirm: () => {
       if (paneExists(row.pane_id)) requestClosePane(row.pane_id);
