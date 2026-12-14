@@ -44,6 +44,7 @@ pub enum HerdrCliOp {
     AgentList,
     ResumeClaude { pane_id: String, session_id: String },
     RenameClaude { pane_id: String, name: String },
+    ExitClaude { pane_id: String },
 }
 
 /// The tap's pane rule, with a first character that cannot start a CLI flag.
@@ -121,6 +122,17 @@ pub fn rename_calls(pane_id: &str, name: &str) -> Result<[Vec<String>; 2], Strin
     ])
 }
 
+/// The exit op's CLI calls: the draft clear, then `/exit`. The pane stays.
+pub fn exit_calls(pane_id: &str) -> Result<[Vec<String>; 2], String> {
+    if !valid_pane_id(pane_id) {
+        return Err(format!("invalid pane id: {pane_id}"));
+    }
+    Ok([
+        clear_prompt_args(pane_id),
+        vec!["agent".into(), "prompt".into(), pane_id.into(), "/exit".into()],
+    ])
+}
+
 /// Why the rename keys must not go to `pane_id`, from the `agent list`
 /// result, or `None`. The webview gate ran before `tab.rename` resolved, and
 /// herdr does not refuse a working Claude, so the clear could eat its input.
@@ -171,6 +183,7 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<Vec<String>>, String>
             .collect()])
         }
         HerdrCliOp::RenameClaude { pane_id, name } => rename_calls(pane_id, name).map(Vec::from),
+        HerdrCliOp::ExitClaude { pane_id } => exit_calls(pane_id).map(Vec::from),
     }
 }
 
@@ -251,11 +264,13 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         message,
     })?;
     let timeout = match op {
-        HerdrCliOp::AgentList | HerdrCliOp::RenameClaude { .. } => QUERY_TIMEOUT,
+        HerdrCliOp::AgentList
+        | HerdrCliOp::RenameClaude { .. }
+        | HerdrCliOp::ExitClaude { .. } => QUERY_TIMEOUT,
         HerdrCliOp::ResumeClaude { .. } => START_TIMEOUT,
     };
     // Only after `cli_args` accepted the pane id and the name: a refused name runs no call.
-    if let HerdrCliOp::RenameClaude { pane_id, .. } = &op {
+    if let HerdrCliOp::RenameClaude { pane_id, .. } | HerdrCliOp::ExitClaude { pane_id } = &op {
         let list = run_herdr(vec!["agent".into(), "list".into()], QUERY_TIMEOUT).await?;
         if let Some(reason) = rename_block_reason(&list, pane_id) {
             return Err(ApiError {
@@ -477,6 +492,14 @@ mod tests {
         assert_eq!(args.len(), 68);
         assert_eq!(args[..4], ["agent", "send-keys", "w1:p1", "ctrl+e"]);
         assert!(args[4..].iter().all(|key| key == "ctrl+u"));
+    }
+
+    #[test]
+    fn exit_calls_clear_then_exit() {
+        let calls = exit_calls("w1:p1").unwrap();
+        assert_eq!(calls[0], clear_prompt_args("w1:p1"));
+        assert_eq!(calls[1], ["agent", "prompt", "w1:p1", "/exit"]);
+        assert!(exit_calls("-x").is_err());
     }
 
     #[test]

@@ -5,7 +5,7 @@
 // resume, the memory read on open, and the confirm before a suspended pane closes.
 
 import { sessionRows, sessionTabName, toMB, type SessionRow } from "./agentSuspend";
-import { requestResume, requestSuspend } from "./appAgentSuspend";
+import { forgetSuspended, requestExitClaude, requestResume, requestSuspend } from "./appAgentSuspend";
 import { invokeSafe } from "./appApi";
 import { requireConnected } from "./appConnectionGuard";
 import { canvas, overlayRoot, statusSessionsEl } from "./appDom";
@@ -17,6 +17,7 @@ import { IS_MAC } from "./shortcuts";
 import { subscribeSnapshot } from "./snapshotBus";
 import { openConfirmPopover } from "./ui/confirmPopover";
 import { openSessionsPopover, type SessionsPopoverHandle } from "./ui/sessionsPopover";
+import { paneCloseDecision } from "./workspace/paneClose";
 
 /** MB per live pane, read once per open (`agent_private_bytes`). */
 const liveMB = new Map<string, number | null>();
@@ -50,20 +51,32 @@ async function resumeAndFocus(paneId: string): Promise<void> {
 function closeRow(row: SessionRow): void {
   // A missing pane would get `pane.close` and herdr's error (workspace/paneClose.ts:20-21): skip it.
   if (!paneExists(row.pane_id)) return;
+  const snap = appState.snapshot;
+  // Closing this pane would close the workspace: close only Claude and keep the tab.
+  const keepPane =
+    paneCloseDecision(row.pane_id, { panes: snap?.panes ?? [], tabs: snap?.tabs ?? [], agents: snap?.agents ?? [] }).kind === "closeTab";
   // A live row closes as it does today. No anchor: a row anchor would push a confirm below the window (confirmPopover.ts:56-59,174-176).
   if (row.status !== "suspended") {
-    requestClosePane(row.pane_id);
+    // A working or blocked Claude cannot take `/exit`: it keeps the close-workspace confirm.
+    if (keepPane && (row.status === "idle" || row.status === "done")) void requestExitClaude(row.pane_id);
+    else requestClosePane(row.pane_id);
     return;
   }
   // The record goes with the pane (reconcileSuspended), and with it the only way to resume.
   openConfirmPopover(overlayRoot, canvas, {
-    titlePrefix: "Close ",
+    titlePrefix: keepPane ? "Forget " : "Close ",
     titleName: row.title,
     titleSuffix: "?",
     detail: `${row.detail}. Cowbell forgets this suspended session. You cannot resume it from Cowbell after this.`,
-    confirmLabel: "Close pane",
+    confirmLabel: keepPane ? "Forget session" : "Close pane",
     onConfirm: () => {
-      if (paneExists(row.pane_id)) requestClosePane(row.pane_id);
+      if (!paneExists(row.pane_id)) return;
+      if (!keepPane) {
+        requestClosePane(row.pane_id);
+        return;
+      }
+      forgetSuspended(row.pane_id);
+      handle?.update(currentRows());
     },
   });
 }
