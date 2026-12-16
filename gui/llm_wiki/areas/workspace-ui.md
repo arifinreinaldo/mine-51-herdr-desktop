@@ -25,6 +25,7 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 - `main.ts` adds the CSS class `mac` on macOS (`src/main.ts:57`).
 
 ## Edges
+- `renderSidebarNow` sets `hasClaude` when a snapshot agent of the workspace has `agent === "claude"`, in any status. `renderSidebar` then draws the `.ws-claude` mark after the name.
 - A render guard defers tab and sidebar redraws during an inline rename or tab drag (`src/ui/renderGuard.ts:1-7`, `src/main.ts:140-141`). The release callbacks call `renderTabsNow(true)` and `renderSidebarNow(true)`.
 - `renderTabsNow` and `renderSidebarNow` keep a JSON key of what they draw (rows, ages, seen-done dots; workspaces, agent lines, workspace colors, theme colors, `filesExpanded`) and return early when it is unchanged. `force=true` skips that check.
 - One Tauri `snapshot` listener lives in `src/appEvents.ts`. It calls `publishSnapshot` (`src/snapshotBus.ts`); `appFiles`, `appSourceControl`, `appFlutterRun` and `appTabStrip` use `subscribeSnapshot`. A throwing subscriber is logged and does not stop the others.

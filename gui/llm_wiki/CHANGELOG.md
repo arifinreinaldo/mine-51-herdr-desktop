@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-16 — Claude mark in the sidebar
+
+- A workspace row shows a Claude mark after its name when a tab of the workspace has a running Claude. See `areas/workspace-ui.md`.
+
 ## 2026-12-15 — Sessions Close clears the pane
 
 - After `/exit` on the last pane, `herdr_cli` waits up to 10 s for Claude to leave, then types `clear` in the shell. See `areas/agent-suspend.md`.

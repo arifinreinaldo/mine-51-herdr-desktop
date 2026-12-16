@@ -633,3 +633,13 @@ describe("sidebar file tree under a row", () => {
     expect(files.title).toBe("");
   });
 });
+
+describe("renderSidebar Claude mark", () => {
+  it("shows the mark only on a workspace with a running Claude", () => {
+    const listEl = document.createElement("div");
+    const rows = workspaces().map((w, i) => ({ ...w, hasClaude: i === 0 }));
+    renderSidebar(listEl, document.createElement("div"), rows, new Map(), {}, DARK_MODERN_COLORS, makeCallbacks());
+    const marked = Array.from(listEl.querySelectorAll(".ws")).map((row) => row.querySelector(".ws-name-row .ws-claude") !== null);
+    expect(marked).toEqual(rows.map((w) => w.hasClaude));
+  });
+});

@@ -438,6 +438,16 @@ button {
   font-weight: 400;
 }
 
+.ws .ws-claude {
+  width: 11px;
+  height: 11px;
+  margin-left: 5px;
+  flex-shrink: 0;
+  stroke: #d97757;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
 .ws.is-selected .ws-name {
   font-weight: 600;
 }
