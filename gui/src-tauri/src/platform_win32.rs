@@ -106,6 +106,10 @@ pub mod creation_flags {
 
 pub const HERDR_EXE_NAME: &str = "herdr.exe";
 
+/// herdr 0.9.5+ admits only elevated clients to an elevated server by default.
+pub const CONNECT_DENIED_HINT: &str = "the herdr server may be running as administrator; \
+     run Cowbell as administrator too, or set `allow_unelevated_clients = true` under [server] in the herdr config";
+
 /// The environment variable `visible_bin_dir_from`'s `base` comes from.
 pub const BIN_BASE_ENV: &str = "LOCALAPPDATA";
 

@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cowbell usage history: three directions</title>
+<style>
+:root{
+  color-scheme:dark;
+  --ui-font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --titleBar-activeBackground:#181818; --sideBar-background:#181818; --sideBar-border:#2b2b2b;
+  --list-hoverBackground:#2a2d2e; --list-activeSelectionBackground:#04395e;
+  --foreground:#ccc; --descriptionForeground:#9d9d9d; --focusBorder:#0078d4; --errorForeground:#f14c4c;
+  --tab-activeForeground:#fff; --terminal-background:#1f1f1f;
+  --statusBar-background:#181818; --statusBar-border:#2b2b2b;
+  --statusBarItem-warningBackground:#7a5c00; --statusBarItem-errorBackground:#5a1d1d;
+  --editorHoverWidget-background:#202020; --editorHoverWidget-border:#454545;
+  --button-background:#0078d4; --button-foreground:#fff; --menu-border:#454545;
+  --herdr-status-working:#3794ff; --herdr-status-blocked:#f0883e; --herdr-status-done:#89d185;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#111;color:var(--foreground);font:13px/1.4 var(--ui-font);padding:16px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:1px solid var(--focusBorder);outline-offset:1px}
+::selection{background:#264f78}
+*{scrollbar-width:thin;scrollbar-color:#4f4f4f transparent}
+.num,td,.stage{font-variant-numeric:tabular-nums}
+
+/* review chrome, not part of the product */
+h1{font-size:16px;font-weight:600}
+.tone{color:var(--descriptionForeground);max-width:1100px;margin:4px 0 12px}
+.tone b{color:var(--foreground);font-weight:600}
+.ctl{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:8px}
+.seg{display:inline-flex;border:1px solid var(--menu-border);border-radius:4px;overflow:hidden}
+.seg button{padding:3px 10px}
+.seg button[aria-pressed="true"]{background:var(--list-activeSelectionBackground);color:#fff}
+.note{margin-bottom:10px;max-width:1100px;min-height:2.8em}
+.scroll{overflow:auto}
+kbd{border:1px solid var(--menu-border);border-radius:3px;padding:0 4px;font:11px var(--ui-font)}
+
+/* app frame */
+.app{position:relative;display:grid;grid-template-rows:30px 1fr 22px;border:1px solid #000;background:var(--terminal-background);width:960px;height:600px;overflow:hidden}
+.app.large{width:1440px;height:820px}
+.title{background:var(--titleBar-activeBackground);display:flex;align-items:center;gap:14px;padding:0 10px;font-size:12px;border-bottom:1px solid var(--sideBar-border)}
+.main{display:grid;grid-template-columns:260px 1fr;min-height:0;position:relative}
+.side{background:var(--sideBar-background);border-right:1px solid var(--sideBar-border);padding:8px;font-size:13px}
+.side div{padding:3px 8px;border-radius:4px}
+.side div.on{background:var(--list-activeSelectionBackground);color:#fff}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;height:32px;background:var(--sideBar-background);border-bottom:1px solid var(--sideBar-border);flex:none}
+.tabs span{padding:6px 14px;font-size:12px;color:var(--descriptionForeground)}
+.tabs span.on{background:var(--terminal-background);color:#fff;border-top:1px solid var(--focusBorder)}
+.term{font:14px/1.5 Consolas,"Cascadia Mono",monospace;padding:8px 12px;color:#8a8a8a;white-space:pre;overflow:hidden;flex:1}
+.status{background:var(--statusBar-background);border-top:1px solid var(--statusBar-border);display:flex;align-items:center;font-size:12px;padding:0 8px}
+.status .sp{flex:1}
+.usage{display:flex;align-items:center;gap:6px;padding:0 6px;height:21px}
+.usage.warn{background:var(--statusBarItem-warningBackground);color:#fff}
+.usage .meter{width:64px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--herdr-status-working) 25%,transparent)}
+.usage .meter i{display:block;height:100%;background:var(--herdr-status-working)}
+
+/* shared parts */
+.pop{position:absolute;background:var(--editorHoverWidget-background);border:1px solid var(--editorHoverWidget-border);box-shadow:0 4px 16px rgba(0,0,0,.45);font-size:12px;z-index:5}
+.muted{color:var(--descriptionForeground)}
+.hit{color:var(--herdr-status-blocked)}
+.safe{color:var(--herdr-status-done)}
+.err{color:var(--errorForeground)}
+.row{display:flex;justify-content:space-between;gap:10px}
+.hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.hd b{font-weight:600}
+.bar{height:4px;border-radius:2px;background:color-mix(in srgb,var(--herdr-status-working) 25%,transparent);margin:4px 0;position:relative;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--herdr-status-working)}
+.bar u{position:absolute;top:0;bottom:0;text-decoration:none}
+.bar u.hit{background:repeating-linear-gradient(135deg,var(--herdr-status-blocked) 0 2px,transparent 2px 4px)}
+.bar u.safe{background:color-mix(in srgb,var(--herdr-status-working) 45%,transparent)}
+.period button{padding:0 7px;border-radius:3px;color:var(--descriptionForeground)}
+.period button[aria-pressed="true"]{background:var(--list-activeSelectionBackground);color:#fff}
+.btn{padding:3px 10px;border-radius:4px;border:1px solid var(--menu-border);margin-top:8px}
+.btn.primary{background:var(--button-background);border-color:var(--button-background);color:var(--button-foreground)}
+.btn:hover,.period button:hover,.seg button:hover{filter:brightness(1.25)}
+.proj{padding:3px 0;border-radius:3px}
+.proj:hover{background:var(--list-hoverBackground)}
+.foot{color:var(--descriptionForeground);margin-top:8px;font-size:11px}
+
+/* A: popover */
+.a{right:8px;bottom:23px;width:340px;max-height:min(520px,calc(100% - 56px));overflow:auto;border-radius:6px;padding:10px 12px}
+.a section+section{border-top:1px solid var(--editorHoverWidget-border);margin-top:10px;padding-top:10px}
+.a .limit{margin-bottom:8px}
+
+/* B: bottom drawer */
+.b{left:0;right:0;bottom:22px;height:300px;border-width:1px 0 0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+.b>section{padding:10px 14px;min-height:0;overflow:auto}
+.b>section+section{border-left:1px solid var(--editorHoverWidget-border)}
+.lane{margin-bottom:6px}
+.plot{position:relative;height:78px;margin-top:16px;border-bottom:1px solid #666;border-top:1px dashed #555}
+.plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.plot path{vector-effect:non-scaling-stroke;fill:none;stroke-width:2}
+.unk{position:absolute;top:0;bottom:0;left:0;background:repeating-linear-gradient(135deg,transparent 0 5px,#2c2c2c 5px 6px)}
+.tag{position:absolute;font-size:11px;white-space:nowrap;line-height:14px}
+.vline{position:absolute;top:0;bottom:0;border-left:1px solid var(--herdr-status-blocked)}
+.dot{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--herdr-status-working);transform:translate(-50%,50%)}
+.axis{display:flex;justify-content:space-between;color:var(--descriptionForeground);font-size:11px;margin-top:2px}
+.share{display:flex;height:14px;gap:2px;margin:2px 0 8px}
+.share i{background:#5a5a5a;min-width:2px}
+.share i:first-child{background:var(--herdr-status-working)}
+
+/* C: full tab, two answers */
+.c{flex:1;overflow:auto;padding:28px 40px}
+.c h2{font-size:13px;font-weight:600;color:var(--descriptionForeground);margin-bottom:4px}
+.c .big{font-size:52px;line-height:1.08;font-weight:700;letter-spacing:-.025em;text-wrap:balance;overflow-wrap:anywhere}
+.c .mid{font-size:26px;line-height:1.2;font-weight:600}
+.c p.sub{font-size:14px;margin-top:6px;max-width:68ch}
+.c section+section{margin-top:28px;border-top:1px solid var(--sideBar-border);padding-top:22px}
+.app.large .c{padding:56px 72px}
+.app.large .c .big{font-size:84px}
+.c details{margin-top:14px;max-width:460px}
+.c summary{cursor:pointer;color:var(--descriptionForeground)}
+table{width:100%;border-collapse:collapse;margin-top:6px}
+td{padding:3px 0;border-bottom:1px solid var(--sideBar-border)}
+td+td{text-align:right}
+</style>
+</head>
+<body>
+<h1>Usage history: three directions</h1>
+<p class="tone"><b>Tone.</b> Energy 3/10: it sits beside running agents, so only a real hit raises colour. Completeness 9/10: it uses shipped tokens and real states. Density 7/10: a developer scans it in seconds. Weight 3/10: hairlines, no cards. Formality 8/10: money and time are stated plainly. Type and colour are fixed by the design system, so the directions differ in skeleton and key visual. The product is desktop only, so the size switch is small or large window, not desktop or mobile. All data is invented; "now" is Mon 14 Dec, 15:10.</p>
+<div class="ctl">
+  <span class="seg" id="dir" role="group" aria-label="Direction"></span>
+  <span class="seg" id="st" role="group" aria-label="State"></span>
+  <span class="seg" id="size" role="group" aria-label="Window size"></span>
+  <span class="muted"><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or <kbd>&larr;</kbd> <kbd>&rarr;</kbd> direction, <kbd>S</kbd> state, <kbd>W</kbd> window, <kbd>P</kbd> period</span>
+</div>
+<p class="note" id="note" aria-live="polite"></p>
+<div class="scroll"><div class="app stage" id="app"></div></div>
+
+<script>
+const DIRS = {
+  a: ["1 Popover", "<b>Popover, grown.</b> Meters gain a projected segment; projects rank below. 340px, max 520px. <span class='muted'>Trade-off: no new navigation and closest to today, but no sense of clock time and it closes on a stray click. With no limit data the status item must open this panel, not only set up.</span>"],
+  b: ["2 Runway", "<b>Runway drawer.</b> Each window is a time line that runs to its reset; the forecast crosses 100% on the clock. 300px tall, full width. <span class='muted'>Trade-off: the best answer to \"when\", but it covers terminal rows and the line is empty until Cowbell has samples. Same status item change as 1 when there is no limit data.</span>"],
+  c: ["3 Verdict (bold)", "<b>Verdict tab.</b> Two answers set as headlines, everything else folded away. Full tab. <span class='muted'>Trade-off: readable from across the room, but it takes a tab and comparing projects needs one more click.</span>"]
+};
+const STATES = [["full","Full"],["early","Early / reset"],["loading","Loading"],["empty","No limit data"],["nofiles","No transcripts"],["error","Error"]];
+const SIZES = [["small","960x600"],["large","1440x820"]];
+const DATA = {
+  7:  {total:144, rows:[["ledger-api",64],["field-sales-app",51],["kiln-dashboard",19],["pantry-sync",6],["3 more projects",4]], unpriced:4},
+  30: {total:482, rows:[["field-sales-app",214],["ledger-api",131],["kiln-dashboard",72],["pantry-sync",38],["5 more projects",27]], unpriced:12}
+};
+let dir="a", state="full", size="small", period=30;
+try { const h=new URLSearchParams(location.hash.slice(1)); dir=DIRS[h.get("d")]?h.get("d"):dir; state=STATES.some(s=>s[0]===h.get("s"))?h.get("s"):state; size=h.get("w")==="large"?"large":size; } catch {}
+
+const $ = id => document.getElementById(id);
+const pct = n => Math.round(n/DATA[period].total*100);
+const money = n => "$"+n+" est.";
+const periodCtl = () => `<span class="period" role="group" aria-label="Cost period">${[7,30].map(p=>`<button data-period="${p}" aria-pressed="${p===period}">${p} days</button>`).join("")}</span>`;
+const costNote = () => `<p class="foot">Estimate: tokens in this machine's Claude transcripts times a local price table. Not your bill. ${DATA[period].unpriced} messages unpriced (unknown model). Transcripts last about 30 days; older days come only from totals Cowbell saves from 14 Dec.</p>`;
+const bar = (used, to, kind, label) => `<div class="bar" role="meter" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}"><i style="width:${used}%"></i>${to?`<u class="${kind}" style="left:${used}%;width:${to-used}%"></u>`:""}</div>`;
+
+/* non-full project states, shared wording */
+function projectState(){
+  if(state==="nofiles") return `<p>No Claude transcripts on this machine yet.</p><p class="muted">Projects appear after your first Claude session.</p>`;
+  if(state==="loading") return `<div role="status"><div class="row"><span>Reading transcripts</span><span>212 of 500 MB</span></div><div class="bar"><i style="width:42%"></i></div><p class="muted">First run only. Totals appear when the read ends.</p></div>`;
+  if(state==="error") return `<div role="alert"><p class="err">Cannot read ~/.claude/projects (access denied).</p><p class="muted">Limits are still live. Saved daily totals are kept.</p><button class="btn">Retry</button></div>`;
+  return null;
+}
+/* limit facts per state */
+function limits(){
+  if(state==="empty") return null;
+  if(state==="early") return [
+    {name:"5-hour", used:8, reset:"resets 20:10", verdict:"Measuring pace. Needs 2 min of samples.", cls:"muted"},
+    {name:"Weekly", used:null, reset:"window reset", verdict:"Waiting for Claude to send the new window.", cls:"muted"}];
+  return [
+    {name:"5-hour", used:62, to:100, kind:"hit", reset:"resets 17:20", verdict:"At this pace: 100% at 16:26, 54 min before reset.", cls:"hit"},
+    {name:"Weekly", used:41, to:67, kind:"safe", reset:"resets Thu 09:00", verdict:"At this pace: about 67% at reset. You will not hit it.", cls:"safe"}];
+}
+const noLimit = `<p>No limit data yet.</p><p class="muted">Claude's statusline sends it after a reply.</p><button class="btn primary">Set up usage tap</button>`;
+
+function popover(){
+  const l=limits(), d=DATA[period];
+  return `<div class="pop a" role="dialog" aria-label="Usage history">
+  <section><div class="hd"><b>Will I hit my limit?</b><span class="muted">${l?"as of 1m ago":""}</span></div>
+  ${l?l.map(w=>`<div class="limit"><div class="row"><span>${w.name}</span><span>${w.used===null?"-- (reset)":w.used+"% · "+w.reset}</span></div>${w.used===null?"":bar(w.used,w.to,w.kind,w.name+" used")}<div class="${w.cls}">${w.verdict}</div></div>`).join(""):noLimit}</section>
+  <section><div class="hd"><b>Cost by project</b>${periodCtl()}</div>
+  ${projectState() ?? d.rows.map(([n,v])=>`<div class="proj"><div class="row"><span>${n}</span><span>${money(v)}</span></div><div class="bar"><i style="width:${v/d.rows[0][1]*100}%"></i></div></div>`).join("")+costNote()}</section></div>`;
+}
+
+/* x and y are percentages of the window span and the limit */
+function lane(w, cfg){
+  if(w.used===null) return `<div class="lane"><div class="row"><b>${w.name}</b><span class="muted">${w.verdict}</span></div><div class="plot"><div class="unk" style="right:0"></div></div><div class="axis"><span>window reset</span><span></span></div></div>`;
+  const c=cfg, Y=v=>100-v;
+  const early=state==="early";
+  return `<div class="lane"><div class="row"><b>${w.name}: ${w.used}%</b><span class="${w.cls}">${w.verdict}</span></div>
+  <div class="plot" role="img" aria-label="${w.name}: ${w.used} percent used. ${w.verdict}">
+    <div class="unk" style="width:${c.from}%"></div>
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      ${early?"":`<path stroke="#3794ff" d="M${c.from} ${Y(c.fromPct)}L${c.now} ${Y(w.used)}"/><path stroke="${w.kind==="hit"?"#f0883e":"#89d185"}" stroke-dasharray="5 4" d="M${c.now} ${Y(w.used)}L${c.end} ${Y(w.to)}"/>`}
+    </svg>
+    <span class="dot" style="left:${c.now}%;bottom:${w.used}%"></span>
+    <span class="tag muted" style="left:0;top:-15px">100%</span>
+    ${!early&&w.kind==="hit"?`<span class="vline" style="left:${c.end}%"></span><span class="tag hit" style="left:${c.end}%;top:-15px;transform:translateX(-50%)">100% at 16:26</span>`:""}
+    <span class="tag" style="left:${c.now}%;bottom:2px;margin-left:8px">now</span>
+    ${early?"":`<span class="tag muted" style="left:6px;bottom:2px;background:var(--editorHoverWidget-background)">${c.unk}</span>`}
+  </div><div class="axis"><span>${c.a}</span><span>${c.b}</span></div></div>`;
+}
+function drawer(){
+  const l=limits(), d=DATA[period];
+  const cfg = state==="early"
+    ? [{from:2,now:3,a:"window opened 15:10",b:"resets 20:10"},{}]
+    : [{from:44.7,fromPct:44,now:57,end:82,unk:"not recorded",a:"12:20",b:"reset 17:20"},{from:60.5,fromPct:40.8,now:60.9,end:100,unk:"not recorded",a:"Thu 10 Dec",b:"reset Thu 09:00"}];
+  return `<div class="pop b" role="region" aria-label="Usage history">
+  <section>${l?l.map((w,i)=>lane(w,cfg[i])).join(""):noLimit}</section>
+  <section><div class="hd"><b>Cost by project</b>${periodCtl()}</div>
+  ${projectState() ?? `<div class="share" aria-hidden="true">${d.rows.map(([,v])=>`<i style="flex:${v}"></i>`).join("")}</div>`+d.rows.map(([n,v])=>`<div class="proj row"><span>${n}</span><span>${pct(v)}% · ${money(v)}</span></div>`).join("")+costNote()}</section></div>`;
+}
+
+function verdict(){
+  const d=DATA[period];
+  let lim;
+  if(state==="empty") lim=`<p class="mid">No limit data yet.</p><p class="sub muted">Claude's statusline sends it after a reply.</p><button class="btn primary">Set up usage tap</button>`;
+  else if(state==="early") lim=`<p class="big muted">Too soon to tell.</p><p class="sub">5-hour is at 8%, resets 20:10. A pace needs 2 minutes of samples. Weekly just reset and has no new number yet.</p>`;
+  else lim=`<p class="big hit">Yes, at 16:26 today.</p><p class="sub">5-hour is at 62%. At this pace it is full 54 minutes before the 17:20 reset.</p><p class="sub"><span class="safe">Weekly: no.</span> 41% now, about 67% when it resets Thu 09:00.</p>${bar(62,100,"hit","5-hour used").replace('class="bar"','class="bar" style="height:8px;max-width:620px;margin-top:14px"')}`;
+  const [top,v]=d.rows[0];
+  const cost=projectState() ?? `<p class="big">${top}</p><p class="mid">${money(v)}, ${pct(v)}% of ${money(d.total)}</p><p class="sub muted">Next: ${d.rows[1][0]} at ${money(d.rows[1][1])}</p>
+    <details${size==="large"?" open":""}><summary>All projects</summary><table>${d.rows.map(([n,x])=>`<tr><td>${n}</td><td>${money(x)}</td></tr>`).join("")}</table></details>${costNote()}`;
+  return `<div class="c"><section><h2>Will I hit my plan limit?</h2>${lim}</section><section><div class="hd" style="max-width:620px"><h2>Which project costs the most?</h2>${periodCtl()}</div>${cost}</section></div>`;
+}
+
+function statusItem(){
+  if(state==="empty") return `<span class="usage">Claude usage: waiting</span>`;
+  const early=state==="early";
+  return `<span class="usage">Opus 5.5 <span class="meter"><i style="width:${early?8:62}%"></i></span> ${early?"8% · 5h 0m left":"62% · 2h 10m left"}</span>`;
+}
+function app(){
+  const term=`<div class="term">&gt; run the migration tests again\n\n  Running 148 tests...\n  All tests passed.\n\n&gt; _</div>`;
+  const tabs=`<div class="tabs"><span class="${dir==="c"?"":"on"}">claude</span><span>shell</span>${dir==="c"?'<span class="on">Usage</span>':""}</div>`;
+  return `<div class="title"><b>Cowbell</b><span class="muted">File  View  Help</span></div>
+  <div class="main"><nav class="side" aria-label="Workspaces"><div class="on">ledger-api</div><div>field-sales-app</div><div>kiln-dashboard</div></nav><div class="pane">${tabs}${dir==="c"?verdict():term}</div></div>
+  <div class="status"><span>herdr connected</span><span class="sp"></span>${statusItem()}</div>
+  ${dir==="a"?popover():dir==="b"?drawer():""}`;
+}
+
+function seg(id, items, current, set){
+  $(id).innerHTML = items.map(([k,l])=>`<button data-k="${k}" aria-pressed="${k===current}">${l}</button>`).join("");
+  $(id).onclick = e => { const k=e.target.dataset.k; if(k){ set(k); render(); $(id).querySelector(`[data-k="${k}"]`).focus(); } };
+}
+function render(){
+  seg("dir", Object.entries(DIRS).map(([k,v])=>[k,v[0]]), dir, k=>dir=k);
+  seg("st", STATES, state, k=>state=k);
+  seg("size", SIZES, size, k=>size=k);
+  $("note").innerHTML=DIRS[dir][1];
+  $("app").className="app stage"+(size==="large"?" large":"");
+  $("app").innerHTML=app();
+}
+$("app").onclick = e => { const p=+e.target.dataset.period; if(p){ period=p; render(); $("app").querySelector(`[data-period="${p}"]`).focus(); } };
+addEventListener("keydown", e => {
+  if(e.ctrlKey||e.metaKey||e.altKey) return;
+  const keys=Object.keys(DIRS), k=e.key.toLowerCase();
+  if("123".includes(k)) dir=keys[k-1];
+  else if(k==="arrowright"||k==="arrowleft") dir=keys[(keys.indexOf(dir)+(k==="arrowright"?1:2))%3];
+  else if(k==="s") state=STATES[(STATES.findIndex(s=>s[0]===state)+1)%STATES.length][0];
+  else if(k==="w") size=size==="small"?"large":"small";
+  else if(k==="p") period=period===7?30:7;
+  else return;
+  e.preventDefault(); render();
+});
+render();
+</script>
+</body>
+</html>

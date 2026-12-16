@@ -10,16 +10,10 @@ import type { RawSnapshot } from "../../src/appTypes";
 import { publishSnapshot } from "../../src/snapshotBus";
 import {
   formatAsOfLabel,
-  formatContextRow,
-  formatCostRow,
   formatFiveHourPopoverRow,
   formatFiveHourStatusBarLabel,
-  formatLinesRow,
-  formatSessionHeader,
-  formatTokens,
   formatWeeklyPopoverRow,
   sessionForPane,
-  todayCost,
   type SessionUsage,
 } from "../../src/usage";
 
@@ -156,45 +150,6 @@ describe("sessionForPane", () => {
   });
 });
 
-describe("session formatters", () => {
-  const cost = { usd: null, duration_ms: null, api_duration_ms: null, lines_added: null, lines_removed: null };
-
-  it("formatTokens", () => {
-    expect(formatTokens(200_000)).toBe("200k");
-    expect(formatTokens(1_000_000)).toBe("1M");
-    expect(formatTokens(1500)).toBe("1.5k");
-    expect(formatTokens(999)).toBe("999");
-  });
-
-  it("formatContextRow", () => {
-    expect(formatContextRow({ used_pct: null, size: null })).toBe("–");
-    expect(formatContextRow({ used_pct: null, size: 200_000 })).toBe("–");
-    expect(formatContextRow({ used_pct: 42, size: null })).toBe("42%");
-    expect(formatContextRow({ used_pct: 42, size: 200_000 })).toBe("42% of 200k");
-  });
-
-  it("formatCostRow", () => {
-    expect(formatCostRow({ ...cost, usd: 1.234, duration_ms: 47 * 60_000, api_duration_ms: 18 * 60_000 })).toBe(
-      "$1.23 · 47m (api 18m)",
-    );
-    expect(formatCostRow({ ...cost, usd: 1.5 })).toBe("$1.50");
-    expect(formatCostRow({ ...cost, duration_ms: 60_000 })).toBe("1m");
-    expect(formatCostRow(cost)).toBeNull();
-  });
-
-  it("formatLinesRow", () => {
-    expect(formatLinesRow({ ...cost, lines_added: 312, lines_removed: 88 })).toBe("+312 −88");
-    expect(formatLinesRow({ ...cost, lines_added: 5 })).toBe("+5 −0");
-    expect(formatLinesRow(cost)).toBeNull();
-  });
-
-  it("formatSessionHeader", () => {
-    expect(formatSessionHeader({ session: session(), kind: "pane" })).toBe("THIS PANE");
-    expect(formatSessionHeader({ session: session(), kind: "cwd" })).toBe("LAST ACTIVE SESSION");
-    expect(formatSessionHeader({ session: session(), kind: "latest" })).toBe("LAST ACTIVE SESSION");
-  });
-});
-
 describe("renderUsageBarNow feeds the focused pane's session to the status item", () => {
   const sessions = [
     session({ session_id: "a", pane_id: "w1:p1", captured_at: 10 }),
@@ -237,31 +192,5 @@ describe("renderUsageBarNow feeds the focused pane's session to the status item"
     publishSnapshot(snapshot("w1:p2"));
     expect(mocks.render).toHaveBeenCalledTimes(2);
     expect(mocks.render.mock.calls[1][2].session.session.session_id).toBe("b");
-  });
-});
-
-const epoch = (y: number, m: number, d: number, h: number) => Math.floor(new Date(y, m, d, h).getTime() / 1000);
-
-describe("todayCost", () => {
-  const now = epoch(2026, 5, 10, 15);
-  const cost = (captured_at: number | null, usd: number | null) =>
-    session({ captured_at, cost: { ...session().cost, usd } });
-
-  it("sums only sessions captured on the local date of now", () => {
-    const sessions = [
-      cost(epoch(2026, 5, 10, 0), 1),
-      cost(epoch(2026, 5, 10, 14), 2.5),
-      cost(epoch(2026, 5, 9, 23), 100),
-      cost(epoch(2026, 5, 10, 9), null),
-    ];
-    expect(todayCost(sessions, now)).toBe(3.5);
-  });
-
-  it("is null with no sessions, no cost, or only other days", () => {
-    expect(todayCost(undefined, now)).toBeNull();
-    expect(todayCost([], now)).toBeNull();
-    expect(todayCost([cost(epoch(2026, 5, 10, 9), null)], now)).toBeNull();
-    expect(todayCost([cost(epoch(2026, 5, 8, 9), 5)], now)).toBeNull();
-    expect(todayCost([cost(null, 5)], now)).toBeNull();
   });
 });

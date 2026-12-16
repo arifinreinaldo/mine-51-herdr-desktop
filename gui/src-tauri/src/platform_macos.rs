@@ -97,6 +97,10 @@ pub fn has_disk_prefix(path: &Path) -> bool {
 
 pub const HERDR_EXE_NAME: &str = "herdr";
 
+/// The herdr socket belongs to another user or has the wrong permissions.
+pub const CONNECT_DENIED_HINT: &str =
+    "the herdr socket may belong to another user; start the herdr server as yourself";
+
 /// The environment variable `visible_bin_dir_from`'s `base` comes from.
 pub const BIN_BASE_ENV: &str = "HOME";
 

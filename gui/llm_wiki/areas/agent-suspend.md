@@ -113,6 +113,7 @@ Rust error codes: `not_installed`, `invalid_argument`, `herdr_cli_failed`, `herd
   Otherwise it closes the centre and calls `focusAgentSequence`. A button click in the row does not focus the pane or close the centre.
 - Close (`closeRow`, `appSessions.ts:50`):
   - A live row uses `requestClosePane`. An idle Claude closes with no confirm. A working or blocked Claude gets the existing confirm. The last pane of the last tab goes through the tab confirm.
+  - Exception: an idle or done Claude in the workspace's last pane keeps the pane (`exit_claude`). After Claude leaves, the backend types `clear` in the shell (`clear_after_exit`, `agent_suspend.rs`). A Claude that stays for 10 s gets no keys. `cmd.exe` has no `clear`.
   - A suspended row confirms first: "Close <title>?". The record goes with the pane, and Cowbell can then not resume it.
   - A pane that left the snapshot is skipped, at the click and again in the confirm.
   - The confirm anchors to the canvas. `openConfirmPopover` clamps only horizontally, so a row anchor near the status bar pushes the confirm off the screen.

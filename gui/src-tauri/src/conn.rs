@@ -72,6 +72,11 @@ impl std::fmt::Display for ConnError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ConnError::Timeout => write!(f, "connect timed out"),
+            ConnError::Io(err) if err.kind() == io::ErrorKind::PermissionDenied => write!(
+                f,
+                "I/O error: {err} ({})",
+                crate::platform::CONNECT_DENIED_HINT
+            ),
             ConnError::Io(err) => write!(f, "I/O error: {err}"),
             ConnError::HandshakeRejected(reason) => write!(f, "handshake rejected: {reason}"),
             ConnError::Closed => write!(f, "connection closed"),
@@ -451,5 +456,18 @@ impl Connection {
             .get("result")
             .cloned()
             .unwrap_or(serde_json::Value::Null))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_denied_display_carries_platform_hint() {
+        let err = ConnError::Io(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(err.to_string().contains(crate::platform::CONNECT_DENIED_HINT));
+        let other = ConnError::Io(io::Error::from(io::ErrorKind::NotFound));
+        assert!(!other.to_string().contains(crate::platform::CONNECT_DENIED_HINT));
     }
 }

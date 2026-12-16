@@ -16,11 +16,23 @@ pub fn wire_memory_target(window: &tauri::WebviewWindow) {
     use windows::core::Interface;
 
     let window_for_events = window.clone();
+    // `Resized` fires per pixel during a window drag; only a change between
+    // minimized and restored needs the COM call. `None` = not set yet.
+    let last_minimized = std::sync::Mutex::new(None::<bool>);
     window.on_window_event(move |event| {
         let tauri::WindowEvent::Resized(_) = event else {
             return;
         };
         let minimized = window_for_events.is_minimized().unwrap_or(false);
+        {
+            let mut last = last_minimized
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *last == Some(minimized) {
+                return;
+            }
+            *last = Some(minimized);
+        }
         let level = if minimized {
             COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
         } else {

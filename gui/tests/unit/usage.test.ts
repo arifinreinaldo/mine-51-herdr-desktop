@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { UsageState } from "../../src/usage";
 import {
+  USAGE_SAMPLE_LIMIT,
   USAGE_STALE_SECONDS,
   addUsageSample,
-  formatBurnEta,
+  fiveHourFullAt,
   formatUsage,
   isUsageStale, usageColor,
+  limitAnswer,
   worstActivePct,
 } from "../../src/usage";
 
@@ -118,35 +120,7 @@ describe("isUsageStale", () => {
   });
 });
 
-describe("burn-rate ETA", () => {
-  const window = { used_pct: 20, resets_at: NOW + 5 * 3600 };
-
-  it("projects 100% from two samples", () => {
-    // 10% -> 20% in 10 minutes = 1% per minute; 80% left = 80 minutes.
-    let samples = addUsageSample([], NOW - 600, 10);
-    samples = addUsageSample(samples, NOW, 20);
-    expect(formatBurnEta(samples, window, NOW)).toBe("at this pace: 100% in ~1h20m");
-  });
-
-  it("shows nothing for flat usage", () => {
-    let samples = addUsageSample([], NOW - 600, 20);
-    samples = addUsageSample(samples, NOW, 20);
-    expect(formatBurnEta(samples, window, NOW)).toBeNull();
-  });
-
-  it("shows nothing when 100% would land after the window resets", () => {
-    let samples = addUsageSample([], NOW - 600, 10);
-    samples = addUsageSample(samples, NOW, 20);
-    expect(formatBurnEta(samples, { ...window, resets_at: NOW + 3600 }, NOW)).toBeNull();
-  });
-
-  it("shows nothing with one sample or a span under 2 minutes", () => {
-    expect(formatBurnEta(addUsageSample([], NOW, 20), window, NOW)).toBeNull();
-    let samples = addUsageSample([], NOW - 119, 10);
-    samples = addUsageSample(samples, NOW, 20);
-    expect(formatBurnEta(samples, window, NOW)).toBeNull();
-  });
-
+describe("usage samples", () => {
   it("ignores a duplicate or older captured_at", () => {
     const samples = addUsageSample([], NOW, 20);
     expect(addUsageSample(samples, NOW, 25)).toBe(samples);
@@ -159,10 +133,10 @@ describe("burn-rate ETA", () => {
     expect(samples).toEqual([{ t: NOW, pct: 3 }]);
   });
 
-  it("keeps only the newest 12 samples", () => {
+  it("keeps only the newest USAGE_SAMPLE_LIMIT samples", () => {
     let samples: ReturnType<typeof addUsageSample> = [];
-    for (let i = 0; i < 20; i++) samples = addUsageSample(samples, NOW + i, i);
-    expect(samples).toHaveLength(12);
+    for (let i = 0; i < USAGE_SAMPLE_LIMIT + 8; i++) samples = addUsageSample(samples, NOW + i, i);
+    expect(samples).toHaveLength(USAGE_SAMPLE_LIMIT);
     expect(samples[0].t).toBe(NOW + 8);
   });
 
@@ -173,17 +147,98 @@ describe("burn-rate ETA", () => {
     samples = addUsageSample(samples, NOW + 120, 6);
     expect(samples).toHaveLength(2);
   });
+});
 
-  it("returns no ETA when the projected hit time is already past", () => {
-    const samples = [{ t: NOW - 600, pct: 10 }, { t: NOW - 300, pct: 50 }];
-    const window = { used_pct: 50, resets_at: NOW + 5 * 3600 };
-    // 40% per 300 s: 100% lands at NOW + 75.
-    expect(formatBurnEta(samples, window, NOW + 80)).toBeNull();
+describe("fiveHourFullAt", () => {
+  const window = { used_pct: 30, resets_at: NOW + 5 * 3600 };
+  const samples = [{ t: NOW - 1200, pct: 10 }];
+
+  it("projects 100% within the window", () => {
+    // 20% in 20 minutes = 1% per minute; 70% left = 4200 s.
+    expect(fiveHourFullAt(samples, window, NOW, NOW)).toBe(NOW + 4200);
   });
 
-  it("returns no ETA from stale samples", () => {
-    const samples = [{ t: NOW - 7200, pct: 10 }, { t: NOW - 3600, pct: 20 }];
-    const window = { used_pct: 20, resets_at: NOW + 5 * 3600 };
-    expect(formatBurnEta(samples, window, NOW)).toBeNull();
+  it("is null for a span under 10 minutes", () => {
+    expect(fiveHourFullAt([{ t: NOW - 599, pct: 10 }], window, NOW, NOW)).toBeNull();
+  });
+
+  it("is null when every sample is older than 1 hour", () => {
+    expect(fiveHourFullAt([{ t: NOW - 3601, pct: 10 }], window, NOW, NOW)).toBeNull();
+  });
+
+  it("is null for a flat rate", () => {
+    expect(fiveHourFullAt([{ t: NOW - 1200, pct: 30 }], window, NOW, NOW)).toBeNull();
+  });
+
+  it("is null after the reset", () => {
+    expect(fiveHourFullAt(samples, { ...window, resets_at: NOW - 1 }, NOW, NOW)).toBeNull();
+  });
+
+  it("is null when stale or without captured_at", () => {
+    expect(fiveHourFullAt(samples, window, NOW - USAGE_STALE_SECONDS - 1, NOW)).toBeNull();
+    expect(fiveHourFullAt(samples, window, null, NOW)).toBeNull();
+  });
+
+  it("is null at 100%", () => {
+    expect(fiveHourFullAt(samples, { ...window, used_pct: 100 }, NOW, NOW)).toBeNull();
+  });
+
+  it("lowers the pace with idle time", () => {
+    // Same samples 20 minutes later: 20% in 40 minutes, so 70% left = 8400 s.
+    const later = NOW + 1200;
+    expect(fiveHourFullAt(samples, window, later, later)).toBe(later + 8400);
+  });
+});
+
+describe("limitAnswer", () => {
+  const five = { used_pct: 30, resets_at: NOW + 72 * 60 };
+  const week = { used_pct: 40, resets_at: NOW + 100 * 3600 };
+  const ok: UsageState = { five_hour: five, seven_day: week, captured_at: NOW, status: "ok" };
+  const empty = { five_hour: null, seven_day: null, captured_at: null };
+
+  it("reports missing, invalid and windowless data without a hit", () => {
+    expect(limitAnswer({ ...empty, status: "missing" }, null, NOW)).toEqual({
+      text: "No limit data yet.",
+      hit: false,
+    });
+    expect(limitAnswer({ ...empty, status: "invalid" }, null, NOW)).toEqual({
+      text: "Limit data is unreadable.",
+      hit: false,
+    });
+    expect(limitAnswer({ ...empty, status: "ok" }, null, NOW)).toEqual({
+      text: "No limit data from Claude Code yet.",
+      hit: false,
+    });
+  });
+
+  it("says the weekly limit is reached, also when both windows are at 100", () => {
+    const state = { ...ok, five_hour: { ...five, used_pct: 100 }, seven_day: { ...week, used_pct: 100 } };
+    const answer = limitAnswer(state, null, NOW);
+    expect(answer.text).toMatch(/^Yes: weekly limit reached, resets (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{2}:\d{2}\.$/);
+    expect(answer.hit).toBe(true);
+  });
+
+  it("says the 5-hour limit is reached", () => {
+    expect(limitAnswer({ ...ok, five_hour: { ...five, used_pct: 100 } }, null, NOW)).toEqual({
+      text: "Yes: 5-hour limit reached, resets in 1h12m.",
+      hit: true,
+    });
+  });
+
+  it("gives the forecast time", () => {
+    const answer = limitAnswer(ok, NOW + 600, NOW);
+    expect(answer.text).toMatch(/^Yes: 5-hour full around \d{2}:\d{2} at the recent pace\.$/);
+    expect(answer.hit).toBe(true);
+  });
+
+  it("says how old stale data is", () => {
+    expect(limitAnswer({ ...ok, captured_at: NOW - 42 * 60 }, null, NOW)).toEqual({
+      text: "No forecast: last limit data 42m ago.",
+      hit: false,
+    });
+  });
+
+  it("otherwise says there is not enough activity", () => {
+    expect(limitAnswer(ok, null, NOW)).toEqual({ text: "No forecast: not enough recent activity.", hit: false });
   });
 });

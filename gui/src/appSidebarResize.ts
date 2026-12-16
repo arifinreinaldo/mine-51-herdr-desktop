@@ -4,6 +4,7 @@
 import { mainEl, sidebarFooterEl, sidebarNewWorkspaceBtn, sidebarResizeHandleEl } from "./appDom";
 import { requireConnected } from "./appConnectionGuard";
 import { appState, persistSettings } from "./appState";
+import { setResizeHeld } from "./appTerminalInput";
 import { newWorkspaceFlow } from "./appWorkspaceFlows";
 
 const SIDEBAR_MIN_WIDTH = 180;
@@ -22,6 +23,7 @@ export function wireSidebarResize(): void {
   let dragging = false;
   sidebarResizeHandleEl.addEventListener("pointerdown", (event) => {
     dragging = true;
+    setResizeHeld(true);
     sidebarResizeHandleEl.classList.add("is-active");
     sidebarResizeHandleEl.setPointerCapture(event.pointerId);
   });
@@ -32,6 +34,7 @@ export function wireSidebarResize(): void {
   const stop = () => {
     if (!dragging) return;
     dragging = false;
+    setResizeHeld(false);
     sidebarResizeHandleEl.classList.remove("is-active");
     appState.settings.sidebarWidth = appState.sidebarWidth;
     persistSettings();

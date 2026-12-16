@@ -171,6 +171,11 @@ export class TerminalRenderer {
   private focused = false;
   private theme: RendererTheme;
   private atlas: GlyphAtlas;
+  /** Cell metrics the current `atlas` was built for, and the last size sent
+   * through `onResize`: a resize that changes neither must not rebuild the
+   * atlas or make the server repaint every row. */
+  private atlasMetricsKey = "";
+  private lastSentSizeKey = "";
   private pendingDirty: Set<number> | "all" | null = null;
   private rafScheduled = false;
   /** Phase 1.6 spec §6.2 "No painting while minimized". */
@@ -371,7 +376,8 @@ export class TerminalRenderer {
     const paddingX = parseFloat(wrapStyle.paddingLeft || "0") + parseFloat(wrapStyle.paddingRight || "0");
     const paddingY = parseFloat(wrapStyle.paddingTop || "0") + parseFloat(wrapStyle.paddingBottom || "0");
     const backing = backingSizeForAvailable(rect.width - paddingX, rect.height - paddingY, this.dpr);
-    if (this.canvas.width !== backing.width || this.canvas.height !== backing.height) {
+    const backingChanged = this.canvas.width !== backing.width || this.canvas.height !== backing.height;
+    if (backingChanged) {
       this.canvas.width = backing.width;
       this.canvas.height = backing.height;
       this.canvas.style.width = `${backing.width / this.dpr}px`;
@@ -395,9 +401,19 @@ export class TerminalRenderer {
     const dims = gridDimsForBacking(backing, this.cellWidthPx, this.cellHeightPx);
     this.cols = dims.cols;
     this.rows = dims.rows;
-    this.atlas = new GlyphAtlas(this.cellWidthPx, this.cellHeightPx);
-    this.onResize(this.cols, this.rows, this.cellWidthPx, this.cellHeightPx);
-    this.markDirty("all");
+    const metricsKey = `${fontPx}|${this.dpr}|${this.cellWidthPx}|${this.cellHeightPx}`;
+    const metricsChanged = metricsKey !== this.atlasMetricsKey;
+    if (metricsChanged) {
+      this.atlas = new GlyphAtlas(this.cellWidthPx, this.cellHeightPx);
+      this.atlasMetricsKey = metricsKey;
+    }
+    const sizeKey = `${this.cols}x${this.rows}|${metricsKey}`;
+    if (sizeKey !== this.lastSentSizeKey) {
+      this.lastSentSizeKey = sizeKey;
+      this.onResize(this.cols, this.rows, this.cellWidthPx, this.cellHeightPx);
+    }
+    // Resizing the backing store clears the canvas, so it needs a full repaint.
+    if (backingChanged || metricsChanged) this.markDirty("all");
   }
 
   private flush(): void {

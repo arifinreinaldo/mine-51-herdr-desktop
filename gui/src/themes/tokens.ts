@@ -135,26 +135,24 @@ export const REQUIRED_KEYS: readonly string[] = [
   "herdr.danger",
 ];
 
-/** Spec §6a: 10 theme-overridable workspace colour keys, defaulting to this
+/** Spec §6a: 7 theme-overridable workspace colour keys, defaulting to this
  * palette (in order). Not part of `REQUIRED_KEYS`'s CSS-variable sweep --
  * consumed directly by `src/workspaceColors.ts` -- but they follow the same
  * "theme key with a literal Dark Modern default" shape. */
 export const WORKSPACE_PALETTE_KEYS: readonly string[] = Array.from(
-  { length: 10 },
+  { length: 7 },
   (_, i) => `herdr.workspace.${i + 1}`,
 );
 
+/** No entry is near a status colour (Dark Modern working #3794ff, blocked #f0883e, done #89d185). Blue, lime and indigo were removed. Slots 1-6 keep their old index, so a saved colour there does not change. */
 export const DEFAULT_WORKSPACE_PALETTE: readonly string[] = [
-  "#60a5fa",
+  "#e879f9",
   "#a78bfa",
   "#2dd4bf",
   "#f472b6",
   "#facc15",
   "#22d3ee",
   "#fb7185",
-  "#a3e635",
-  "#818cf8",
-  "#e879f9",
 ];
 
 /** `sideBar.background` -> `--sideBar-background` (spec §2.1). */

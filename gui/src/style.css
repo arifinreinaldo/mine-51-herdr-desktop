@@ -422,10 +422,11 @@ button {
   min-width: 0;
 }
 
+/* A short bar: the workspace-colour form of the active tab's top bar and the agent row's workspace label. No status glyph is a bar. */
 .ws .ws-chip {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
+  width: 3px;
+  height: 14px;
+  border-radius: 1.5px;
   margin-right: 7px;
   flex-shrink: 0;
 }
@@ -934,6 +935,16 @@ body.has-workspace-colors #tab-strip {
   background: var(--statusBarItem-hoverBackground);
 }
 
+/* A blocked agent needs the user. After the hover rule, so hover keeps the tint. */
+.status-item.is-warning {
+  background: var(--statusBarItem-warningBackground);
+  color: #ffffff; /* 6.25:1 on the warning amber */
+}
+/* The orange square is 2.47:1 on the amber: draw it in the item's white. */
+.status-item.is-warning .status-dot--blocked {
+  background: currentColor;
+}
+
 .status-item .status-dot {
   width: 7px;
   height: 7px;
@@ -947,15 +958,8 @@ body.has-workspace-colors #tab-strip {
   flex: 1;
 }
 
-#status-usage.is-actionable {
+#status-usage {
   cursor: pointer;
-}
-#status-usage.is-actionable > span {
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-}
-#status-usage.is-actionable:hover {
-  background: var(--toolbar-hoverBackground, rgba(127, 127, 127, 0.2));
 }
 
 #status-usage.is-warning {
@@ -1272,8 +1276,32 @@ body.has-workspace-colors #tab-strip {
 /* Usage popover */
 
 .usage-popover {
-  width: 250px;
+  width: 340px;
+  max-height: min(520px, calc(100vh - 80px));
+  overflow: auto;
   padding: 10px 12px;
+}
+
+.usage-popover:focus {
+  outline: none;
+}
+
+.usage-popover button:focus-visible {
+  outline: 1px solid var(--focusBorder);
+}
+
+.usage-popover__answers {
+  margin-bottom: 10px;
+}
+
+.usage-popover__answer.is-hit {
+  color: var(--herdr-status-blocked);
+  font-weight: 600;
+}
+
+.usage-popover__section + .usage-popover__section {
+  border-top: 1px solid var(--editorHoverWidget-border);
+  padding-top: 10px;
 }
 
 .usage-popover__header {
@@ -1290,15 +1318,61 @@ body.has-workspace-colors #tab-strip {
 .usage-popover__row {
   display: flex;
   justify-content: space-between;
+  gap: 10px;
 }
 
-.usage-popover__eta {
-  margin: -6px 0 10px;
+.usage-popover__row:has(> .usage-popover__name):hover {
+  background: var(--list-hoverBackground);
+}
+
+.usage-popover__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-popover__amount {
+  white-space: nowrap;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-popover__period {
+  display: flex;
+  gap: 2px;
+}
+
+.usage-popover__period button {
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.usage-popover__period button[aria-pressed="true"] {
+  background: var(--list-activeSelectionBackground);
+  color: var(--list-activeSelectionForeground);
+}
+
+.usage-popover__hint,
+.usage-popover__foot {
   color: var(--descriptionForeground);
+}
+
+.usage-popover__foot {
+  font-size: 11px;
+}
+
+.usage-popover__error {
+  color: var(--errorForeground);
+}
+
+.usage-popover .btn {
+  margin-top: 6px;
 }
 
 .usage-popover__bar {
   display: block;
+  position: relative;
   width: 100%;
   height: 4px;
   border-radius: 2px;
@@ -1312,6 +1386,16 @@ body.has-workspace-colors #tab-strip {
   height: 100%;
   background: var(--herdr-status-working);
   font-style: normal;
+}
+
+/* The forecast mark, from used% to 100%. */
+.usage-popover__bar > u {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  text-decoration: none;
+  background: repeating-linear-gradient(135deg, var(--herdr-status-blocked) 0 2px, var(--editorHoverWidget-background) 2px 4px);
 }
 
 /* Agent popover */
@@ -1432,6 +1516,7 @@ body.has-workspace-colors #tab-strip {
 }
 
 .agent-row.is-highlight {
+  grid-template-columns: 12px minmax(0, 1fr) auto auto auto; /* + the dismiss button */
   margin: 0 6px 4px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--herdr-status-done) 12%, transparent);
@@ -1443,6 +1528,30 @@ body.has-workspace-colors #tab-strip {
   font-size: var(--fs-xs);
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* A blocked card: the blocked colour, like the blocked dot. */
+.agent-row.is-highlight[data-status="blocked"] {
+  background: color-mix(in srgb, var(--herdr-status-blocked) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--herdr-status-blocked);
+}
+
+.agent-row.is-highlight[data-status="blocked"] .agent-row__done-label {
+  color: var(--herdr-status-blocked);
+}
+
+.agent-row__dismiss {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--descriptionForeground);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.agent-row__dismiss:hover {
+  color: var(--foreground);
 }
 
 /* Finding #14: a transient highlight when an agent-count click in the

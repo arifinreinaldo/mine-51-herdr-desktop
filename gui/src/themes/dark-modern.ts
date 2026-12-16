@@ -88,14 +88,11 @@ export const DARK_MODERN_COLORS: ThemeColors = {
   "herdr.status.idle": "#9d9d9d",
   "herdr.danger": "#c72e0f",
 
-  "herdr.workspace.1": "#60a5fa",
+  "herdr.workspace.1": "#e879f9",
   "herdr.workspace.2": "#a78bfa",
   "herdr.workspace.3": "#2dd4bf",
   "herdr.workspace.4": "#f472b6",
   "herdr.workspace.5": "#facc15",
   "herdr.workspace.6": "#22d3ee",
   "herdr.workspace.7": "#fb7185",
-  "herdr.workspace.8": "#a3e635",
-  "herdr.workspace.9": "#818cf8",
-  "herdr.workspace.10": "#e879f9",
 };

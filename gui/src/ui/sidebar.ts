@@ -4,7 +4,7 @@
 
 import { focusKeyboardCapture, keyboardCaptureReturnTarget } from "../keyboard/focusCapture";
 import { DIRECT_FOCUS_SLOT_COUNT, shortcutDisplay } from "../shortcuts";
-import { resolveWorkspacePaletteColor, type ThemeColors } from "../themes/tokens";
+import { DEFAULT_WORKSPACE_PALETTE, resolveWorkspacePaletteColor, type ThemeColors } from "../themes/tokens";
 import { LAST_FOCUS_SHORTCUT_DIGIT } from "../workspace/focusByIndex";
 import { openConfirmPopover, type ConfirmPopoverAgentList } from "./confirmPopover";
 import type { MenuItemSpec } from "./menu";
@@ -300,7 +300,7 @@ function renderRow(
         id: "change-color",
         label: "Change Color",
         swatchSubmenu: {
-          colors: Array.from({ length: 10 }, (_, i) => resolveWorkspacePaletteColor(i, theme)),
+          colors: Array.from({ length: DEFAULT_WORKSPACE_PALETTE.length }, (_, i) => resolveWorkspacePaletteColor(i, theme)),
           currentIndex: colorIndex ?? -1,
           onPick: (index) => callbacks.onChangeColor(workspace.workspace_id, index),
         },

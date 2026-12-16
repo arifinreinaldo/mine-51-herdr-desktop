@@ -12,7 +12,7 @@ import { renderTabsNow, updateSeenDoneTabs } from "./appTabStrip";
 import { renderSidebarNow } from "./appSidebarPanel";
 import { recordUsageSamples } from "./usage";
 import type { RawSnapshot, UsageEventPayload } from "./appTypes";
-import { handleDoneTransitions, handleSemanticNotification, toDetectionAgents, type RawSemanticNotification } from "./appDoneNotifications";
+import { handleDoneTransitions, handleSemanticNotification, pruneHighlightCards, toDetectionAgents, type RawSemanticNotification } from "./appDoneNotifications";
 import { showCopiedNotice } from "./copyNotice";
 import { flashFocusedTab } from "./notifications/bellFlash";
 import { refreshPaneChrome } from "./paneChrome/paneChrome";
@@ -32,6 +32,7 @@ export async function wireEvents(): Promise<void> {
     // Before the done detector, so a done in the tab the user is looking at
     // is already "seen" and raises no highlight card.
     updateSeenDoneTabs();
+    pruneHighlightCards();
     // Finding #11: "the next snapshot is authoritative" -- any new
     // snapshot, whether or not it is the one confirming a pending
     // `tab.move`, ends the optimistic reorder window.
@@ -92,6 +93,7 @@ export async function wireEvents(): Promise<void> {
   window.addEventListener("focus", () => {
     appState.windowFocused = true;
     updateSeenDoneTabs();
+    pruneHighlightCards();
     renderTabsNow();
     renderStatusBarNow();
     refreshAgentPopoverIfOpen();

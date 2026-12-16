@@ -212,41 +212,6 @@ export function sessionForPane(
   return { session: [...sessions].sort(newestFirst)[0], kind: "latest" };
 }
 
-/** `200000` -> `200k`, `1000000` -> `1M`, `1500` -> `1.5k`. */
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${Math.round(n / 100_000) / 10}M`;
-  if (n >= 1000) return `${Math.round(n / 100) / 10}k`;
-  return String(n);
-}
-
-export function formatSessionHeader(match: SessionMatch): string {
-  return match.kind === "pane" ? "THIS PANE" : "LAST ACTIVE SESSION";
-}
-
-/** `–` / `42%` / `42% of 200k`. */
-export function formatContextRow(context: SessionUsage["context"]): string {
-  if (context.used_pct === null) return "–";
-  const pct = `${formatPct(context.used_pct)}%`;
-  return context.size === null ? pct : `${pct} of ${formatTokens(context.size)}`;
-}
-
-/** `$1.23 · 47m (api 18m)`, or `null` with neither cost nor duration. */
-export function formatCostRow(cost: SessionUsage["cost"]): string | null {
-  const parts: string[] = [];
-  if (cost.usd !== null) parts.push(`$${cost.usd.toFixed(2)}`);
-  if (cost.duration_ms !== null) {
-    const api = cost.api_duration_ms === null ? "" : ` (api ${formatDuration(cost.api_duration_ms / 1000)})`;
-    parts.push(`${formatDuration(cost.duration_ms / 1000)}${api}`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
-/** `+312 −88`, or `null` with neither count. */
-export function formatLinesRow(cost: SessionUsage["cost"]): string | null {
-  if (cost.lines_added === null && cost.lines_removed === null) return null;
-  return `+${cost.lines_added ?? 0} −${cost.lines_removed ?? 0}`;
-}
-
 /** Captured data older than this (seconds) counts as stale: the status item
  * dims and says how old it is. */
 export const USAGE_STALE_SECONDS = 15 * 60;
@@ -258,8 +223,8 @@ export function isUsageStale(capturedAt: number | null, now: number): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Burn-rate ETA (popover). Samples live in memory only; a restart starts
-// over, which just hides the ETA until two samples span the minimum.
+// Usage samples for the 5-hour forecast. They live in memory only; a restart
+// starts over, which just hides the forecast until the samples span the minimum.
 // ---------------------------------------------------------------------------
 
 export interface UsageSample {
@@ -268,9 +233,8 @@ export interface UsageSample {
   pct: number;
 }
 
-export const USAGE_SAMPLE_LIMIT = 12;
-/** The samples must span at least this long (seconds) before a rate counts. */
-export const USAGE_ETA_MIN_SPAN_SECONDS = 120;
+/** One per second for an hour: a smaller cap can drop the 10-minute span during heavy use. */
+export const USAGE_SAMPLE_LIMIT = 3600;
 
 /** Appends a sample and returns the new list. A repeated or older `t`, or an
  * unchanged `pct`, is ignored; a lower `pct` than the last means the window reset, so the list
@@ -281,20 +245,6 @@ export function addUsageSample(samples: UsageSample[], t: number, pct: number): 
   if (last && pct < last.pct) return [{ t, pct }];
   if (last && pct === last.pct) return samples; // unchanged pct adds no information
   return [...samples, { t, pct }].slice(-USAGE_SAMPLE_LIMIT);
-}
-
-/** `"at this pace: 100% in ~1h12m"`, or `null` unless the rate is positive,
- * the samples span `USAGE_ETA_MIN_SPAN_SECONDS`, and 100% comes before the
- * window resets. Linear rate from the first to the last sample. */
-export function formatBurnEta(samples: UsageSample[], window: UsageWindow, now: number): string | null {
-  const first = samples[0];
-  const last = samples[samples.length - 1];
-  if (!first || !last || last.t - first.t < USAGE_ETA_MIN_SPAN_SECONDS) return null;
-  const rate = (last.pct - first.pct) / (last.t - first.t); // percent per second
-  if (rate <= 0 || last.pct >= 100) return null;
-  const hitsAt = last.t + (100 - last.pct) / rate;
-  if (hitsAt >= window.resets_at || hitsAt <= now || isUsageStale(last.t, now)) return null;
-  return `at this pace: 100% in ~${formatDuration(hitsAt - now)}`;
 }
 
 const usageSamples: Record<"five_hour" | "seven_day", UsageSample[]> = { five_hour: [], seven_day: [] };
@@ -308,25 +258,62 @@ export function recordUsageSamples(state: UsageState): void {
   }
 }
 
-export function burnEtaFor(key: "five_hour" | "seven_day", window: UsageWindow | null, now: number): string | null {
-  return window && window.resets_at >= now ? formatBurnEta(usageSamples[key], window, now) : null;
+export const PACE_WINDOW_SECONDS = 60 * 60;
+export const PACE_MIN_SPAN_SECONDS = 10 * 60;
+
+/** The pace ends at `now`, because flat readings are dropped and idle sends none. */
+export function fiveHourFullAt(
+  samples: readonly UsageSample[],
+  window: UsageWindow,
+  capturedAt: number | null,
+  now: number,
+): number | null {
+  if (capturedAt === null || isUsageStale(capturedAt, now)) return null;
+  if (window.resets_at < now || window.used_pct >= 100) return null;
+  const first = samples.find((s) => s.t >= now - PACE_WINDOW_SECONDS);
+  if (!first || now - first.t < PACE_MIN_SPAN_SECONDS) return null;
+  const rate = (window.used_pct - first.pct) / (now - first.t); // percent per second
+  if (rate <= 0) return null;
+  const fullAt = now + (100 - window.used_pct) / rate;
+  return fullAt < window.resets_at ? fullAt : null;
+}
+
+export function fiveHourFullAtNow(window: UsageWindow | null, capturedAt: number | null, now: number): number | null {
+  return window ? fiveHourFullAt(usageSamples.five_hour, window, capturedAt, now) : null;
+}
+
+/** Local `HH:MM`. */
+function formatHourMinute(epochSeconds: number): string {
+  const date = new Date(epochSeconds * 1000);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+export interface LimitAnswer {
+  text: string;
+  hit: boolean;
+}
+
+/** The popover's one-sentence answer to "will I hit my limit?". The first match wins. */
+export function limitAnswer(usage: UsageState, fullAt: number | null, now: number): LimitAnswer {
+  const no = (text: string): LimitAnswer => ({ text, hit: false });
+  const yes = (text: string): LimitAnswer => ({ text, hit: true });
+  const { status, five_hour, seven_day, captured_at } = usage;
+  if (status === "missing") return no("No limit data yet.");
+  if (status === "invalid") return no("Limit data is unreadable.");
+  if (!five_hour && !seven_day) return no("No limit data from Claude Code yet.");
+  if (seven_day && seven_day.resets_at >= now && seven_day.used_pct >= 100) {
+    return yes(`Yes: weekly limit reached, resets ${formatClockTime(seven_day.resets_at)}.`);
+  }
+  if (five_hour && five_hour.resets_at >= now && five_hour.used_pct >= 100) {
+    return yes(`Yes: 5-hour limit reached, resets in ${formatDuration(five_hour.resets_at - now)}.`);
+  }
+  if (fullAt !== null) return yes(`Yes: 5-hour full around ${formatHourMinute(fullAt)} at the recent pace.`);
+  if (captured_at !== null && isUsageStale(captured_at, now)) {
+    return no(`No forecast: last limit data ${formatAgo(now - captured_at)}.`);
+  }
+  return no("No forecast: not enough recent activity.");
 }
 
 export function formatCost(usd: number): string {
   return "$" + usd.toFixed(2);
-}
-
-function localDay(epochSeconds: number): string {
-  const d = new Date(epochSeconds * 1000);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-
-/** Summed `cost.usd` of sessions captured on today's local date, or `null`
- * when none of them has a cost. */
-export function todayCost(sessions: readonly SessionUsage[] | undefined, now: number): number | null {
-  const today = localDay(now);
-  const costs = (sessions ?? [])
-    .filter((s) => s.cost.usd !== null && s.captured_at !== null && localDay(s.captured_at) === today)
-    .map((s) => s.cost.usd as number);
-  return costs.length === 0 ? null : costs.reduce((x, y) => x + y, 0);
 }

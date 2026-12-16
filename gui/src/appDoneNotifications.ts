@@ -8,7 +8,26 @@ import { bounceDock } from "./macShell";
 import { openOrRefreshAgentPopover } from "./appStatusBar";
 import { tabLabel, workspaceLabel } from "./appLookups";
 import { appState, doneToastDedup, highlightCards, hoveredHighlightPaneIds, seenDoneTabs } from "./appState";
-import type { AgentForDetection } from "./notifications/doneDetector";
+import { isHighlightCardStale, shouldAlert, type AgentForDetection } from "./notifications/doneDetector";
+import { playCowbell } from "./notifications/cowbellSound";
+
+let autoHideTimer: number | undefined;
+
+/** The tab in front of the user: the focused tab while the window has focus, else null. */
+function frontTabId(): string | null {
+  return appState.windowFocused ? (appState.snapshot?.focused_tab_id ?? null) : null;
+}
+
+/** Drops cards whose pane is gone, whose agent left the card's status, or whose tab is in front. */
+export function pruneHighlightCards(): void {
+  const agents = new Map((appState.snapshot?.agents ?? []).map((a) => [a.pane_id, a]));
+  const front = frontTabId();
+  highlightCards.prune((card) => isHighlightCardStale(card, agents.get(card.transition.pane_id), front));
+  const live = new Set(highlightCards.list().map((c) => c.transition.pane_id));
+  for (const id of hoveredHighlightPaneIds) {
+    if (!live.has(id)) hoveredHighlightPaneIds.delete(id); // a removed card fires no mouseleave
+  }
+}
 
 export function toDetectionAgents(): AgentForDetection[] {
   return (appState.snapshot?.agents ?? []).map((a) => ({
@@ -33,39 +52,41 @@ function agentDisplayInfo(paneId: string): { agentName: string; title: string } 
   };
 }
 
+/** Done and blocked transitions from `doneDetector.diff`: sound and a card, then the auto-opened popover (window focused) or a desktop toast (unfocused). */
 export function handleDoneTransitions(all: AgentForDetection[]): void {
   // A done in a tab the user is already looking at (window focused, tab in
   // front) is seen at once: no card, no popover, and it counts as idle.
-  const transitions = all.filter((t) => !seenDoneTabs.isSeen(t.tab_id));
+  const transitions = all.filter((t) => shouldAlert(t, appState.settings.blockedAlerts, frontTabId(), (tabId) => seenDoneTabs.isSeen(tabId)));
   if (transitions.length === 0) return;
+  playCowbell();
   const now = Date.now();
   for (const t of transitions) highlightCards.push(t, now);
 
   if (appState.windowFocused) {
     openOrRefreshAgentPopover(true);
-    window.setTimeout(() => {
-      // Finding #11: hover pauses this, and it only ever auto-closes the
-      // popover this same done-transition auto-opened -- never one the
-      // user has since taken over manually. Pruning stale highlight cards
-      // always happens; UX pass 1 spec §3 only exempts the *close* while
-      // pinned ("does not auto-hide").
-      highlightCards.prune(Date.now(), hoveredHighlightPaneIds);
+    window.clearTimeout(autoHideTimer); // one timer: a later transition restarts the 8s
+    autoHideTimer = window.setTimeout(() => {
+      // Cards stay until visited or dismissed; only the auto-opened popover hides. Pinned, or a card under the pointer, keeps it open.
       if (appState.settings.agentListPinned) return;
-      if (highlightCards.list().length === 0 && appState.agentPopoverAutoOpened) appState.agentPopoverCloser?.();
+      const hovered = highlightCards.list().some((c) => hoveredHighlightPaneIds.has(c.transition.pane_id));
+      if (!hovered && appState.agentPopoverAutoOpened) appState.agentPopoverCloser?.();
     }, 8100);
   } else {
     bounceDock();
     for (const t of transitions) {
+      const needsYou = t.agent_status === "blocked";
       // P1 #13: the dedup key here is the same one `handleSemanticNotification`
       // below checks, so whichever source (this snapshot diff, or a
       // `SemanticNotification`) sees this exact transition first wins.
-      if (!doneToastDedup.shouldShow(t.pane_id, t.state_change_seq)) continue;
+      // A blocked has only this source, so it skips the dedup.
+      if (!needsYou && !doneToastDedup.shouldShow(t.pane_id, t.state_change_seq)) continue;
       const { agentName, title } = agentDisplayInfo(t.pane_id);
       void invokeSafe("notify_agent_done", {
         workspace: workspaceLabel(t.workspace_id),
         tab: tabLabel(t.tab_id),
         agent: agentName,
         title,
+        needsYou,
       });
     }
   }
@@ -88,7 +109,10 @@ export interface RawSemanticNotification {
  * same done desktop-toast the snapshot detector already drives above,
  * de-duplicated against it by pane id and `state_change_seq`
  * (`doneToastDedup`). Only `kind: "Finished"` maps to the done toast; other
- * kinds aren't this item's concern. Only relevant while the window is
+ * kinds aren't this item's concern. `NeedsAttention` stays ignored: the seq
+ * read here is the last snapshot's, often the one before the transition, so
+ * it cannot dedupe against the snapshot path. The snapshot diff alone drives
+ * the blocked alert. Only relevant while the window is
  * unfocused -- while focused, the snapshot-driven in-app highlight card
  * already covers it, and this never opens a second one. */
 export function handleSemanticNotification(notification: RawSemanticNotification): void {
@@ -98,6 +122,7 @@ export function handleSemanticNotification(notification: RawSemanticNotification
   const agent = appState.snapshot?.agents.find((a) => a.pane_id === paneId);
   const seq = agent?.state_change_seq ?? 0;
   if (!doneToastDedup.shouldShow(paneId, seq)) return;
+  playCowbell();
   void invokeSafe("notify_agent_done", {
     workspace: workspaceLabel(notification.workspace_id ?? ""),
     tab: tabLabel(notification.tab_id ?? ""),

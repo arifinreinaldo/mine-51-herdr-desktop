@@ -12,8 +12,14 @@
 // plain-object fake can't reproduce.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { formatAsOfClock, renderAgentCounts, renderUsageStatusItem, type AgentCounts } from "../../../src/ui/statusbar";
 import type { SessionMatch, UsageState } from "../../../src/usage";
+import { focusKeyboardCapture } from "../../../src/keyboard/focusCapture";
+
+// The popover reads the cost history on open; a promise that never settles keeps it loading.
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {})) }));
+vi.mock("../../../src/keyboard/focusCapture", () => ({ focusKeyboardCapture: vi.fn() }));
 
 const NOW = 1_000_000;
 
@@ -33,6 +39,7 @@ let overlayRoot: HTMLDivElement;
 beforeEach(() => {
   vi.useFakeTimers();
   el = document.createElement("div");
+  el.tabIndex = 0;
   overlayRoot = document.createElement("div");
   document.body.append(el, overlayRoot);
 });
@@ -106,12 +113,57 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
     expect(popoverCount()).toBe(0);
   });
 
-  it("keyboard focus opens the popover and blur closes it", () => {
+  function popover(): HTMLElement {
+    return overlayRoot.querySelector<HTMLElement>(".usage-popover")!;
+  }
+
+  it("focus alone opens nothing; Enter opens it pinned with focus inside", () => {
     renderUsageStatusItem(el, overlayRoot, usage(), NOW);
-    el.dispatchEvent(new FocusEvent("focus"));
+    el.focus();
+    vi.runAllTimers();
+    expect(popoverCount()).toBe(0);
+    expect(el.getAttribute("aria-expanded")).toBe("false");
+
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(popover().contains(document.activeElement)).toBe(true);
+    expect(el.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("Esc inside a pinned popover closes it and focuses the item", () => {
+    renderUsageStatusItem(el, overlayRoot, usage(), NOW);
+    el.dispatchEvent(new MouseEvent("click"));
+    popover().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(popoverCount()).toBe(0);
+    expect(document.activeElement).toBe(el);
+    expect(el.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("a pinned popover ignores mouseleave; an outside mousedown closes it", () => {
+    renderUsageStatusItem(el, overlayRoot, usage(), NOW);
+    el.dispatchEvent(new MouseEvent("click"));
+    vi.runAllTimers();
+    el.dispatchEvent(new MouseEvent("mouseleave"));
+    popover().dispatchEvent(new MouseEvent("mouseleave"));
+    vi.advanceTimersByTime(500);
     expect(popoverCount()).toBe(1);
 
-    el.dispatchEvent(new FocusEvent("blur"));
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(popoverCount()).toBe(0);
+  });
+
+  it("hover then click pins instead of closing", () => {
+    renderUsageStatusItem(el, overlayRoot, usage(), NOW);
+    el.dispatchEvent(new MouseEvent("mouseenter"));
+    vi.runAllTimers();
+    el.dispatchEvent(new MouseEvent("click"));
+    el.dispatchEvent(new MouseEvent("mouseleave"));
+    vi.advanceTimersByTime(150);
+    expect(popoverCount()).toBe(1);
+
+    // Hovering back keeps it pinned, so the next click still closes it.
+    el.dispatchEvent(new MouseEvent("mouseenter"));
+    vi.runAllTimers();
+    el.dispatchEvent(new MouseEvent("click"));
     expect(popoverCount()).toBe(0);
   });
 
@@ -125,34 +177,6 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
     expect(popoverCount()).toBe(1);
     el.dispatchEvent(new MouseEvent("click"));
     expect(popoverCount()).toBe(0);
-  });
-});
-
-describe("usage popover Today cost row", () => {
-  const open = (state: UsageState): string => {
-    renderUsageStatusItem(el, overlayRoot, state, NOW);
-    el.dispatchEvent(new MouseEvent("click"));
-    return overlayRoot.querySelector(".usage-popover")?.textContent ?? "";
-  };
-  const withCost = (id: string, capturedAt: number, usd: number | null) => ({
-    session_id: id,
-    pane_id: null,
-    captured_at: capturedAt,
-    cwd: null,
-    model: { display_name: null },
-    effort_level: null,
-    fast_mode: null,
-    context: { used_pct: null, size: null },
-    cost: { usd, duration_ms: null, api_duration_ms: null, lines_added: null, lines_removed: null },
-  });
-
-  it("shows no Today row without sessions", () => {
-    expect(open(usage())).not.toContain("Today");
-  });
-
-  it("sums the cost of today's sessions into the ACCOUNT block", () => {
-    const text = open(usage({ sessions: [withCost("a", NOW - 60, 1), withCost("b", NOW - 30, 2.5)] }));
-    expect(text).toContain("Today$3.50");
   });
 });
 
@@ -189,6 +213,18 @@ describe("renderAgentCounts (UX pass 1 spec §4)", () => {
     expect(workingDot.getAttribute("role")).toBe("img");
     expect(workingDot.getAttribute("aria-label")).toBe("working");
   });
+
+  it("orders blocked first and tints only the blocked item as a warning", () => {
+    renderAgentCounts(el, { working: 1, blocked: 2, done: 3, idle: 4 }, vi.fn());
+    const items = Array.from(el.querySelectorAll(".status-item"));
+    expect(items.map((i) => i.textContent)).toEqual(["2 blocked", "3 done", "1 working", "4 idle"]);
+    expect(items.map((i) => i.classList.contains("is-warning"))).toEqual([true, false, false, false]);
+  });
+
+  it("renders no warning item when nothing is blocked", () => {
+    renderAgentCounts(el, { working: 1, blocked: 0, done: 0, idle: 0 }, vi.fn());
+    expect(el.querySelector(".is-warning")).toBeNull();
+  });
 });
 
 describe("formatAsOfClock (UX pass 1 spec §4)", () => {
@@ -203,44 +239,59 @@ describe("formatAsOfClock (UX pass 1 spec §4)", () => {
   });
 });
 
-describe("renderUsageStatusItem: no data yet opens the setup dialog", () => {
+describe("renderUsageStatusItem: missing or unreadable data still opens the panel", () => {
   const missing = () => usage({ five_hour: null, seven_day: null, captured_at: null, status: "missing" });
+  const popoverText = () => overlayRoot.querySelector(".usage-popover")?.textContent ?? "";
+  const setupButton = () =>
+    Array.from(overlayRoot.querySelectorAll("button")).find((b) => b.textContent === "Set up usage tap");
 
-  it("turns a missing or unreadable item into a button that calls onSetup once per click", () => {
+  it("opens the panel on a click, and its setup button calls onSetup once and closes it", () => {
     const onSetup = vi.fn();
     renderUsageStatusItem(el, overlayRoot, missing(), NOW, onSetup);
-    expect(el.classList.contains("is-actionable")).toBe(true);
-    expect(el.getAttribute("role")).toBe("button");
     el.click();
+    expect(popoverText()).toContain("No limit data yet.");
+    setupButton()!.click();
     expect(onSetup).toHaveBeenCalledTimes(1);
+    expect(popoverCount()).toBe(0);
+  });
 
-    // Re-renders (every usage tick) must not stack listeners.
-    renderUsageStatusItem(el, overlayRoot, missing(), NOW + 30, onSetup);
-    renderUsageStatusItem(el, overlayRoot, usage({ status: "invalid" }), NOW + 60, onSetup);
+  it("does not stack listeners across re-renders", () => {
+    for (let i = 0; i < 3; i++) renderUsageStatusItem(el, overlayRoot, missing(), NOW + i, vi.fn());
+    vi.mocked(invoke).mockClear();
     el.click();
-    expect(onSetup).toHaveBeenCalledTimes(2);
+    // Each open loads once, so stacked listeners would load three times.
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(popoverCount()).toBe(1);
   });
 
-  it("opens from the keyboard", () => {
-    const onSetup = vi.fn();
-    renderUsageStatusItem(el, overlayRoot, missing(), NOW, onSetup);
-    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    expect(onSetup).toHaveBeenCalledTimes(1);
-  });
-
-  it("is not a button once data arrives, and a stale click does nothing", () => {
-    const onSetup = vi.fn();
-    renderUsageStatusItem(el, overlayRoot, missing(), NOW, onSetup);
-    renderUsageStatusItem(el, overlayRoot, usage(), NOW + 30, onSetup);
-    expect(el.classList.contains("is-actionable")).toBe(false);
-    expect(el.getAttribute("role")).toBeNull();
-    el.click();
-    expect(onSetup).not.toHaveBeenCalled();
-  });
-
-  it("stays a plain label when no handler is given", () => {
+  it("marks the item as a button that opens a dialog", () => {
     renderUsageStatusItem(el, overlayRoot, missing(), NOW);
-    expect(el.classList.contains("is-actionable")).toBe(false);
+    expect(el.getAttribute("role")).toBe("button");
+    expect(el.getAttribute("aria-haspopup")).toBe("dialog");
+  });
+
+  it("closes on Esc on the item, and a second Esc returns to the terminal", () => {
+    renderUsageStatusItem(el, overlayRoot, missing(), NOW);
+    el.click();
+    const esc = () => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    esc();
+    expect(popoverCount()).toBe(0);
+    vi.mocked(focusKeyboardCapture).mockClear();
+    esc();
+    expect(focusKeyboardCapture).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the unreadable answer for an invalid file", () => {
+    renderUsageStatusItem(el, overlayRoot, usage({ status: "invalid" }), NOW, vi.fn());
+    el.click();
+    expect(popoverText()).toContain("Limit data is unreadable.");
+  });
+
+  it("has no setup button without a handler", () => {
+    renderUsageStatusItem(el, overlayRoot, missing(), NOW);
+    el.click();
+    expect(popoverCount()).toBe(1);
+    expect(setupButton()).toBeUndefined();
   });
 });
 
@@ -352,35 +403,13 @@ describe("renderUsageStatusItem: model badge", () => {
   });
 });
 
-describe("renderUsageStatusItem: popover blocks", () => {
-  function openBlocks(overrides: Partial<UsageState>): HTMLElement[] {
-    renderUsageStatusItem(el, overlayRoot, usage(overrides), NOW);
+describe("renderUsageStatusItem: popover sections", () => {
+  it("answers the two questions and drops the old session and account blocks", () => {
+    renderUsageStatusItem(el, overlayRoot, usage(withSession("pane", 75)), NOW);
     el.dispatchEvent(new MouseEvent("click"));
-    return Array.from(overlayRoot.querySelectorAll<HTMLElement>(".usage-popover__block"));
-  }
-
-  it("shows ACCOUNT and the session block with context, cost and lines", () => {
-    const blocks = openBlocks(withSession("pane", 75));
-    expect(blocks).toHaveLength(2);
-    expect(blocks[0].textContent).toContain("ACCOUNT");
-    expect(blocks[0].textContent).toContain("5-hour");
-    expect(blocks[0].textContent).toContain("Weekly");
-    expect(blocks[1].textContent).toContain("THIS PANE");
-    expect(blocks[1].textContent).toContain("as of 2m ago");
-    expect(blocks[1].textContent).toContain("75% of 200k");
-    expect(blocks[1].textContent).toContain("$1.23 · 47m (api 18m)");
-    expect(blocks[1].textContent).toContain("+312 −88");
-  });
-
-  it("titles a latest match LAST ACTIVE SESSION", () => {
-    const blocks = openBlocks(withSession("latest", 75));
-    expect(blocks[1].textContent).toContain("LAST ACTIVE SESSION");
-  });
-
-  it("shows only ACCOUNT without a session", () => {
-    const blocks = openBlocks({});
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].textContent).toContain("ACCOUNT");
+    const text = overlayRoot.querySelector(".usage-popover")!.textContent!;
+    for (const part of ["Will I hit my limit?", "5-hour", "Weekly", "Cost by project"]) expect(text).toContain(part);
+    for (const gone of ["THIS PANE", "LAST ACTIVE SESSION", "ACCOUNT"]) expect(text).not.toContain(gone);
   });
 });
 

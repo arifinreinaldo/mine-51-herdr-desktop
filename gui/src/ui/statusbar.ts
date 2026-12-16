@@ -5,25 +5,17 @@ import { focusKeyboardCapture } from "../keyboard/focusCapture";
 import type { HighlightCard } from "../notifications/doneDetector";
 import { formatAge } from "../notifications/statusAge";
 import {
-  burnEtaFor,
   formatAsOfLabel,
-  formatCost,
-  formatFiveHourPopoverRow,
   formatFiveHourStatusBarLabel,
-  formatContextRow,
-  formatCostRow,
-  formatLinesRow,
   formatPct,
-  formatSessionHeader,
-  formatWeeklyPopoverRow,
   isUsageStale,
-  todayCost,
   usageColor,
   worstActivePct,
   type UsageState,
 } from "../usage";
 import { notifyOverlayClosed, openOverlay } from "./overlay";
 import { createStatusDot, createStatusDotOrSlot, statusWord, type AgentStatus } from "./statusDot";
+import { openUsagePopover, renderUsageMeterInto } from "./usagePopover";
 
 export type { AgentStatus };
 
@@ -34,7 +26,7 @@ export interface AgentCounts {
   idle: number;
 }
 
-const COUNT_ORDER: readonly (keyof AgentCounts)[] = ["working", "blocked", "done", "idle"];
+const COUNT_ORDER: readonly (keyof AgentCounts)[] = ["blocked", "done", "working", "idle"]; // blocked first: it needs the user
 
 /** UX pass 1 spec §4 "Honest disconnected state": while the connection is
  * not `connected`, the agent counts show the time of the last snapshot
@@ -67,7 +59,7 @@ export function renderAgentCounts(
     const n = counts[key];
     if (n <= 0) continue;
     const item = document.createElement("div");
-    item.className = "status-item";
+    item.className = key === "blocked" ? "status-item is-warning" : "status-item";
     item.tabIndex = 0;
     item.appendChild(createStatusDot(key));
     const label = document.createElement("span");
@@ -107,119 +99,11 @@ export function renderConnectionStatus(el: HTMLElement, status: string): void {
 // Usage item + popover
 // ---------------------------------------------------------------------------
 
-function renderUsageMeterInto(container: HTMLElement, className: string, pct: number): void {
-  const meter = document.createElement("span");
-  meter.className = className;
-  const fill = document.createElement("i");
-  fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  meter.appendChild(fill);
-  container.appendChild(meter);
-}
-
-interface UsagePopoverCallbacks {
-  /** The pointer entered the popover itself -- cancel whatever close timer
-   * the caller (the status item, finding #10) may have scheduled. */
-  onEnter?: () => void;
-  /** The pointer left the popover -- the caller re-schedules its own
-   * close, so leaving the item OR the popover behaves identically. */
-  onLeave?: () => void;
-  /** Fired from inside `dispose()` itself, so it runs no matter *how* the
-   * popover closed (its own hover-out, an outside click, Esc, or another
-   * overlay opening and calling `closeActiveOverlay()`) -- finding #10
-   * "reset closer after dispose". */
-  onClose?: () => void;
-}
-
-/** One titled block of the usage popover, with the `as of Nm ago` text of its own data. */
-function appendUsageBlock(popover: HTMLElement, title: string, capturedAt: number | null, now: number): HTMLElement {
-  const block = document.createElement("div");
-  block.className = "usage-popover__block";
-  const header = document.createElement("div");
-  header.className = "usage-popover__header";
-  const titleEl = document.createElement("b");
-  titleEl.textContent = title;
-  header.appendChild(titleEl);
-  const asOf = formatAsOfLabel(capturedAt, now);
-  if (asOf) {
-    const asOfEl = document.createElement("span");
-    asOfEl.textContent = asOf;
-    header.appendChild(asOfEl);
-  }
-  block.appendChild(header);
-  popover.appendChild(block);
-  return block;
-}
-
-/** A label/value row, plus a meter when `meterPct` is set. A `null` value adds no row. */
-function appendUsageRow(block: HTMLElement, label: string, value: string | null, meterPct: number | null): void {
-  if (value === null) return;
-  const row = document.createElement("div");
-  row.className = "usage-popover__row";
-  const labelEl = document.createElement("span");
-  labelEl.textContent = label;
-  const valueEl = document.createElement("span");
-  valueEl.textContent = value;
-  row.append(labelEl, valueEl);
-  block.appendChild(row);
-  if (meterPct !== null) renderUsageMeterInto(block, "usage-popover__bar", meterPct);
-}
-
-function appendBurnEta(block: HTMLElement, eta: string | null): void {
-  if (!eta) return;
-  const line = document.createElement("div");
-  line.className = "usage-popover__eta";
-  line.textContent = eta;
-  block.appendChild(line);
-}
-
-function openUsagePopover(
-  overlayRoot: HTMLElement,
-  anchor: HTMLElement,
-  usage: UsageState,
-  now: number,
-  callbacks: UsagePopoverCallbacks = {},
-): () => void {
-  const rootRect = overlayRoot.getBoundingClientRect();
-  const anchorRect = anchor.getBoundingClientRect();
-  const popover = document.createElement("div");
-  popover.className = "popover-layer usage-popover";
-  popover.style.right = `${rootRect.right - anchorRect.right}px`;
-  popover.style.bottom = `${rootRect.bottom - anchorRect.top}px`;
-
-  const account = appendUsageBlock(popover, "ACCOUNT", usage.captured_at, now);
-  appendUsageRow(account, "5-hour", formatFiveHourPopoverRow(usage.five_hour, now), usage.five_hour?.used_pct ?? 0);
-  appendBurnEta(account, burnEtaFor("five_hour", usage.five_hour, now));
-  appendUsageRow(account, "Weekly", formatWeeklyPopoverRow(usage.seven_day, now), usage.seven_day && usage.seven_day.resets_at >= now ? usage.seven_day.used_pct : 0);
-  appendBurnEta(account, burnEtaFor("seven_day", usage.seven_day, now));
-  const today = todayCost(usage.sessions, now);
-  if (today !== null) appendUsageRow(account, "Today", formatCost(today), null);
-
-  if (usage.session) {
-    const { session } = usage.session;
-    const block = appendUsageBlock(popover, formatSessionHeader(usage.session), session.captured_at, now);
-    appendUsageRow(block, "Context", formatContextRow(session.context), session.context.used_pct);
-    appendUsageRow(block, "Cost", formatCostRow(session.cost), null);
-    appendUsageRow(block, "Lines", formatLinesRow(session.cost), null);
-  }
-
-  overlayRoot.appendChild(popover);
-
-  popover.addEventListener("mouseenter", () => callbacks.onEnter?.());
-  popover.addEventListener("mouseleave", () => callbacks.onLeave?.());
-
-  function dispose(): void {
-    popover.remove();
-    notifyOverlayClosed(dispose);
-    focusKeyboardCapture(); // finding #3: popover close returns focus to the terminal
-    callbacks.onClose?.();
-  }
-  openOverlay(dispose);
-  return dispose;
-}
-
 interface UsageItemState {
   usage: UsageState;
   now: number;
+  onSetup?: () => void;
+  pinned: boolean;
   closePopover: (() => void) | null;
   openTimer: number | undefined;
   closeTimer: number | undefined;
@@ -239,7 +123,7 @@ function scheduleUsageClose(state: UsageItemState): void {
   if (state.closeTimer !== undefined) return;
   state.closeTimer = window.setTimeout(() => {
     state.closeTimer = undefined;
-    state.closePopover?.();
+    if (!state.pinned) state.closePopover?.();
   }, 150);
 }
 
@@ -251,23 +135,44 @@ function cancelUsageClose(state: UsageItemState): void {
 }
 
 function wireUsageItemInteractions(el: HTMLElement, overlayRoot: HTMLElement, state: UsageItemState): void {
-  const open = () => {
-    if (state.closePopover) return;
+  el.setAttribute("role", "button");
+  el.setAttribute("aria-haspopup", "dialog");
+  el.setAttribute("aria-expanded", "false");
+  const open = (pinned: boolean) => {
     cancelUsageClose(state);
+    if (state.closePopover && state.pinned === pinned) return;
+    state.closePopover?.(); // before `pinned` is set: its `onClose` resets it
+    state.pinned = pinned;
     state.closePopover = openUsagePopover(overlayRoot, el, state.usage, state.now, {
+      pinned,
+      onSetup: state.onSetup,
       onEnter: () => cancelUsageClose(state),
-      onLeave: () => scheduleUsageClose(state),
+      onLeave: () => {
+        if (!state.pinned) scheduleUsageClose(state);
+      },
+      onEscape: () => {
+        state.closePopover?.();
+        el.focus();
+      },
       onClose: () => {
         state.closePopover = null;
+        state.pinned = false;
+        el.setAttribute("aria-expanded", "false");
       },
     });
+    el.setAttribute("aria-expanded", "true");
+  };
+  const toggle = () => {
+    if (state.closePopover && state.pinned) state.closePopover();
+    else open(true);
   };
   el.addEventListener("mouseenter", () => {
     cancelUsageClose(state);
     if (state.openTimer !== undefined) return;
     state.openTimer = window.setTimeout(() => {
       state.openTimer = undefined;
-      open();
+      // Hover never replaces an open popover, so it cannot unpin one.
+      if (!state.closePopover) open(false);
     }, 0);
   });
   el.addEventListener("mouseleave", () => {
@@ -280,38 +185,47 @@ function wireUsageItemInteractions(el: HTMLElement, overlayRoot: HTMLElement, st
     // (that path calls `onEnter` above via the popover's own listener).
     if (state.closePopover) scheduleUsageClose(state);
   });
-  // Finding #10 "keyboard focus opens/blur closes".
-  el.addEventListener("focus", open);
-  el.addEventListener("blur", () => state.closePopover?.());
-  el.addEventListener("click", () => {
-    if (state.closePopover) {
-      state.closePopover();
-    } else {
-      open();
+  el.addEventListener("click", toggle);
+  el.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggle();
+    } else if (event.key === "Escape") {
+      // With nothing open, a second Esc gives typing back to the terminal.
+      if (state.closePopover) state.closePopover();
+      else focusKeyboardCapture();
     }
   });
 }
 
-/** Elements whose "set up" click is already wired (once per element). */
-const setupWired = new WeakSet<HTMLElement>();
-
-/** With no usage data the item becomes a button that opens the setup dialog. */
-function makeSetupAction(el: HTMLElement, onSetup: (() => void) | undefined): void {
-  if (!onSetup) return;
-  el.classList.add("is-actionable");
-  el.setAttribute("role", "button");
-  el.title = "Click to set up Claude usage";
-  if (setupWired.has(el)) return;
-  setupWired.add(el);
-  el.addEventListener("click", () => {
-    if (el.classList.contains("is-actionable")) onSetup();
-  });
-  el.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && el.classList.contains("is-actionable")) {
-      event.preventDefault();
-      onSetup();
-    }
-  });
+/** Finding #10: wires the interactions exactly once per element (a `WeakMap`
+ * keyed by `el`), not on every re-render -- this element is re-rendered on
+ * every usage tick (~30s) and every `usage` event. */
+function syncUsageItem(
+  el: HTMLElement,
+  overlayRoot: HTMLElement,
+  usage: UsageState,
+  now: number,
+  onSetup: (() => void) | undefined,
+): void {
+  const existing = usageItemState.get(el);
+  if (existing) {
+    existing.usage = usage;
+    existing.now = now;
+    existing.onSetup = onSetup;
+    return;
+  }
+  const state: UsageItemState = {
+    usage,
+    now,
+    onSetup,
+    pinned: false,
+    closePopover: null,
+    openTimer: undefined,
+    closeTimer: undefined,
+  };
+  usageItemState.set(el, state);
+  wireUsageItemInteractions(el, overlayRoot, state);
 }
 
 export function renderUsageStatusItem(
@@ -322,22 +236,20 @@ export function renderUsageStatusItem(
   onSetup?: () => void,
 ): void {
   el.textContent = "";
-  el.classList.remove("is-warning", "is-danger", "is-actionable", "is-stale");
-  el.removeAttribute("role");
+  el.classList.remove("is-warning", "is-danger", "is-stale");
   el.removeAttribute("title");
+  syncUsageItem(el, overlayRoot, usage, now, onSetup); // every status opens the panel
 
   if (usage.status === "missing") {
     const label = document.createElement("span");
     label.textContent = "Claude usage: waiting";
     el.appendChild(label);
-    makeSetupAction(el, onSetup);
     return;
   }
   if (usage.status === "invalid") {
     const label = document.createElement("span");
     label.textContent = "Claude usage: unreadable file";
     el.appendChild(label);
-    makeSetupAction(el, onSetup);
     return;
   }
 
@@ -386,21 +298,6 @@ export function renderUsageStatusItem(
   const color = usageColor(worst);
   if (color === "warning") el.classList.add("is-warning");
   if (color === "danger") el.classList.add("is-danger");
-
-  // Finding #10: wire the hover/focus/click interactions exactly once per
-  // element (a `WeakMap` keyed by `el`), not on every re-render -- this
-  // element is re-rendered on every usage tick (~30s) and every `usage`
-  // event, and re-wiring each time both leaked listeners and left each
-  // render's own `closePopover` stale forever after the first close.
-  const existing = usageItemState.get(el);
-  if (existing) {
-    existing.usage = usage;
-    existing.now = now;
-  } else {
-    const state: UsageItemState = { usage, now, closePopover: null, openTimer: undefined, closeTimer: undefined };
-    usageItemState.set(el, state);
-    wireUsageItemInteractions(el, overlayRoot, state);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -425,10 +322,11 @@ export interface AgentPopoverRow {
 export interface AgentPopoverCallbacks {
   onFocusRow(row: AgentPopoverRow): void;
   onToggleSort(): void;
-  /** A highlight card's hover state changed (finding #11 "hover pauses the
-   * 8s auto-hide"): the caller feeds this into
-   * `HighlightCardStack.prune()`'s `pausedPaneIds`. */
+  /** A highlight card's hover state changed: the caller tracks the hovered
+   * cards, which keep the auto-opened popover open (`handleDoneTransitions`). */
   onHighlightHoverChange?(paneId: string, hovering: boolean): void;
+  /** A highlight card's dismiss button was clicked: the caller drops that card. */
+  onDismissHighlight?(paneId: string): void;
   /** The header's pin toggle was clicked (UX pass 1 spec §3). The caller
    * owns the persisted `agentListPinned` setting; this popover only reads
    * `options.pinned` back to decide its own auto-hide/outside-click
@@ -569,7 +467,7 @@ const agentPopoverRefreshers = new WeakMap<
 >();
 
 /** Opens the agent popover, anchored bottom-left (spec §7 "Agent popover").
- * `highlightCards` render first, as "DONE · just now" cards; the remaining
+ * `highlightCards` render first, as "DONE · <age>" cards; the remaining
  * `rows` (already sorted by the caller) render below them, skipping any
  * pane already shown as a highlight card. */
 export function openAgentPopover(
@@ -637,19 +535,33 @@ export function openAgentPopover(
     popover.appendChild(header);
 
     const highlightedPaneIds = new Set(currentOptions.highlightCards.map((c) => c.transition.pane_id));
+    const now = Date.now();
     for (const card of currentOptions.highlightCards) {
       const row = currentOptions.highlightRowFor(card.transition.pane_id);
       if (!row) continue;
-      // Empty age: the "DONE · just now" label below takes the meta slot.
+      // Empty age: the "DONE · <age>" label below takes the meta slot.
       const el = buildAgentRowEl(row, "", currentCallbacks);
       el.classList.add("is-highlight");
       const doneLabel = document.createElement("span");
       doneLabel.className = "agent-row__done-label";
-      doneLabel.textContent = "DONE · just now";
+      // The age is the push time, not `statusAge`, which resets on reconnect.
+      doneLabel.textContent = `${card.transition.agent_status === "blocked" ? "NEEDS YOU" : "DONE"} · ${formatAge(now - card.firedAt)}`;
       el.appendChild(doneLabel);
-      // Finding #11 "hover pauses the 8s auto-hide": only highlight cards
-      // are subject to it (`HighlightCardStack.prune`'s `pausedPaneIds` is
-      // keyed by the *transition*'s pane id), so only they report hover.
+      const dismiss = document.createElement("button");
+      dismiss.className = "agent-row__dismiss";
+      dismiss.setAttribute("aria-label", "Dismiss");
+      const dismissIcon = document.createElement("i");
+      dismissIcon.className = "codicon codicon-close";
+      dismiss.appendChild(dismissIcon);
+      dismiss.addEventListener("click", (event) => {
+        event.stopPropagation();
+        currentCallbacks.onDismissHighlight?.(row.pane_id);
+      });
+      // The row's Enter handler must not also focus the agent.
+      dismiss.addEventListener("keydown", (event) => event.stopPropagation());
+      el.appendChild(dismiss);
+      // Only highlight cards report hover: a hovered card keeps the
+      // auto-opened popover open.
       el.addEventListener("mouseenter", () => currentCallbacks.onHighlightHoverChange?.(row.pane_id, true));
       el.addEventListener("mouseleave", () => currentCallbacks.onHighlightHoverChange?.(row.pane_id, false));
       popover.appendChild(el);
@@ -702,7 +614,7 @@ export function openAgentPopover(
       }
     }
 
-    if (currentOptions.highlightCards.length > 0) {
+    if (currentOptions.highlightCards.length > 0 && currentOptions.autoOpened && !pinned) {
       const footer = document.createElement("div");
       footer.className = "agent-popover__footer";
       footer.textContent = "auto-hides in 8s · hover to keep open";

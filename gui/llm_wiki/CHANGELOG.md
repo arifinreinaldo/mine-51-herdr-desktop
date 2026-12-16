@@ -2,6 +2,27 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-15 — Sessions Close clears the pane
+
+- After `/exit` on the last pane, `herdr_cli` waits up to 10 s for Claude to leave, then types `clear` in the shell. See `areas/agent-suspend.md`.
+
+## 2026-12-14 - usage history: limits answer and cost by project
+- New command `usage_history` (`src-tauri/src/usage_history.rs`) reads the Claude transcripts and keeps hourly token totals in `usage-history.json`. Page: `areas/usage-statusline.md`.
+- The usage popover moved to `src/ui/usagePopover.ts`. It shows the limit answer and the cost by project for 1, 7 or 30 days. The context, cost, lines and `Today` rows left it. Page: `areas/usage-statusline.md`.
+- `fiveHourFullAt` replaces the burn-rate ETA. It uses the last 60 min up to now, and the weekly window has no forecast. `USAGE_SAMPLE_LIMIT` is 3600. Page: `areas/usage-statusline.md`.
+- A click on the usage item pins the popover. With no data, it opens the popover with `Set up usage tap`. Page: `areas/usage-statusline.md`.
+- New paths `src/usageHistory.ts`, `src/ui/usagePopover.ts` and `src-tauri/src/usage_history.rs`. Page: `code_map.md`.
+
+## 2026-12-09 - blocked alerts, persistent cards, reserved status colour
+- `.ws-chip` is a 3 px by 14 px bar (`src/style.css:426`). No status glyph is a bar. Page: `areas/workspace-ui.md`.
+- `DEFAULT_WORKSPACE_PALETTE` has 7 entries. Blue, lime and indigo left it. `WORKSPACE_PALETTE_SIZE` derives from it, and a saved index past the end counts as unassigned. Page: `areas/workspace-ui.md`.
+- The status bar lists `blocked` first. The `blocked` item has the class `is-warning` and white text. Page: `areas/workspace-ui.md`.
+- Highlight cards have no timeout. `isHighlightCardStale` and `pruneHighlightCards` remove a card when its pane is gone, its status changed or its tab is in front. A dismiss button removes one card. The label shows the real age from `firedAt`. Page: `areas/workspace-ui.md`.
+- New setting `blockedAlerts` (Rust `blocked_alerts`), on by default. `View ▸ Alert When an Agent Needs You` toggles it. Pages: `settings.md`, `areas/workspace-ui.md`.
+- `notify_agent_done` takes `needs_you`. `toast_text` writes the `■` title and `needs you` body. A `blocked` toast has its own limiter `needs_you_toast_limiter`. Page: `areas/workspace-ui.md`.
+- `DoneTransitionDetector.diff` also fires for `blocked`. `shouldAlert` gates it. A `blocked` card shows `NEEDS YOU`, sorts first and has a blocked tint. Page: `areas/workspace-ui.md`.
+- `Ctrl+Shift+J` calls `nextAttentionTarget`: `blocked` agents, then unseen `done` agents, each oldest first. Page: `areas/workspace-ui.md`.
+
 ## 2026-12-03 - tab rename sync is opt-in and re-checks Claude
 - New setting `syncTabNameToClaude` (Rust `sync_tab_name_to_claude`), off by default. `View ▸ Sync Tab Name to the Claude App` toggles it. When it is off, `renameTab` renames the tab and types nothing. The live check of the draft clear has not run. Pages: `areas/agent-suspend.md`, `settings.md`.
 - `rename_calls` (`src-tauri/src/agent_suspend.rs`) gives the rename key calls in run order. `cli_args` now gives one argv list per CLI call, and `herdr_cli` stops at the first failure. Page: `areas/agent-suspend.md`.
@@ -22,6 +43,9 @@
 - Suspend now focuses the workspace, the tab and the pane before it sends `/exit`. herdr drops key presses for a pane that the GUI client does not view. Page: `areas/agent-suspend.md`.
 - Review fixes: a resume does not take the focus when the user moved it. A stopped suspend shows a notice about `/exit` in the prompt. `agent_start_failed` adds a folder hint. A Rust test pins the `suspendedAgents` key. Page: `areas/agent-suspend.md`.
 - A click on a Sessions centre row outside its buttons focuses the workspace, the tab and the pane, and closes the centre (`onFocusRow`). Enter or Space on a focused row does the same. Page: `areas/agent-suspend.md`.
+
+## 2026-11-29 - agent done sound
+- `handleDoneTransitions` and `handleSemanticNotification` (`src/appDoneNotifications.ts`) call `playCowbell` (`src/notifications/cowbellSound.ts`). The sound plays for an unseen done, focused or not. `MIN_GAP_MS` (1.5 s) drops repeats.
 
 ## 2026-11-24 - drop stale flutter marker
 - Removed the `flutter.rs:359` marker row from `shortcut-markers.md` and the link in `areas/flutter-android.md`. Commit d3afbbda made module detection generic, so the marker is gone.

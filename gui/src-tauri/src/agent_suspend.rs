@@ -24,6 +24,9 @@ use crate::engine::{apply_no_window, locate_herdr, run_output_with_timeout, Engi
 const START_WAIT_MS: &str = "60000";
 /// Longer than `START_WAIT_MS`, so herdr answers before `kill_on_drop` fires.
 const START_TIMEOUT: Duration = Duration::from_secs(75);
+/// 10 s for Claude to leave after `/exit`, the same limit as suspend.
+const EXIT_POLL: Duration = Duration::from_millis(250);
+const EXIT_POLLS: u32 = 40;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest tab name, in chars, that `rename_claude` types as `/rename <name>`.
 const MAX_RENAME_CHARS: usize = 100;
@@ -129,7 +132,12 @@ pub fn exit_calls(pane_id: &str) -> Result<[Vec<String>; 2], String> {
     }
     Ok([
         clear_prompt_args(pane_id),
-        vec!["agent".into(), "prompt".into(), pane_id.into(), "/exit".into()],
+        vec![
+            "agent".into(),
+            "prompt".into(),
+            pane_id.into(),
+            "/exit".into(),
+        ],
     ])
 }
 
@@ -264,9 +272,9 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         message,
     })?;
     let timeout = match op {
-        HerdrCliOp::AgentList
-        | HerdrCliOp::RenameClaude { .. }
-        | HerdrCliOp::ExitClaude { .. } => QUERY_TIMEOUT,
+        HerdrCliOp::AgentList | HerdrCliOp::RenameClaude { .. } | HerdrCliOp::ExitClaude { .. } => {
+            QUERY_TIMEOUT
+        }
         HerdrCliOp::ResumeClaude { .. } => START_TIMEOUT,
     };
     // Only after `cli_args` accepted the pane id and the name: a refused name runs no call.
@@ -284,7 +292,44 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
     for args in calls {
         result = run_herdr(args, timeout).await?;
     }
+    if let HerdrCliOp::ExitClaude { pane_id } = &op {
+        clear_after_exit(pane_id).await;
+    }
     Ok(result)
+}
+
+/// Types `clear` in the pane's shell once Claude is gone, so its transcript
+/// does not stay above the prompt. A Claude that does not leave gets no keys.
+/// Best effort: `/exit` already went, so a failure here is only logged.
+async fn clear_after_exit(pane_id: &str) {
+    for _ in 0..EXIT_POLLS {
+        tokio::time::sleep(EXIT_POLL).await;
+        let list = match run_herdr(vec!["agent".into(), "list".into()], QUERY_TIMEOUT).await {
+            Ok(list) => list,
+            Err(e) => return tracing::warn!(error = %e.message, "pane not cleared after exit"),
+        };
+        if !claude_left(&list, pane_id) {
+            continue;
+        }
+        let args = ["pane", "run", pane_id, "clear"].map(String::from).to_vec();
+        match run_herdr(args, QUERY_TIMEOUT).await {
+            // `pane run` prints nothing, which `run_herdr` reports as no JSON.
+            Err(e) if e.code != "herdr_cli_output" => {
+                tracing::warn!(error = %e.message, "pane not cleared after exit");
+            }
+            _ => {}
+        }
+        return;
+    }
+}
+
+/// Whether the `agent list` result no longer has a Claude in `pane_id`.
+pub fn claude_left(list: &Value, pane_id: &str) -> bool {
+    list["agents"].as_array().is_some_and(|agents| {
+        !agents
+            .iter()
+            .any(|a| a["pane_id"] == pane_id && a["agent"] == "claude")
+    })
 }
 
 /// Private bytes of the pane's foreground process (Claude) and all of its
@@ -500,6 +545,15 @@ mod tests {
         assert_eq!(calls[0], clear_prompt_args("w1:p1"));
         assert_eq!(calls[1], ["agent", "prompt", "w1:p1", "/exit"]);
         assert!(exit_calls("-x").is_err());
+    }
+
+    #[test]
+    fn claude_left_only_when_the_pane_has_no_claude() {
+        let list = serde_json::json!({"agents": [{"pane_id": "w1:p1", "agent": "claude"}]});
+        assert!(!claude_left(&list, "w1:p1"));
+        assert!(claude_left(&list, "w1:p2"));
+        // No agent array: unknown, so nothing is typed.
+        assert!(!claude_left(&Value::Null, "w1:p1"));
     }
 
     #[test]

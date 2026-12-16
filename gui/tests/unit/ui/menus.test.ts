@@ -54,6 +54,8 @@ function fakeContext(): MenuBarContext {
     onToggleDesktopNotifications: noop,
     syncTabNameToClaude: false,
     onToggleSyncTabNameToClaude: noop,
+    blockedAlerts: true,
+    onToggleBlockedAlerts: noop,
     onOpenSettings: noop,
     onOpenKeyboardShortcuts: noop,
     onReloadConfig: noop,

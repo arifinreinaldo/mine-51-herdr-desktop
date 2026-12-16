@@ -1,14 +1,16 @@
 // Workspace colour assignment (spec phase1.5 §6a "Workspace colours").
 //
 // "When a workspace id is first seen, give it the lowest palette index that
-// no live workspace is using. If all 10 are in use, cycle by count."
+// no live workspace is using. If every slot is in use, cycle by count."
 // "Persist it in settings.json as `workspaceColors: {workspace_id: index}`,
 // pruned against the snapshot. A colour never changes on its own." A manual
 // override (right-click -> Change Color) is just another entry in that same
 // map, so it is carried over exactly like an auto-assigned one -- no
 // separate "override" field is needed for it to stick.
 
-export const WORKSPACE_PALETTE_SIZE = 10;
+import { DEFAULT_WORKSPACE_PALETTE } from "../themes/tokens";
+
+export const WORKSPACE_PALETTE_SIZE = DEFAULT_WORKSPACE_PALETTE.length;
 
 export type WorkspaceColorAssignment = Readonly<Record<string, number>>;
 
@@ -19,8 +21,8 @@ export type WorkspaceColorAssignment = Readonly<Record<string, number>>;
  * - Ids already assigned keep their index unchanged (stability, and this is
  *   also how a manual override survives: it's just an `existing` entry).
  * - A newly-seen id gets the lowest palette index no other *live* id is
- *   using; once all 10 are taken, it cycles by the running assignment
- *   count (`assignedSoFar % 10`).
+ *   using; once every slot is taken, it cycles by the running assignment
+ *   count (`assignedSoFar % size`).
  */
 export function assignWorkspaceColors(
   liveWorkspaceIds: readonly string[],
@@ -29,7 +31,8 @@ export function assignWorkspaceColors(
   const next: Record<string, number> = {};
 
   for (const id of liveWorkspaceIds) {
-    if (existing[id] !== undefined) {
+    // An index past the palette end (a removed colour) counts as unassigned.
+    if (existing[id] !== undefined && existing[id] < WORKSPACE_PALETTE_SIZE) {
       next[id] = existing[id];
     }
   }

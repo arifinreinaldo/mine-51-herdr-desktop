@@ -4,15 +4,16 @@
 herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 
 ## Key files
-- `src/ui/sidebar.ts` - `renderSidebar` (line 433), `sidebarAttention` (line 40). `src/appSidebarPanel.ts` - `renderSidebarNow` (line 119).
+- `src/ui/sidebar.ts` - `renderSidebar` (line 443), `sidebarAttention` (line 40). `src/appSidebarPanel.ts` - `renderSidebarNow` (line 119).
 - `src/ui/tabs.ts` - `renderTabStrip` (line 195), inline rename (lines 85, 135). `src/appTabStrip.ts` - `renderTabsNow` (line 77), `wireTabStripControls` (line 207).
 - `src/appWorkspaceFlows.ts` - `newWorkspaceFlow` (line 15), `importThemeFlow` (line 53).
 - `src/workspace/` - pure helpers: `tabMove.ts`, `tabMru.ts`, `dedupe.ts`, `colors.ts`, `focusByIndex.ts`.
-- `src/ui/menus.ts` - menu bar items (`wireMenuBar`, line 302). `src/appMenuBar.ts` - `menuBarContext` (line 87).
+- `src/ui/menus.ts` - menu bar items (`wireMenuBar`, line 334). `src/appMenuBar.ts` - `menuBarContext` (line 88).
 - `src/ui/titlebar.ts` - window buttons (`wireTitlebarControls`, line 8).
 - `src-tauri/src/window_chrome.rs` - `window_minimize` (line 22), `window_toggle_maximize` (line 30), `window_close` (line 48), `open_settings` (line 81).
 - `src/appState.ts` - `appState` (line 20), `optimisticTabOrder` (line 28).
-- `src/notifications/` - done detector, bell flash, seen-done tabs. `src-tauri/src/notify.rs` - `notify_agent_done` (line 94).
+- `src/notifications/` - done detector, bell flash, seen-done tabs. `src-tauri/src/notify.rs` - `notify_agent_done` (line 122), `toast_text` (line 88).
+- `src/appDoneNotifications.ts` - `pruneHighlightCards` (line 22), `handleDoneTransitions` (line 56).
 
 ## State
 - herdr owns the order. The GUI shows `optimisticTabOrder` after a drop until the next snapshot clears it.
@@ -29,4 +30,14 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 - One Tauri `snapshot` listener lives in `src/appEvents.ts`. It calls `publishSnapshot` (`src/snapshotBus.ts`); `appFiles`, `appSourceControl`, `appFlutterRun` and `appTabStrip` use `subscribeSnapshot`. A throwing subscriber is logged and does not stop the others.
 - `#menubar` has `role="menubar"`. `wireMenuBar` sets the title roles and `aria-expanded`. Left and Right move focus between the titles.
 - A committed tab rename (tab strip, F2, `Tab ▸ Rename Tab…`) calls `renameTab` (`src/appAgentSuspend.ts`). When the View option `Sync Tab Name to the Claude App` is on (default off), it types `/rename` into the Claude of the tab. See [[agent-suspend]].
+- `DoneTransitionDetector.diff` (`src/notifications/doneDetector.ts:28`) fires when the status changes, the new status is `done` or `blocked`, and `state_change_seq` rises. `blocked` to `blocked` never fires.
+- `shouldAlert` (line 146) decides if a transition alerts. A `done` alerts unless its tab is seen. A `blocked` alerts when `blockedAlerts` is on and its tab is not in front. The setting lives in [[settings]].
+- A card stays until `isHighlightCardStale` (line 152) is true: the pane is gone, the agent left the status of the card, or its tab is in front. `pruneHighlightCards` runs on each snapshot and on window focus (`src/appEvents.ts:35,96`). The dismiss button calls `onDismissHighlight` (`src/ui/statusbar.ts:432`). No timer removes a card.
+- `HighlightCardStack` (line 123) keeps one card per pane, `blocked` first, at most 3. The card label reads `NEEDS YOU` or `DONE`, with the age from `firedAt` (`src/ui/statusbar.ts:651`).
+- The 8 s timer in `handleDoneTransitions` closes only the auto-opened agent popover. A pinned list or a hovered card keeps it open.
+- `notify_agent_done` takes `needs_you: Option<bool>` (JS key `needsYou`). `toast_text` writes `■ ws · tab` and `needs you` for `blocked`, else `✓ ws · tab` and `finished`. A `blocked` toast uses `needs_you_toast_limiter` (`src-tauri/src/commands.rs:77`), apart from `toast_limiter`. The `needsYou` toast skips `doneToastDedup`. `SemanticNotification` `NeedsAttention` stays ignored.
+- The status bar lists `blocked` first (`COUNT_ORDER`, `src/ui/statusbar.ts:37`). The `blocked` item has the class `is-warning`, with white text (`src/style.css:939-946`). The blocked card has an own tint (`src/style.css:1461`).
+- `.ws-chip` is a 3 px by 14 px bar (`src/style.css:426`). No status glyph is a bar.
+- `DEFAULT_WORKSPACE_PALETTE` has 7 entries (`src/themes/tokens.ts:148`). `WORKSPACE_PALETTE_SIZE` derives from it (`src/workspace/colors.ts:13`). Dark Modern repeats the 7 values as `herdr.workspace.1..7`. A saved index past the end counts as unassigned.
+- `Ctrl+Shift+J` (`agents.jumpToNextNeedingAttention`) calls `nextAttentionTarget` (`src/agents.ts:52`). It cycles `blocked` agents, then unseen `done` agents, each oldest first. The handler is `onJumpToNextNeedingAttention` (`src/appMenuBar.ts:144`).
 - Tests: `tests/unit/workspace/`, `tests/unit/notifications/`, `tests/unit/ui/`.

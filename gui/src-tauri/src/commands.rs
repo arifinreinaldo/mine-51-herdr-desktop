@@ -73,6 +73,8 @@ pub struct Inner {
     /// The agent-done desktop toast rate limiter (spec phase1.5 §7): "one
     /// toast per 5s, with extra transitions coalesced into 'and N more'".
     pub toast_limiter: StdMutex<crate::notify::ToastRateLimiter>,
+    /// The same limit for the "needs you" (blocked) toast, kept apart so a done toast cannot swallow it.
+    pub needs_you_toast_limiter: StdMutex<crate::notify::ToastRateLimiter>,
     /// Serializes `settings_set` writes (finding #7): several near-
     /// simultaneous saves (e.g. a sidebar-resize drag-end racing a theme
     /// change) must never interleave their write-tmp-then-rename steps.
@@ -101,6 +103,7 @@ impl Inner {
             last_usage: StdMutex::new(None),
             last_connection_status: StdMutex::new(None),
             toast_limiter: StdMutex::new(crate::notify::ToastRateLimiter::default()),
+            needs_you_toast_limiter: StdMutex::new(crate::notify::ToastRateLimiter::default()),
             settings_save_lock: tokio::sync::Mutex::new(()),
             server_start_guard: crate::engine::StartOnceGuard::default(),
         }
@@ -235,7 +238,7 @@ pub async fn send_input(
 
 /// Resizes the client-owned shell's pane surface viewport
 /// (`ClientMessage::ClientShellResize`). The frontend debounces calls by
-/// 50ms (spec §6 "Resize"); this command does not debounce again.
+/// 150ms; this command does not debounce again.
 #[tauri::command]
 pub async fn resize(
     state: tauri::State<'_, AppState>,
@@ -246,6 +249,9 @@ pub async fn resize(
 ) -> Result<(), ApiError> {
     state.inner.set_last_size(cols, rows, cell_w, cell_h);
     let conn = current_connection(&state).await?;
+    // Two quick resizes can interleave at the await above; sending the
+    // latest stored size (not this call's arguments) keeps the newest size last.
+    let (cols, rows, cell_w, cell_h) = state.inner.last_size();
     conn.send(&ClientMessage::ClientShellResize {
         cell_width_px: cell_w,
         cell_height_px: cell_h,

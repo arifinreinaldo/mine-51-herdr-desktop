@@ -1,9 +1,9 @@
-// Agent-done transition detection and in-app highlight stacking (spec
-// phase1.5 §7 "Done notification").
+// Agent-done and agent-blocked transition detection and in-app highlight
+// stacking (spec phase1.5 §7 "Done notification").
 //
 // "Detection: diff consecutive snapshots per `pane_id`. A notification
-// fires when `agent_status` becomes `done` from any other status with a
-// higher `state_change_seq`. The baseline resets on a `boot_id` change, on
+// fires when `agent_status` becomes `done` or `blocked` from any other
+// status with a higher `state_change_seq`. The baseline resets on a `boot_id` change, on
 // a `connection-status` other than connected, and on the `sync_state`
 // replay. Never fire from a baseline. Ignore agents whose pane has
 // disappeared." "Several transitions within 8s stack as highlight cards,
@@ -21,7 +21,7 @@ export interface AgentForDetection {
 
 /**
  * Tracks the last-seen agent list (by `pane_id`) and reports which agents
- * just transitioned to `done`. `resetBaseline` re-anchors without ever
+ * just transitioned to `done` or `blocked`. `resetBaseline` re-anchors without ever
  * reporting a transition (boot_id change / disconnect / `sync_state`
  * replay); `diff` is the normal per-snapshot path.
  */
@@ -49,8 +49,8 @@ export class DoneTransitionDetector {
 
   /**
    * Diffs `agents` against the stored baseline, then updates the baseline
-   * to `agents`. Returns the agents that transitioned to `done` from a
-   * different status at a strictly higher `state_change_seq`. Returns `[]`
+   * to `agents`. Returns the agents that transitioned to `done` or `blocked`
+   * from a different status at a strictly higher `state_change_seq`. Returns `[]`
    * (never fires) when there is no baseline yet -- the very first snapshot
    * this detector ever sees.
    */
@@ -60,10 +60,11 @@ export class DoneTransitionDetector {
       const baseline = this.baseline;
       for (const agent of agents) {
         const prev = baseline.get(agent.pane_id);
+        // Done and blocked are the two statuses that need the user. Blocked to blocked never fires.
         if (
           prev !== undefined &&
-          prev.agent_status !== "done" &&
-          agent.agent_status === "done" &&
+          prev.agent_status !== agent.agent_status &&
+          (agent.agent_status === "done" || agent.agent_status === "blocked") &&
           agent.state_change_seq > prev.state_change_seq
         ) {
           transitions.push(agent);
@@ -108,41 +109,46 @@ export class DoneToastDedup {
 
 export interface HighlightCard {
   transition: AgentForDetection;
-  /** `Date.now()`-style epoch ms when this card was pushed. */
+  /** `Date.now()`-style epoch ms when this card was pushed: the card's age label. */
   firedAt: number;
 }
 
 const DEFAULT_MAX_CARDS = 3;
-const DEFAULT_AUTO_HIDE_MS = 8000;
 
 /**
  * Newest-first stack of highlight cards, capped at `maxCards` (spec:
- * "stack as highlight cards, up to 3"), each auto-hiding after
- * `autoHideMs` (spec: "auto-hides after 8s") unless its `pane_id` is in the
- * paused set passed to `prune` (spec: "hover pauses the timer").
+ * "stack as highlight cards, up to 3"), one card per pane. There is no
+ * timeout: a card stays until `prune` removes it or the user dismisses it.
  */
 export class HighlightCardStack {
   private cards: HighlightCard[] = [];
 
-  constructor(
-    private readonly maxCards: number = DEFAULT_MAX_CARDS,
-    private readonly autoHideMs: number = DEFAULT_AUTO_HIDE_MS,
-  ) {}
+  constructor(private readonly maxCards: number = DEFAULT_MAX_CARDS) {}
 
   push(transition: AgentForDetection, now: number): void {
-    this.cards = [{ transition, firedAt: now }, ...this.cards].slice(0, this.maxCards);
+    const next = [{ transition, firedAt: now }, ...this.cards.filter((c) => c.transition.pane_id !== transition.pane_id)];
+    // Blocked first, newest first inside each (the sort is stable).
+    next.sort((a, b) => Number(b.transition.agent_status === "blocked") - Number(a.transition.agent_status === "blocked"));
+    this.cards = next.slice(0, this.maxCards);
   }
 
-  /** Removes cards whose auto-hide window has elapsed, except those whose
-   * `pane_id` is in `pausedPaneIds` (the pointer is hovering that card). */
-  prune(now: number, pausedPaneIds: ReadonlySet<string> = new Set()): void {
-    this.cards = this.cards.filter(
-      (card) =>
-        pausedPaneIds.has(card.transition.pane_id) || now - card.firedAt < this.autoHideMs,
-    );
+  /** Removes every card for which `isStale` returns true. */
+  prune(isStale: (card: HighlightCard) => boolean): void {
+    this.cards = this.cards.filter((card) => !isStale(card));
   }
 
   list(): readonly HighlightCard[] {
     return this.cards;
   }
+}
+
+/** Whether a `diff` transition alerts. A done alerts unless the user saw its tab. A blocked alerts when `blockedAlerts` is on and its tab is not in front (`frontTabId`, null while the window is unfocused). */
+export function shouldAlert(t: AgentForDetection, blockedAlerts: boolean, frontTabId: string | null, isSeenDone: (tabId: string) => boolean): boolean {
+  if (t.agent_status === "blocked") return blockedAlerts && t.tab_id !== frontTabId;
+  return !isSeenDone(t.tab_id);
+}
+
+/** A card is stale when its pane is gone, its agent left the status the card was raised for, or its tab is in front of the user (`frontTabId`: the focused tab while the window has focus, else null). */
+export function isHighlightCardStale(card: HighlightCard, agent: { agent_status: AgentStatus; tab_id: string } | undefined, frontTabId: string | null): boolean {
+  return agent === undefined || agent.agent_status !== card.transition.agent_status || agent.tab_id === frontTabId;
 }
