@@ -102,6 +102,11 @@ function agentPopoverCallbacks(): AgentPopoverCallbacks {
       if (hovering) hoveredHighlightPaneIds.add(paneId);
       else hoveredHighlightPaneIds.delete(paneId);
     },
+    onDismissHighlight: (paneId) => {
+      highlightCards.prune((card) => card.transition.pane_id === paneId);
+      hoveredHighlightPaneIds.delete(paneId);
+      openOrRefreshAgentPopover(); // a full reopen: the in-place refresh skips while focus is inside the popover
+    },
     // UX pass 1 spec §3 "Pinnable agent list": toggling on keeps the
     // popover open (re-rendered so the header icon flips to "pinned");
     // toggling off is one of the explicit ways to close it.

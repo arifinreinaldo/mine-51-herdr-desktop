@@ -11,7 +11,7 @@ import { publishSnapshot } from "../../src/snapshotBus";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
-  appState: { snapshot: null as unknown, settings: { suspendedAgents: {} as Record<string, unknown> } },
+  appState: { snapshot: null as unknown, settings: { suspendedAgents: {} as Record<string, unknown>, syncTabNameToClaude: true } },
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => mocks.invoke(...args) }));
@@ -107,6 +107,7 @@ beforeEach(() => {
   mocks.invoke.mockImplementation(defaultInvoke);
   saved.length = 0;
   mocks.appState.settings.suspendedAgents = {};
+  mocks.appState.settings.syncTabNameToClaude = true;
   mocks.appState.snapshot = snapshotWith([rawAgent("idle")]);
   errorNoticesEl.textContent = "";
 });
@@ -300,6 +301,15 @@ describe("renameTab", () => {
     ]);
   });
 
+  it("only renames the tab when the sync setting is off", async () => {
+    mocks.appState.settings.syncTabNameToClaude = false;
+    mocks.appState.snapshot = snapshotWith([rawAgent("working")]);
+    await renameTab(T, "Fix the build");
+
+    expect(mocks.invoke.mock.calls).toEqual([["api", { method: "tab.rename", params: { tab_id: T, label: "Fix the build" } }]]);
+    expect(noticeText()).toBe("");
+  });
+
   it("types nothing when tab.rename fails", async () => {
     mocks.invoke.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
       cmd === "api" ? Promise.reject({ code: "tab_not_found", message: "tab w1:t1 not found" }) : defaultInvoke(cmd, args),
@@ -348,6 +358,7 @@ describe("renameTab", () => {
     await Promise.all([renameTab(T, "a"), renameTab(T, "b")]);
 
     expect(renameCalls()).toHaveLength(1);
+    expect(noticeText()).toContain("Claude is busy with another action: the tab name was not synced to the Claude app");
   });
 
   it("types nothing while a suspend waits for Claude to exit", async () => {

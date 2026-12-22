@@ -96,17 +96,40 @@ export function wireInputHandlers(): void {
   focusKeyboardCapture();
 }
 
+let resizeHeld = false;
+let resizePendingWhileHeld = false;
+
+function applyResize(): void {
+  appState.renderer?.measureAndResize();
+  refreshPaneChrome();
+  positionKeyboardCaptureAtCursor(); // P1 #16 "IME": cell size may have changed.
+}
+
 function scheduleResize(): void {
   if (appState.resizeDebounceTimer !== undefined) window.clearTimeout(appState.resizeDebounceTimer);
+  appState.resizeDebounceTimer = undefined;
+  // A sidebar drag has a real end event, so it sends one size on release
+  // instead of one per mid-drag pause (each size makes every pane redraw).
+  if (resizeHeld) {
+    resizePendingWhileHeld = true;
+    return;
+  }
   appState.resizeDebounceTimer = window.setTimeout(() => {
     appState.resizeDebounceTimer = undefined;
-    appState.renderer?.measureAndResize();
-    refreshPaneChrome();
-    positionKeyboardCaptureAtCursor(); // P1 #16 "IME": cell size may have changed.
+    applyResize();
     // 150ms of quiet before sending the size: every width change makes the
     // shell reflow and redraw its input line (PSReadLine mangles it when
     // several arrive mid-typing), so a window drag sends one size, not many.
   }, 150);
+}
+
+/** Holds terminal resizes during a drag that has an end event; releasing
+ * applies the held resize at once. */
+export function setResizeHeld(held: boolean): void {
+  resizeHeld = held;
+  if (held || !resizePendingWhileHeld) return;
+  resizePendingWhileHeld = false;
+  applyResize();
 }
 
 /**
@@ -137,6 +160,8 @@ export function wireResizeObserver(): void {
   watchDprChanges(scheduleResize);
 }
 
+let chromeRefreshScheduled = false;
+
 export async function subscribeSurface(): Promise<void> {
   const channel = new Channel<unknown>();
   channel.onmessage = (message) => {
@@ -153,8 +178,16 @@ export async function subscribeSurface(): Promise<void> {
     appState.renderer?.recordDecodeMs(performance.now() - decodeStart);
     appState.renderer?.recordRustUs(frame.rustUs);
     appState.renderer?.setGrid(appState.grid, dirtyRows);
-    refreshPaneChrome();
-    positionKeyboardCaptureAtCursor(); // P1 #16 "IME"
+    // Once per animation frame, not per frame message: a redraw burst can
+    // deliver several messages per frame, and each refresh is an IPC call
+    // plus a forced layout read.
+    if (chromeRefreshScheduled) return;
+    chromeRefreshScheduled = true;
+    requestAnimationFrame(() => {
+      chromeRefreshScheduled = false;
+      refreshPaneChrome();
+      positionKeyboardCaptureAtCursor(); // P1 #16 "IME"
+    });
   };
   await invokeSafe("subscribe_surface", { channel });
 }

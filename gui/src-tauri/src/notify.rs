@@ -1,4 +1,4 @@
-//! Agent-done desktop notification (spec phase1.5 §7 "Done notification").
+//! Agent-done and agent-blocked desktop notification (spec phase1.5 §7 "Done notification").
 //!
 //! In-app highlighting (opening the agent popover, the highlight card, the
 //! auto-hide timer) is TS-side (`src/notifications/doneDetector.ts`). This
@@ -84,6 +84,34 @@ pub struct AgentDoneParams {
     pub title: String,
 }
 
+/// The toast title and body. Done: a check mark and "finished". Blocked (`needs_you`): a filled square (the blocked glyph's shape) and "needs you".
+pub fn toast_text(
+    workspace: &str,
+    tab: &str,
+    agent: &str,
+    title: &str,
+    needs_you: bool,
+    extra: u32,
+) -> (String, String) {
+    let (mark, verb) = if needs_you {
+        ("\u{25a0}", "needs you")
+    } else {
+        ("\u{2713}", "finished")
+    };
+    let toast_title = sanitize_toast_text(
+        &format!("{mark} {workspace} \u{b7} {tab}"),
+        TOAST_TITLE_MAX_CHARS,
+    );
+    let mut body = format!("{agent} {verb} \u{2014} {title}");
+    if extra > 0 {
+        body.push_str(&format!(" (and {extra} more)"));
+    }
+    (
+        toast_title,
+        sanitize_toast_text(&body, TOAST_BODY_MAX_CHARS),
+    )
+}
+
 /// Called when the window is not focused and an agent just transitioned to
 /// Done (spec §7 "Window unfocused"): flashes the taskbar unconditionally,
 /// and -- only when `desktopNotifications` is on -- shows a rate-limited
@@ -98,7 +126,9 @@ pub async fn notify_agent_done(
     tab: String,
     agent: String,
     title: String,
+    needs_you: Option<bool>,
 ) -> Result<(), ApiError> {
+    let needs_you = needs_you.unwrap_or(false);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
     }
@@ -111,10 +141,14 @@ pub async fn notify_agent_done(
         return Ok(());
     }
 
+    // apart: a done toast must not swallow a "needs you" toast in its 5s window
+    let limiter = if needs_you {
+        &state.inner.needs_you_toast_limiter
+    } else {
+        &state.inner.toast_limiter
+    };
     let extra = {
-        let mut limiter = state
-            .inner
-            .toast_limiter
+        let mut limiter = limiter
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         limiter.on_event(Instant::now())
@@ -123,15 +157,7 @@ pub async fn notify_agent_done(
         return Ok(());
     };
 
-    let toast_title = sanitize_toast_text(
-        &format!("\u{2713} {workspace} \u{b7} {tab}"),
-        TOAST_TITLE_MAX_CHARS,
-    );
-    let mut body = format!("{agent} finished \u{2014} {title}");
-    if extra > 0 {
-        body.push_str(&format!(" (and {extra} more)"));
-    }
-    let toast_body = sanitize_toast_text(&body, TOAST_BODY_MAX_CHARS);
+    let (toast_title, toast_body) = toast_text(&workspace, &tab, &agent, &title, needs_you, extra);
 
     if let Err(err) = app
         .notification()
@@ -234,6 +260,28 @@ mod tests {
         let input = "é".repeat(10);
         let out = sanitize_toast_text(&input, 5);
         assert_eq!(out.chars().count(), 5);
+    }
+
+    #[test]
+    fn toast_text_done_wording() {
+        assert_eq!(
+            toast_text("ws", "tab", "claude", "Fix the build", false, 0),
+            (
+                "\u{2713} ws \u{b7} tab".to_string(),
+                "claude finished \u{2014} Fix the build".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn toast_text_needs_you_wording_with_extras() {
+        assert_eq!(
+            toast_text("ws", "tab", "claude", "Review the plan", true, 2),
+            (
+                "\u{25a0} ws \u{b7} tab".to_string(),
+                "claude needs you \u{2014} Review the plan (and 2 more)".to_string()
+            )
+        );
     }
 
     #[test]

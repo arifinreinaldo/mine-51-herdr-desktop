@@ -127,6 +127,7 @@ export function renderSidebarNow(force = false): void {
   const ordered = appState.optimisticWorkspaceOrder
     ? reorderByIds(snapshot.workspaces, appState.optimisticWorkspaceOrder, (w) => w.workspace_id)
     : snapshot.workspaces;
+  const claudeWorkspaces = new Set(snapshot.agents.filter((a) => a.agent === "claude").map((a) => a.workspace_id));
   const workspaces: SidebarWorkspace[] = ordered.map((w) => ({
     workspace_id: w.workspace_id,
     label: w.label,
@@ -137,6 +138,7 @@ export function renderSidebarNow(force = false): void {
     worktree_key: w.worktree?.key ?? null,
     attention: attentionByWorkspace.get(w.workspace_id),
     filesExpanded: isFilesExpanded(w.workspace_id),
+    hasClaude: claudeWorkspaces.has(w.workspace_id),
   }));
   const agentLines = computeWorkspaceAgentLines();
   const theme = currentThemeDef().colors;

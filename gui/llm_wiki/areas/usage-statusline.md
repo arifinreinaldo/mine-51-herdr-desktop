@@ -1,19 +1,22 @@
 # Claude usage bar and statusLine tap
 
 ## Purpose
-The status bar shows Claude plan usage and the context use of the focused pane. A tap script in the Claude statusLine writes JSON files. Cowbell reads those files.
+The status bar shows Claude plan usage and the context use of the focused pane. A tap script in the Claude statusLine writes JSON files. Cowbell reads those files. The usage popover also shows the cost of each project. Cowbell computes that cost from the Claude Code transcripts.
 
 ## Key files
-- `src-tauri/src/usage.rs` - `default_usage_path` = `~/.claude/herdr-usage.json`. `default_sessions_dir` = `~/.claude/herdr-usage/`. `parse_usage_json`. `is_valid_session_id`. `parse_session_json`. `read_sessions`. `read_usage_file`.
+- `src-tauri/src/usage.rs` - `default_usage_path` = `~/.claude/herdr-usage.json`. `default_sessions_dir` = `~/.claude/herdr-usage/`. `default_projects_dir` = `~/.claude/projects/`. `parse_usage_json`. `is_valid_session_id`. `parse_session_json`. `read_sessions`. `read_usage_file`.
 - `src-tauri/src/lib.rs` - `run_usage_poll_loop` checks the legacy file every 2 s. On a change it calls `read_sessions` and emits the `usage` event.
-- `src/appEvents.ts` - listens to the `usage` event. `src/usage.ts` - `usageColor`, `formatUsage`, `worstActivePct`, `formatAsOfLabel`, `sessionForPane`, `formatSessionHeader`, `formatContextRow`, `formatCostRow`, `formatLinesRow`.
-- `src/ui/statusbar.ts` - `appendUsageBlock`, `appendUsageRow`, `openUsagePopover`, `renderUsageStatusItem`.
+- `src/appEvents.ts` - listens to the `usage` event. `src/usage.ts` - `usageColor`, `formatUsage`, `worstActivePct`, `formatAsOfLabel`, `sessionForPane`, `fiveHourFullAt`, `limitAnswer`.
+- `src/ui/statusbar.ts` - `renderUsageStatusItem`. It owns when the popover opens and closes.
+- `src/ui/usagePopover.ts` - `openUsagePopover`, `renderUsageMeterInto`.
+- `src/usageHistory.ts` - `loadUsageHistory`, `summarizeCost`, `costAnswer`.
+- `src-tauri/src/usage_history.rs` - `usage_history` (command), `scan`, `reply`, `PRICES`.
 - `src/appStatusBar.ts` - `renderUsageBarNow`, `wireUsageRefresh`.
 - `src-tauri/src/statusline.rs` - the only code that writes `~/.claude/settings.json` (lines 1-5). `classify_command`, `install_tap`, `undo_tap`. Commands: `statusline_status`, `statusline_install`, `statusline_undo`.
 - `src-tauri/resources/statusline/herdr-usage.ps1` and `herdr-usage.sh` - tap scripts. Windows embeds the `.ps1`, other systems the `.sh` (`TAP_SCRIPT` in `platform_win32.rs` and `platform_macos.rs`).
 - `src/wizard/stepUsage.ts` - `renderUsageStep`, the setup step in the first-run wizard. It holds the `Update tap` button.
 - `statusline.rs` also holds `TAP_VERSION_MARKER` and `installed_script_outdated`.
-- Test: `scripts/test-statusline.ps1`, `tests/unit/usage.test.ts`, `tests/unit/usagePopover.test.ts`, `tests/unit/ui/statusbar.test.ts`.
+- Test: `scripts/test-statusline.ps1`, `tests/unit/usage.test.ts`, `tests/unit/usagePopover.test.ts`, `tests/unit/ui/statusbar.test.ts`, `tests/unit/ui/usagePopoverPanel.test.ts`, `tests/unit/usageHistory.test.ts`, and the tests in `usage_history.rs`.
 
 ## Session files
 - The tap writes one file per Claude Code session: `~/.claude/herdr-usage/<session_id>.json`.
@@ -37,16 +40,36 @@ The status bar shows Claude plan usage and the context use of the focused pane. 
 - `renderUsageBarNow` passes `{ ...usage, session }` to `renderUsageStatusItem`. `wireUsageRefresh` re-renders when `focused_pane_id` changes.
 - The ctx rule: `renderUsageStatusItem` shows `ctx NN%` for kinds `pane` and `cwd`. It hides ctx for kind `latest`, and when `context.used_pct` is `null`.
 - The model rule: `renderUsageStatusItem` shows `model.display_name` (for example `Opus 5.5`) as a `.usage-model` badge. The badge is the first child, left of the pulse icon. It uses the same kinds as ctx. It hides when the trimmed name is empty.
-- The popover has an `ACCOUNT` block with the 5-hour and Weekly rows, a burn-rate ETA line under each, and a `Today` cost row. A second block shows Context, Cost and Lines. Its title is `THIS PANE` (kind `pane`) or `LAST ACTIVE SESSION`.
-- Each block shows `as of Nm ago` from its own `captured_at`. The popover does not dim old blocks.
+- The popover answers two questions: will I hit my plan limit, and which project costs the most. It starts with one sentence for each.
+- The section `Will I hit my limit?` has the 5-hour row and the Weekly row, each with a meter. It shows `as of Nm ago` from `captured_at`.
+- The section `Cost by project` has the period buttons `Today`, `7 days` and `30 days`. The default is 30 days. Cowbell remembers the choice until the app quits.
+- The popover does not show context, session cost or lines. The status item keeps the ctx badge and the model badge.
 
-## No data, stale, ETA, Today
+## No data, stale, forecast
 - No `five_hour` window: the item shows `5h no data` and no meter. It never draws a 0% meter.
 - `captured_at` older than `USAGE_STALE_SECONDS` (15 min) adds `is-stale` (dim) and the title `as of N m ago`.
-- `recordUsageSamples` (called in `appEvents.ts`) keeps up to 12 samples per window in memory only.
-- A repeated `captured_at` is ignored. A lower `used_pct` restarts the samples.
-- The popover shows `at this pace: 100% in ~XhYm` only when the rate is above 0, the samples span 2 min or more, and 100% comes before `resets_at`.
-- `Today` sums `cost.usd` of sessions whose `captured_at` falls on the local date (`todayCost`).
+- `recordUsageSamples` (called in `appEvents.ts`) keeps up to 3600 samples (`USAGE_SAMPLE_LIMIT`) per window in memory only.
+- A repeated `captured_at` or an unchanged `used_pct` is ignored. A lower `used_pct` restarts the samples.
+- `fiveHourFullAt` measures the pace from the oldest sample of the last 60 min up to now. That sample must be 10 min old or more.
+- It gives a time only when the rate is above 0 and 100% comes before `resets_at`. Stale data gives no time.
+- The weekly window has no forecast.
+- `limitAnswer` gives one sentence. The first match wins: no data, weekly limit reached, 5-hour limit reached, forecast, stale, no recent activity.
+- A `Yes:` sentence gets the blocked colour. A forecast also draws a hatched mark on the 5-hour meter.
+
+## Cost by project
+- `usage_history` reads every `.jsonl` below `~/.claude/projects/`, subagent files included.
+- The project is the first folder (the slug). The label is the first `cwd` of a top-level transcript. With no label, the popover shows the slug.
+- A scan reads only the new complete lines of each file. A last line without a newline waits for the next scan.
+- One message has many lines. Each file cursor keeps its `message.id` values, and Cowbell counts an id once across all live files.
+- Each `advisor_message` iteration is a separate unit under its own model. Top-level `usage` does not include it.
+- The 1h cache write comes from the `message` iterations, else from the top-level field. It is at most the cache write total. The rest is 5m.
+- The price key is the model id without the date suffix. A speed other than `standard` adds `@<speed>`, which has no price.
+- A prompt (input + cache read + cache write) over 100,000 tokens adds `@long`. A key without an `@long` price uses the base price.
+- Totals are tokens per UTC hour, project and price key. The frontend asks for the hours since 31 days ago (`since`) and groups them into local days.
+- The store is `herdr-gui/usage-history.json` below `app_data_base()` (`%APPDATA%` on Windows). Totals stay after Claude deletes a transcript.
+- The store is a cache. A corrupt file or another version logs a warning and starts empty, and the next save overwrites it. The deleted-transcript days are then lost.
+- Update prices only in `PRICES`. Source: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-14. A price change also re-prices old days.
+- States: loading, error with `Retry`, no transcripts, no cost in the period, ranked projects. The top 5 show, and the rest fold into one row.
 
 ## Update tap
 - Both tap scripts carry the line `herdr-usage-tap v3`. It is `TAP_VERSION_MARKER` in `statusline.rs`.
@@ -60,14 +83,18 @@ The status bar shows Claude plan usage and the context use of the focused pane. 
 - The install runs only after an explicit click.
 - The `Update tap` button is the only way to refresh an installed script. It shows only when the marker is missing.
 - `HERDR_PANE_ID` can be stale after `pane.move` or a herdr restart. The mapping then falls back to cwd or latest. A pane id reuse can show an old session (under 24 h).
-- If the legacy file is missing or invalid, `renderUsageStatusItem` shows no ctx, no model badge and no popover.
+- If the legacy file is missing or invalid, `renderUsageStatusItem` shows no ctx and no model badge. The item still opens the popover, which has the button `Set up usage tap`.
+- Hover opens the popover, and pointer-out closes it after 150 ms.
+- Click, Enter or Space pins it and moves the focus into it. A pinned popover ignores pointer-out.
+- Esc inside, an outside click, or a second click on the item closes a pinned popover.
 - `parse_session_json` returns `None` when `/session` is not a JSON object. A flat v2 file therefore never parses as an empty session.
-- `Today` adds each session's cumulative cost when its last capture is today. A session begun yesterday counts in full.
 
 ## Privacy
 - Each per-session file holds the raw `statusLine` JSON. It includes `cwd`, `transcript_path` and the workspace dirs.
 - The file stays in `~/.claude`. Cowbell never sends it over the wire.
 - `usage.rs` extracts only the whitelisted fields.
+- From transcripts, Cowbell reads only token counts, model, speed, `cwd`, ids and timestamps. It never reads message content.
+- The history store stays on this machine, and Cowbell sends nothing over the wire.
 - Never put `~/.claude` under git.
 
 ## Deferred

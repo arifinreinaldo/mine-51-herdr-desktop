@@ -7,8 +7,10 @@ import {
   resolveThemeColor,
   resolveWorkspacePaletteColor,
   type ThemeColors,
+  WORKSPACE_PALETTE_KEYS,
 } from "../../../src/themes/tokens";
 import { DARK_MODERN_COLORS } from "../../../src/themes/dark-modern";
+import { WORKSPACE_PALETTE_SIZE } from "../../../src/workspace/colors";
 
 describe("cssVarName", () => {
   it("replaces every dot with a dash", () => {
@@ -80,5 +82,14 @@ describe("resolveWorkspacePaletteColor", () => {
   it("uses the theme's override when present", () => {
     const theme: ThemeColors = { "herdr.workspace.1": "#123456" };
     expect(resolveWorkspacePaletteColor(0, theme)).toBe("#123456");
+  });
+
+  it("keeps the keys, the size, and Dark Modern in step with the default palette", () => {
+    expect(WORKSPACE_PALETTE_KEYS.length).toBe(DEFAULT_WORKSPACE_PALETTE.length);
+    expect(WORKSPACE_PALETTE_SIZE).toBe(DEFAULT_WORKSPACE_PALETTE.length);
+    for (let n = 1; n <= DEFAULT_WORKSPACE_PALETTE.length; n++) {
+      expect(DARK_MODERN_COLORS[`herdr.workspace.${n}`]).toBe(DEFAULT_WORKSPACE_PALETTE[n - 1]);
+    }
+    expect(DARK_MODERN_COLORS["herdr.workspace.8"]).toBeUndefined();
   });
 });

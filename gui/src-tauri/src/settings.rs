@@ -71,6 +71,13 @@ pub struct Settings {
     /// (that resets every setting). The frontend checks each record.
     #[serde(default)]
     pub suspended_agents: HashMap<String, serde_json::Value>,
+    /// A tab rename types `/rename <name>` into Claude (`renameTab`). Off by
+    /// default: the live check of the draft clear has not run.
+    #[serde(default)]
+    pub sync_tab_name_to_claude: bool,
+    /// A transition into blocked alerts like a done (`handleDoneTransitions`). On by default.
+    #[serde(default = "default_true")]
+    pub blocked_alerts: bool,
 }
 
 fn default_theme() -> String {
@@ -106,6 +113,8 @@ impl Default for Settings {
             flutter_flavors: HashMap::new(),
             source_control_open: false,
             suspended_agents: HashMap::new(),
+            sync_tab_name_to_claude: false,
+            blocked_alerts: true,
         }
     }
 }
@@ -258,6 +267,7 @@ mod tests {
         let mut settings = Settings {
             theme: "herdr".to_string(),
             sidebar_width: 300,
+            sync_tab_name_to_claude: true,
             ..Settings::default()
         };
         settings.workspace_colors.insert("ws-1".to_string(), 3);
@@ -362,6 +372,8 @@ mod tests {
         assert!(!response.settings.agent_list_pinned);
         assert!(!response.settings.source_control_open);
         assert!(response.settings.suspended_agents.is_empty());
+        assert!(!response.settings.sync_tab_name_to_claude);
+        assert!(response.settings.blocked_alerts);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -380,6 +392,28 @@ mod tests {
             response.settings.suspended_agents["w1:p1"]["sessionId"],
             "abc"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sync_tab_name_to_claude_loads_from_its_camel_case_wire_name() {
+        // The frontend writes `syncTabNameToClaude`: a rename on either side must fail here.
+        let path = temp_path("sync-tab-name-wire");
+        std::fs::write(&path, r#"{"syncTabNameToClaude": true}"#).unwrap();
+        let response = load_settings_from(&path);
+        assert!(!response.corrupted);
+        assert!(response.settings.sync_tab_name_to_claude);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn blocked_alerts_loads_from_its_camel_case_wire_name() {
+        // The frontend writes `blockedAlerts`: a rename on either side must fail here.
+        let path = temp_path("blocked-alerts-wire");
+        std::fs::write(&path, r#"{"blockedAlerts": false}"#).unwrap();
+        let response = load_settings_from(&path);
+        assert!(!response.corrupted);
+        assert!(!response.settings.blocked_alerts);
         let _ = std::fs::remove_file(&path);
     }
 }

@@ -117,6 +117,11 @@ pub fn default_sessions_dir() -> PathBuf {
     home_dir().join(".claude").join("herdr-usage")
 }
 
+/// `~/.claude/projects/`: Claude Code transcripts, one folder per project.
+pub fn default_projects_dir() -> PathBuf {
+    home_dir().join(".claude").join("projects")
+}
+
 fn home_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("USERPROFILE") {
         return PathBuf::from(dir);

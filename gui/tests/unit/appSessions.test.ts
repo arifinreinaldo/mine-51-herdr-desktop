@@ -13,6 +13,8 @@ import { closeActiveOverlay, isOverlayOpen, notifyOverlayClosed, openOverlay } f
 const mocks = vi.hoisted(() => ({
   requestResume: vi.fn(),
   requestSuspend: vi.fn(),
+  requestExitClaude: vi.fn(),
+  forgetSuspended: vi.fn(),
   focusAgentSequence: vi.fn(),
   requestClosePane: vi.fn(),
   invokeSafe: vi.fn(),
@@ -21,7 +23,12 @@ const mocks = vi.hoisted(() => ({
   appState: { snapshot: null as unknown, settings: { suspendedAgents: {} as Record<string, unknown> } },
 }));
 
-vi.mock("../../src/appAgentSuspend", () => ({ requestResume: mocks.requestResume, requestSuspend: mocks.requestSuspend }));
+vi.mock("../../src/appAgentSuspend", () => ({
+  requestResume: mocks.requestResume,
+  requestSuspend: mocks.requestSuspend,
+  requestExitClaude: mocks.requestExitClaude,
+  forgetSuspended: mocks.forgetSuspended,
+}));
 vi.mock("../../src/appStatusBar", () => ({ focusAgentSequence: mocks.focusAgentSequence }));
 vi.mock("../../src/paneClose", () => ({ requestClosePane: mocks.requestClosePane }));
 vi.mock("../../src/appApi", () => ({ invokeSafe: mocks.invokeSafe }));
@@ -94,7 +101,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  for (const fn of [mocks.requestResume, mocks.requestSuspend, mocks.focusAgentSequence, mocks.requestClosePane, mocks.invokeSafe, mocks.requireConnected]) {
+  for (const fn of [mocks.requestResume, mocks.requestSuspend, mocks.focusAgentSequence, mocks.requestClosePane, mocks.requestExitClaude, mocks.forgetSuspended, mocks.invokeSafe, mocks.requireConnected]) {
     fn.mockReset();
   }
   mocks.requireConnected.mockReturnValue(true);
@@ -172,6 +179,32 @@ describe("Sessions centre", () => {
     button(Q, "Close")!.click();
     expect(mocks.requestClosePane).toHaveBeenCalledWith(Q);
     expect(document.querySelector(".confirm-popover")).toBeNull();
+  });
+
+  it("exits Claude and keeps the pane when the row is the workspace's last pane", () => {
+    mocks.appState.snapshot = { ...snapshot([pane(Q)]), tabs: [{ tab_id: "w1:t1", workspace_id: "w1" }] };
+    statusSessionsEl.click();
+    button(Q, "Close")!.click();
+    expect(mocks.requestExitClaude).toHaveBeenCalledWith(Q);
+    expect(mocks.requestClosePane).not.toHaveBeenCalled();
+  });
+
+  it("keeps the close confirm for a working Claude on the last pane", () => {
+    const busyAgent: RawAgent = { ...claudeIn(Q), agent_status: "working" };
+    mocks.appState.snapshot = { ...snapshot([pane(Q)], [busyAgent]), tabs: [{ tab_id: "w1:t1", workspace_id: "w1" }] };
+    statusSessionsEl.click();
+    button(Q, "Close")!.click();
+    expect(mocks.requestClosePane).toHaveBeenCalledWith(Q);
+    expect(mocks.requestExitClaude).not.toHaveBeenCalled();
+  });
+
+  it("forgets a suspended last-pane row without closing the pane", () => {
+    mocks.appState.snapshot = { ...snapshot([pane(P)], []), tabs: [{ tab_id: "w1:t1", workspace_id: "w1" }] };
+    statusSessionsEl.click();
+    button(P, "Close")!.click();
+    document.querySelector<HTMLButtonElement>(".confirm-popover .btn--danger")!.click();
+    expect(mocks.forgetSuspended).toHaveBeenCalledWith(P);
+    expect(mocks.requestClosePane).not.toHaveBeenCalled();
   });
 
   it("names a row by the tab, or workspace - index for a default tab", () => {

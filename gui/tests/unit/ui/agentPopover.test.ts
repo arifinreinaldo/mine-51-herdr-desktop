@@ -98,6 +98,103 @@ describe("openAgentPopover (finding #11)", () => {
     overlayRoot.remove();
   });
 
+  it("a highlight card shows its real age from firedAt", () => {
+    setup();
+    openAgentPopover(
+      overlayRoot,
+      [row({ pane_id: "p2" })],
+      {
+        sortMode: "priority",
+        highlightCards: [
+          {
+            transition: { pane_id: "p1", workspace_id: "w1", tab_id: "t1", agent_status: "done", state_change_seq: 2 },
+            firedAt: Date.now() - 5 * 60_000,
+          },
+        ],
+        highlightRowFor: (paneId) => (paneId === "p1" ? row({ pane_id: "p1", agent_status: "done" }) : undefined),
+      },
+      { onFocusRow: vi.fn(), onToggleSort: vi.fn() },
+    );
+    expect(overlayRoot.querySelector(".agent-row__done-label")?.textContent).toBe("DONE · 5m");
+    overlayRoot.remove();
+  });
+
+  it("a blocked highlight card is labelled NEEDS YOU", () => {
+    setup();
+    openAgentPopover(
+      overlayRoot,
+      [],
+      {
+        sortMode: "priority",
+        highlightCards: [
+          {
+            transition: { pane_id: "p1", workspace_id: "w1", tab_id: "t1", agent_status: "blocked", state_change_seq: 2 },
+            firedAt: Date.now(),
+          },
+        ],
+        highlightRowFor: (paneId) => (paneId === "p1" ? row({ pane_id: "p1", agent_status: "blocked" }) : undefined),
+      },
+      { onFocusRow: vi.fn(), onToggleSort: vi.fn() },
+    );
+    expect(overlayRoot.querySelector(".agent-row__done-label")?.textContent).toBe("NEEDS YOU · now");
+    overlayRoot.remove();
+  });
+
+  it("the dismiss button calls onDismissHighlight and not onFocusRow", () => {
+    setup();
+    const onFocusRow = vi.fn();
+    const onDismissHighlight = vi.fn();
+    openAgentPopover(
+      overlayRoot,
+      [],
+      {
+        sortMode: "priority",
+        highlightCards: [
+          {
+            transition: { pane_id: "p1", workspace_id: "w1", tab_id: "t1", agent_status: "done", state_change_seq: 2 },
+            firedAt: Date.now(),
+          },
+        ],
+        highlightRowFor: (paneId) => (paneId === "p1" ? row({ pane_id: "p1", agent_status: "done" }) : undefined),
+      },
+      { onFocusRow, onToggleSort: vi.fn(), onDismissHighlight },
+    );
+    overlayRoot.querySelector<HTMLElement>(".agent-row__dismiss")!.click();
+    expect(onDismissHighlight).toHaveBeenCalledWith("p1");
+    expect(onFocusRow).not.toHaveBeenCalled();
+    overlayRoot.remove();
+  });
+
+  it("the footer shows only when auto-opened and not pinned", () => {
+    const footerFor = (extra: { autoOpened?: boolean; pinned?: boolean }) => {
+      setup();
+      const close = openAgentPopover(
+        overlayRoot,
+        [],
+        {
+          sortMode: "priority",
+          highlightCards: [
+            {
+              transition: { pane_id: "p1", workspace_id: "w1", tab_id: "t1", agent_status: "done", state_change_seq: 2 },
+              firedAt: Date.now(),
+            },
+          ],
+          highlightRowFor: (paneId) => (paneId === "p1" ? row({ pane_id: "p1", agent_status: "done" }) : undefined),
+          ...extra,
+        },
+        { onFocusRow: vi.fn(), onToggleSort: vi.fn() },
+      );
+      const shown = overlayRoot.querySelector(".agent-popover__footer") !== null;
+      close();
+      overlayRoot.remove();
+      return shown;
+    };
+    expect(footerFor({ autoOpened: true, pinned: false })).toBe(true);
+    expect(footerFor({ autoOpened: false, pinned: false })).toBe(false);
+    expect(footerFor({ autoOpened: true, pinned: true })).toBe(false);
+    expect(footerFor({})).toBe(false);
+  });
+
   it("ArrowDown/ArrowUp move focus between rows", () => {
     setup();
     openAgentPopover(

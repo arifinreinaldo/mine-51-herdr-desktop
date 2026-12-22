@@ -29,6 +29,10 @@ export interface Settings {
   sourceControlOpen: boolean;
   /** Suspend / Resume: `{pane id -> suspended Claude record}`, reconciled on each snapshot (`appAgentSuspend.ts`). */
   suspendedAgents: Record<string, SuspendedAgent>;
+  /** A tab rename types `/rename <name>` into the tab's idle Claude (`renameTab`, appAgentSuspend.ts). Off by default: the draft clear is not verified live. */
+  syncTabNameToClaude: boolean;
+  /** A transition into blocked alerts like a done: sound, card, and a "needs you" toast (`handleDoneTransitions`). */
+  blockedAlerts: boolean;
 }
 
 export interface SettingsGetResponse {
@@ -51,6 +55,8 @@ export const DEFAULT_SETTINGS: Settings = {
   flutterFlavors: {},
   sourceControlOpen: false,
   suspendedAgents: {},
+  syncTabNameToClaude: false,
+  blockedAlerts: true,
 };
 
 export async function loadSettings(): Promise<SettingsGetResponse> {

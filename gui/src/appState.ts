@@ -65,8 +65,7 @@ export const statusAge = new StatusAgeTracker();
  * `main.ts`'s snapshot listener, read by `appMenuBar.ts`. */
 export const tabMru = new TabMruTracker();
 export const highlightCards = new HighlightCardStack();
-/** Finding #11 "hover pauses the 8s auto-hide", fed into
- * `HighlightCardStack.prune()`'s `pausedPaneIds`. */
+/** Highlight cards under the pointer: they keep the auto-opened agent popover open (`handleDoneTransitions`). */
 export const hoveredHighlightPaneIds = new Set<string>();
 
 /**

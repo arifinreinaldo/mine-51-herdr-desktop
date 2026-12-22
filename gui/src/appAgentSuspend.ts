@@ -41,7 +41,7 @@ async function liveAgents(): Promise<CliAgent[] | undefined> {
   return (await invokeSafe<{ agents: CliAgent[] }>("herdr_cli", { op: { op: "agent_list" } }))?.agents;
 }
 
-function forget(paneId: string): void {
+export function forgetSuspended(paneId: string): void {
   window.clearTimeout(exitTimers.get(paneId));
   exitTimers.delete(paneId);
   const records = { ...appState.settings.suspendedAgents };
@@ -110,31 +110,31 @@ async function runSuspend(paneId: string, title: string, freedMB: number | null)
       await saveSettings(appState.settings);
     } catch (err) {
       showErrorNotice(`Not suspended: the session id could not be saved (${errorMessage(err)})`);
-      forget(paneId);
+      forgetSuspended(paneId);
       return;
     }
     // herdr drops key presses for a pane the client does not view (herdr src/server/headless.rs:2394-2424): show it first.
     const pane = appState.snapshot?.panes.find((p) => p.pane_id === paneId);
     if (!pane) {
-      forget(paneId);
+      forgetSuspended(paneId);
       return;
     }
     await focusAgentSequence(pane);
     // onSnapshot forgets the pane when Claude turns working: send nothing more then.
     if (!exitTimers.has(paneId)) return;
     if (!safeToType(paneId) || !(await invokeOk("send_input", { paneId, events: suspendEvents(keyEvent) }))) {
-      forget(paneId);
+      forgetSuspended(paneId);
       return;
     }
     await new Promise((resolve) => window.setTimeout(resolve, SUBMIT_DELAY_MS));
     if (!exitTimers.has(paneId)) return;
     if (!safeToType(paneId)) {
-      forget(paneId);
+      forgetSuspended(paneId);
       // The first batch already typed `/exit`: the user must know it may still sit in the prompt.
       showInfoNotice("Suspend stopped: Claude is no longer idle. Check the pane's prompt: /exit may still be typed there.");
       return;
     }
-    if (!(await invokeOk("send_input", { paneId, events: [keyEvent("Enter", 0)] }))) forget(paneId);
+    if (!(await invokeOk("send_input", { paneId, events: [keyEvent("Enter", 0)] }))) forgetSuspended(paneId);
   } finally {
     busy.delete(paneId);
   }
@@ -182,7 +182,7 @@ export async function requestResume(paneId: string): Promise<boolean> {
     resuming.add(paneId);
     try {
       await invoke("herdr_cli", { op: { op: "resume_claude", pane_id: paneId, session_id: record.sessionId } });
-      forget(paneId);
+      forgetSuspended(paneId);
       return true;
     } catch (err) {
       showErrorNotice(resumeFailureText(err));
@@ -196,13 +196,36 @@ export async function requestResume(paneId: string): Promise<boolean> {
   }
 }
 
+/** Exit Claude and keep its pane: the Sessions centre's Close on the workspace's last pane. */
+export async function requestExitClaude(paneId: string): Promise<void> {
+  if (!requireConnected()) return;
+  if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) {
+    showInfoNotice("Claude is busy with another action in this pane");
+    return;
+  }
+  const reason = suspendSnapshotReason(agentInPane(paneId));
+  if (reason) {
+    showInfoNotice(`${reason}: Claude was not closed`);
+    return;
+  }
+  busy.add(paneId);
+  try {
+    // The CLI, as in `renameTab`: the pane can be in a tab the GUI does not view.
+    await invoke("herdr_cli", { op: { op: "exit_claude", pane_id: paneId } });
+  } catch (err) {
+    showErrorNotice(`Claude was not closed: ${errorMessage(err)}`);
+  } finally {
+    busy.delete(paneId);
+  }
+}
+
 function onSnapshot(snapshot: RawSnapshot): void {
   // A starting server sends no panes: it must not drop every record.
   if (snapshot.panes.length === 0) return;
   // A draft after the cursor can turn `/exit` into a prompt (the Ctrl+E limit in `suspendEvents`): a turn starts, and nothing is suspended.
   for (const id of [...exitTimers.keys()]) {
     if (snapshot.agents.some((a) => a.pane_id === id && a.agent_status === "working")) {
-      forget(id);
+      forgetSuspended(id);
       showErrorNotice("Not suspended: Claude got the text as a prompt and started a turn. Check the pane.");
     }
   }
@@ -235,6 +258,8 @@ export async function renameTab(tabId: string, label: string): Promise<void> {
   if (!requireConnected()) return;
   // `undefined`: `invokeSafe` already showed the error. A failed rename types nothing.
   if ((await api("tab.rename", { tab_id: tabId, label })) === undefined) return;
+  // Opt-in: the draft clear before `/rename` is not verified live, and a failed clear sends the draft as a paid prompt.
+  if (!appState.settings.syncTabNameToClaude) return;
   // Read after the await, right before typing: Claude may have started work, or a second Claude may have joined the tab.
   const plan = renameSyncPlan(appState.snapshot?.agents ?? [], tabId);
   if (!plan) return;
@@ -244,7 +269,10 @@ export async function renameTab(tabId: string, label: string): Promise<void> {
   }
   const { paneId } = plan;
   // A suspend, resume or earlier rename of this pane is in flight: its keys must not mix with these.
-  if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) return;
+  if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) {
+    showInfoNotice("Claude is busy with another action: the tab name was not synced to the Claude app");
+    return;
+  }
   busy.add(paneId);
   try {
     // The CLI, not `send_input`: herdr drops `send_input` keys for a pane the GUI does not view (herdr src/server/headless.rs:2394-2424).

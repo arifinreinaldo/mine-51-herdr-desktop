@@ -38,6 +38,7 @@ pub mod statusline;
 pub mod surface_encode;
 pub mod theme_import;
 pub mod usage;
+pub mod usage_history;
 pub mod window_chrome;
 
 use std::time::{Duration, Instant};
@@ -190,6 +191,7 @@ pub fn run(start: Instant) {
             statusline::statusline_status,
             statusline::statusline_install,
             statusline::statusline_undo,
+            usage_history::usage_history,
             agent_suspend::herdr_cli,
             agent_suspend::agent_private_bytes,
         ])

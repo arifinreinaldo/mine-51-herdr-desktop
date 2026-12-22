@@ -4,7 +4,7 @@
 
 import { focusKeyboardCapture, keyboardCaptureReturnTarget } from "../keyboard/focusCapture";
 import { DIRECT_FOCUS_SLOT_COUNT, shortcutDisplay } from "../shortcuts";
-import { resolveWorkspacePaletteColor, type ThemeColors } from "../themes/tokens";
+import { DEFAULT_WORKSPACE_PALETTE, resolveWorkspacePaletteColor, type ThemeColors } from "../themes/tokens";
 import { LAST_FOCUS_SHORTCUT_DIGIT } from "../workspace/focusByIndex";
 import { openConfirmPopover, type ConfirmPopoverAgentList } from "./confirmPopover";
 import type { MenuItemSpec } from "./menu";
@@ -65,6 +65,8 @@ export interface SidebarWorkspace {
   attention?: SidebarAttention;
   /** The workspace's file tree is open under its row. */
   filesExpanded?: boolean;
+  /** A tab of this workspace has a running Claude CLI, in any status. */
+  hasClaude?: boolean;
 }
 
 export interface WorkspaceAgentCounts {
@@ -169,6 +171,20 @@ function isolateFilesElement(el: HTMLElement): HTMLElement {
   return el;
 }
 
+/** A starburst: codicons has no Claude glyph. */
+function createClaudeMark(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "ws-claude");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Claude running");
+  const rays = document.createElementNS(ns, "path");
+  rays.setAttribute("d", "M8 1v14M1 8h14M3 3l10 10M13 3L3 13");
+  svg.appendChild(rays);
+  return svg;
+}
+
 function renderRow(
   workspace: SidebarWorkspace,
   all: readonly SidebarWorkspace[],
@@ -219,6 +235,7 @@ function renderRow(
   name.className = "ws-name";
   name.textContent = workspace.label;
   nameRow.appendChild(name);
+  if (workspace.hasClaude) nameRow.appendChild(createClaudeMark());
   row.appendChild(nameRow);
 
   const meta = document.createElement("div");
@@ -300,7 +317,7 @@ function renderRow(
         id: "change-color",
         label: "Change Color",
         swatchSubmenu: {
-          colors: Array.from({ length: 10 }, (_, i) => resolveWorkspacePaletteColor(i, theme)),
+          colors: Array.from({ length: DEFAULT_WORKSPACE_PALETTE.length }, (_, i) => resolveWorkspacePaletteColor(i, theme)),
           currentIndex: colorIndex ?? -1,
           onPick: (index) => callbacks.onChangeColor(workspace.workspace_id, index),
         },

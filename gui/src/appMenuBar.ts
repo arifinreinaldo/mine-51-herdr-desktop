@@ -20,7 +20,8 @@ import { applySourceControlVisibility } from "./appSourceControl";
 import { findInFileViewer } from "./appFiles";
 import { triggerRunAction } from "./appFlutterRun";
 import { focusSidebarForKeyboard } from "./appSidebarPanel";
-import { appState, persistSettings, tabMru } from "./appState";
+import { nextAttentionTarget } from "./agents";
+import { appState, persistSettings, seenDoneTabs, statusAge, tabMru } from "./appState";
 import { renameTab } from "./appAgentSuspend";
 import { focusAgentSequence, openOrRefreshAgentPopover } from "./appStatusBar";
 import { copyLastSelection } from "./appTerminalMouse";
@@ -141,12 +142,16 @@ export const menuBarContext: MenuBarContext = {
   },
   onClearPane: clearFocusedPane,
   onJumpToNextNeedingAttention: () => {
-    const order = appState.snapshot?.agent_order ?? [];
-    const agents = appState.snapshot?.agents ?? [];
-    const byPane = new Map(agents.map((a) => [a.pane_id, a]));
-    const target =
-      order.map((id) => byPane.get(id)).find((a) => a?.agent_status === "blocked") ??
-      order.map((id) => byPane.get(id)).find((a) => a?.agent_status === "done");
+    const snapshot = appState.snapshot;
+    if (!snapshot) return;
+    const byPane = new Map(snapshot.agents.map((a) => [a.pane_id, a]));
+    // agent_order for ties; a done whose tab the user has seen counts as idle, as in the status bar.
+    const agents = snapshot.agent_order.flatMap((id) => {
+      const agent = byPane.get(id);
+      return agent ? [{ ...agent, agent_status: seenDoneTabs.effectiveStatus(agent.tab_id, agent.agent_status) }] : [];
+    });
+    const now = Date.now();
+    const target = nextAttentionTarget(agents, snapshot.focused_pane_id, (paneId) => statusAge.ageMs(paneId, now));
     if (target) void focusAgentSequence(target);
   },
   onToggleAgentList: () => {
@@ -220,6 +225,18 @@ export const menuBarContext: MenuBarContext = {
   onToggleDesktopNotifications: () => {
     appState.settings.desktopNotifications = !appState.settings.desktopNotifications;
     menuBarContext.desktopNotifications = appState.settings.desktopNotifications;
+    persistSettings();
+  },
+  syncTabNameToClaude: appState.settings.syncTabNameToClaude,
+  onToggleSyncTabNameToClaude: () => {
+    appState.settings.syncTabNameToClaude = !appState.settings.syncTabNameToClaude;
+    menuBarContext.syncTabNameToClaude = appState.settings.syncTabNameToClaude;
+    persistSettings();
+  },
+  blockedAlerts: appState.settings.blockedAlerts,
+  onToggleBlockedAlerts: () => {
+    appState.settings.blockedAlerts = !appState.settings.blockedAlerts;
+    menuBarContext.blockedAlerts = appState.settings.blockedAlerts;
     persistSettings();
   },
   onOpenSettings: () => void invokeSafe("open_settings"),
@@ -330,6 +347,8 @@ export function refreshMenuBarContext(): void {
   menuBarContext.currentThemeId = appState.settings.theme;
   menuBarContext.themes = appState.themeRegistry.list();
   menuBarContext.desktopNotifications = appState.settings.desktopNotifications;
+  menuBarContext.syncTabNameToClaude = appState.settings.syncTabNameToClaude;
+  menuBarContext.blockedAlerts = appState.settings.blockedAlerts;
   menuBarContext.autostartEnabled = autostartEnabled;
   menuBarContext.updateAvailable = Boolean(appState.snapshot?.update_available);
   menuBarContext.latestReleaseNotesAvailable = Boolean(appState.snapshot?.latest_release_notes_available);
