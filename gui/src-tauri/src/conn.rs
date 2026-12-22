@@ -466,8 +466,12 @@ mod tests {
     #[test]
     fn permission_denied_display_carries_platform_hint() {
         let err = ConnError::Io(io::Error::from(io::ErrorKind::PermissionDenied));
-        assert!(err.to_string().contains(crate::platform::CONNECT_DENIED_HINT));
+        assert!(err
+            .to_string()
+            .contains(crate::platform::CONNECT_DENIED_HINT));
         let other = ConnError::Io(io::Error::from(io::ErrorKind::NotFound));
-        assert!(!other.to_string().contains(crate::platform::CONNECT_DENIED_HINT));
+        assert!(!other
+            .to_string()
+            .contains(crate::platform::CONNECT_DENIED_HINT));
     }
 }
