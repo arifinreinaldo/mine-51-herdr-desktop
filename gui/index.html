@@ -84,6 +84,14 @@
 
       <section id="editor">
         <div id="tab-strip">
+          <button type="button" id="kanban-btn" class="kanban-btn" title="Kanban board" aria-label="Kanban board" aria-pressed="false">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <rect x="1.7" y="2" width="3.6" height="12" rx="1" />
+              <rect x="6.2" y="2" width="3.6" height="8" rx="1" />
+              <rect x="10.7" y="2" width="3.6" height="5" rx="1" />
+            </svg>
+            <span id="kanban-badge" class="kanban-btn__badge" aria-hidden="true" hidden></span>
+          </button>
           <div id="tab-list" role="tablist"></div>
           <button
             type="button"
@@ -119,6 +127,7 @@
           <div id="perf-hud" hidden></div>
           <div id="diff-view" tabindex="-1" role="region" aria-label="Diff" hidden></div>
           <div id="file-viewer" tabindex="-1" role="region" aria-label="File viewer" hidden></div>
+          <div id="kanban-view" tabindex="-1" role="region" aria-label="Kanban board" hidden></div>
         </div>
         <div id="file-tabs" class="fv-tabs" aria-label="Open files" hidden></div>
       </section>

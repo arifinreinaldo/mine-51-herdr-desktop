@@ -3918,3 +3918,197 @@ body.db-inspector ::selection {
   background-color: color-mix(in srgb, var(--charts-orange) 75%, transparent);
   color: var(--terminal-background);
 }
+
+/* ---------------------------------------------------------------------- */
+/* Kanban board: a button left of the tabs and a panel over the terminal.  */
+/* ---------------------------------------------------------------------- */
+
+.kanban-btn {
+  position: relative;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  color: var(--icon-foreground);
+  border-right: 1px solid var(--tab-border);
+}
+
+.kanban-btn:hover {
+  background: var(--tab-hoverBackground);
+}
+
+.kanban-btn[aria-pressed="true"] {
+  background: var(--tab-activeBackground);
+  box-shadow: inset 0 2px 0 var(--tab-activeBorderTop);
+}
+
+.kanban-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.kanban-btn__badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 14px;
+  padding: 0 4px;
+  border-radius: 99px;
+  font: 600 9px/14px var(--ui-font);
+  background: var(--herdr-status-blocked);
+  color: var(--editor-background);
+}
+
+.kanban-btn__badge[hidden] {
+  display: none;
+}
+
+#kanban-view {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 10px;
+  background: var(--terminal-background);
+  color: var(--foreground);
+}
+
+#kanban-view[hidden] {
+  display: none;
+}
+
+#kanban-view:focus {
+  outline: none;
+}
+
+.kanban__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: var(--fs-xs);
+  color: var(--descriptionForeground);
+}
+
+.kanban__project {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.kanban__error {
+  color: var(--errorForeground, var(--herdr-danger));
+}
+
+.kanban__board {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(150px, 1fr));
+  gap: 8px;
+  flex: 1;
+}
+
+.kanban__col {
+  --kanban-col: var(--foreground);
+  padding: 7px;
+  border: 1px solid var(--tab-border);
+  border-radius: 10px;
+  background: var(--sideBar-background);
+}
+
+.kanban__col--todo {
+  --kanban-col: var(--terminal-ansiCyan);
+}
+
+.kanban__col--planned {
+  --kanban-col: var(--terminal-ansiMagenta);
+}
+
+.kanban__col--doing {
+  --kanban-col: var(--herdr-status-working);
+}
+
+.kanban__col--blocked {
+  --kanban-col: var(--herdr-status-blocked);
+}
+
+.kanban__col--done {
+  --kanban-col: var(--herdr-status-done);
+}
+
+.kanban__col--finished {
+  --kanban-col: var(--charts-green);
+}
+
+.kanban__col h4 {
+  display: flex;
+  margin: 2px 4px 8px;
+  font-size: var(--fs-xs);
+  color: var(--kanban-col);
+}
+
+.kanban__count {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--descriptionForeground);
+}
+
+.kanban-card {
+  margin-bottom: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--tab-border);
+  border-radius: 8px;
+  background: var(--editor-background);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.kanban-card__title,
+.kanban-card__why {
+  display: block;
+}
+
+.kanban-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--descriptionForeground);
+}
+
+.kanban-card__bar {
+  display: block;
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--tab-border);
+}
+
+.kanban-card__bar i {
+  display: block;
+  height: 100%;
+  background: var(--herdr-status-working);
+}
+
+.kanban-card__review {
+  color: var(--herdr-status-done);
+}
+
+.kanban-card__why {
+  margin-top: 3px;
+  color: var(--herdr-status-blocked);
+}
+
+.kanban__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: auto;
+  text-align: center;
+  color: var(--descriptionForeground);
+}

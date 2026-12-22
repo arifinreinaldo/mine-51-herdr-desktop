@@ -124,7 +124,7 @@ fn canonical_root(root: &str) -> Result<PathBuf, ApiError> {
     Ok(base)
 }
 
-fn confine(root: &str, rel: &str) -> Result<PathBuf, ApiError> {
+pub(crate) fn confine(root: &str, rel: &str) -> Result<PathBuf, ApiError> {
     let base = canonical_root(root)?;
     // Join onto the original root: a verbatim `\\?\` path does not normalize `/` or `..`.
     let target = std::fs::canonicalize(Path::new(root).join(rel)).map_err(io_error)?;

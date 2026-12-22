@@ -14,6 +14,7 @@ pub mod files;
 pub mod flutter;
 pub mod folder_picker;
 pub mod git;
+pub mod kanban;
 pub mod macos;
 pub mod memory;
 pub mod mirror;
@@ -175,6 +176,7 @@ pub fn run(start: Instant) {
             files::fs_read_lines,
             files::fs_search,
             files::fs_grep,
+            kanban::kanban_read,
             theme_import::import_vscode_theme,
             theme_import::list_imported_themes,
             notify::notify_agent_done,

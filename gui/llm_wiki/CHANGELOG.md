@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-22 — read-only kanban board
+
+- A button left of the tab strip opens the board of the workspace (`kanban/kanban.md` and `kanban/plans/`). New command `kanban_read`. Pages: `areas/kanban.md`, `map.md`, `code_map.md`.
+
 ## 2026-12-16 — Claude mark in the sidebar
 
 - A workspace row shows a Claude mark after its name when a tab of the workspace has a running Claude. See `areas/workspace-ui.md`.
