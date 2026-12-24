@@ -249,7 +249,7 @@ describe("renderUsageStatusItem: missing or unreadable data still opens the pane
     const onSetup = vi.fn();
     renderUsageStatusItem(el, overlayRoot, missing(), NOW, onSetup);
     el.click();
-    expect(popoverText()).toContain("No limit data yet.");
+    expect(popoverText()).toContain("No limit data yet");
     setupButton()!.click();
     expect(onSetup).toHaveBeenCalledTimes(1);
     expect(popoverCount()).toBe(0);
@@ -284,7 +284,7 @@ describe("renderUsageStatusItem: missing or unreadable data still opens the pane
   it("shows the unreadable answer for an invalid file", () => {
     renderUsageStatusItem(el, overlayRoot, usage({ status: "invalid" }), NOW, vi.fn());
     el.click();
-    expect(popoverText()).toContain("Limit data is unreadable.");
+    expect(popoverText()).toContain("Limit data is unreadable");
   });
 
   it("has no setup button without a handler", () => {
@@ -404,16 +404,23 @@ describe("renderUsageStatusItem: model badge", () => {
 });
 
 describe("renderUsageStatusItem: popover sections", () => {
-  it("answers the two questions and drops the old session and account blocks", () => {
+  it("shows the limits and the cost, and drops the old session and account blocks", () => {
     renderUsageStatusItem(el, overlayRoot, usage(withSession("pane", 75)), NOW);
     el.dispatchEvent(new MouseEvent("click"));
     const text = overlayRoot.querySelector(".usage-popover")!.textContent!;
-    for (const part of ["Will I hit my limit?", "5-hour", "Weekly", "Cost by project"]) expect(text).toContain(part);
+    for (const part of ["5-hour", "Weekly", "est. cost"]) expect(text).toContain(part);
     for (const gone of ["THIS PANE", "LAST ACTIVE SESSION", "ACCOUNT"]) expect(text).not.toContain(gone);
   });
 });
 
 describe("renderUsageStatusItem: no data and stale (usage phase 1)", () => {
+  it("always shows the weekly figure next to the 5-hour one", () => {
+    renderUsageStatusItem(el, overlayRoot, usage({ seven_day: { used_pct: 26, resets_at: NOW + 200_000 } }), NOW);
+    expect(el.textContent).toContain("7d 26%");
+    renderUsageStatusItem(el, overlayRoot, usage({ five_hour: null, seven_day: { used_pct: 26, resets_at: NOW - 1 } }), NOW);
+    expect(el.textContent).toContain("7d — reset");
+  });
+
   it("empty rate_limits renders no meter and a no-data label", () => {
     renderUsageStatusItem(el, overlayRoot, usage({ five_hour: null, seven_day: null }), NOW);
     expect(el.querySelector(".usage-meter")).toBeNull();

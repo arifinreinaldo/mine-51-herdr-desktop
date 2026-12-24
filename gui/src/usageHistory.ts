@@ -2,7 +2,6 @@
 // transcripts and prices them; this module picks a period and ranks the projects.
 
 import { invoke } from "@tauri-apps/api/core";
-import { formatCost } from "./usage";
 
 export interface HistoryRow {
   /** UTC hour key, `YYYY-MM-DDTHH`. */
@@ -77,16 +76,4 @@ export function summarizeCost(reply: HistoryReply, period: CostPeriod, nowMs: nu
     });
   const hasAnyData = reply.rows.length > 0 || Object.keys(reply.labels).length > 0;
   return { projects, totalUsd, unpriced, hasAnyData };
-}
-
-const PERIOD_PHRASE: Record<CostPeriod, string> = { 1: "today", 7: "in the last 7 days", 30: "in the last 30 days" };
-
-/** The popover's one-sentence answer to "which project costs the most?". */
-export function costAnswer(load: CostLoad, period: CostPeriod): string {
-  if (load.state === "loading") return "Reading Claude transcripts…";
-  if (load.state === "error") return "Cannot read Claude transcripts.";
-  if (!load.summary.hasAnyData) return "No Claude transcripts on this machine yet.";
-  const top = load.summary.projects[0];
-  if (!top) return `No Claude cost ${PERIOD_PHRASE[period]}.`;
-  return `${top.name} cost the most ${PERIOD_PHRASE[period]}: ${formatCost(top.usd)} est.`;
 }

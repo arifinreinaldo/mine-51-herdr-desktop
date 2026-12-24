@@ -10,7 +10,7 @@ import { appState, doneDetector, statusAge, tabMru } from "./appState";
 import { openOrRefreshAgentPopover, refreshAgentPopoverIfOpen, renderStatusBarNow, renderUsageBarNow } from "./appStatusBar";
 import { renderTabsNow, updateSeenDoneTabs } from "./appTabStrip";
 import { renderSidebarNow } from "./appSidebarPanel";
-import { recordUsageSamples } from "./usage";
+import { warnAboutUsage } from "./appUsageWarning";
 import type { RawSnapshot, UsageEventPayload } from "./appTypes";
 import { handleDoneTransitions, handleSemanticNotification, pruneHighlightCards, toDetectionAgents, type RawSemanticNotification } from "./appDoneNotifications";
 import { showCopiedNotice } from "./copyNotice";
@@ -67,8 +67,8 @@ export async function wireEvents(): Promise<void> {
   });
   await listen<UsageEventPayload>("usage", (event) => {
     appState.usagePayload = event.payload;
-    recordUsageSamples(event.payload);
     renderUsageBarNow();
+    warnAboutUsage(event.payload);
   });
   await listen<{ status: string; socketPath: string; serverVersion: string | null }>("connection-status", (event) => {
     appState.lastConnectionStatus = event.payload.status;

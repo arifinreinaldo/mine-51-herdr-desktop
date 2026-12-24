@@ -5,11 +5,11 @@ The status bar shows Claude plan usage and the context use of the focused pane. 
 
 ## Key files
 - `src-tauri/src/usage.rs` - `default_usage_path` = `~/.claude/herdr-usage.json`. `default_sessions_dir` = `~/.claude/herdr-usage/`. `default_projects_dir` = `~/.claude/projects/`. `parse_usage_json`. `is_valid_session_id`. `parse_session_json`. `read_sessions`. `read_usage_file`.
-- `src-tauri/src/lib.rs` - `run_usage_poll_loop` checks the legacy file every 2 s. On a change it calls `read_sessions` and emits the `usage` event.
-- `src/appEvents.ts` - listens to the `usage` event. `src/usage.ts` - `usageColor`, `formatUsage`, `worstActivePct`, `formatAsOfLabel`, `sessionForPane`, `fiveHourFullAt`, `limitAnswer`.
+- `src-tauri/src/lib.rs` - `run_usage_poll_loop` checks the legacy file every 2 s. On a change it calls `merge_limits` and `read_sessions`, and emits the `usage` event.
+- `src/appEvents.ts` - listens to the `usage` event. `src/usage.ts` - `usageColor`, `formatUsage`, `worstActivePct`, `formatAsOfLabel`, `sessionForPane`, `usageWarnings`, `formatReset`. `src/appUsageWarning.ts` - `warnAboutUsage`.
 - `src/ui/statusbar.ts` - `renderUsageStatusItem`. It owns when the popover opens and closes.
 - `src/ui/usagePopover.ts` - `openUsagePopover`, `renderUsageMeterInto`.
-- `src/usageHistory.ts` - `loadUsageHistory`, `summarizeCost`, `costAnswer`.
+- `src/usageHistory.ts` - `loadUsageHistory`, `summarizeCost`.
 - `src-tauri/src/usage_history.rs` - `usage_history` (command), `scan`, `reply`, `PRICES`.
 - `src/appStatusBar.ts` - `renderUsageBarNow`, `wireUsageRefresh`.
 - `src-tauri/src/statusline.rs` - the only code that writes `~/.claude/settings.json` (lines 1-5). `classify_command`, `install_tap`, `undo_tap`. Commands: `statusline_status`, `statusline_install`, `statusline_undo`.
@@ -40,21 +40,27 @@ The status bar shows Claude plan usage and the context use of the focused pane. 
 - `renderUsageBarNow` passes `{ ...usage, session }` to `renderUsageStatusItem`. `wireUsageRefresh` re-renders when `focused_pane_id` changes.
 - The ctx rule: `renderUsageStatusItem` shows `ctx NN%` for kinds `pane` and `cwd`. It hides ctx for kind `latest`, and when `context.used_pct` is `null`.
 - The model rule: `renderUsageStatusItem` shows `model.display_name` (for example `Opus 5.5`) as a `.usage-model` badge. The badge is the first child, left of the pulse icon. It uses the same kinds as ctx. It hides when the trimmed name is empty.
-- The popover answers two questions: will I hit my plan limit, and which project costs the most. It starts with one sentence for each.
-- The section `Will I hit my limit?` has the 5-hour row and the Weekly row, each with a meter. It shows `as of Nm ago` from `captured_at`.
-- The section `Cost by project` has the period buttons `Today`, `7 days` and `30 days`. The default is 30 days. Cowbell remembers the choice until the app quits.
+- The popover has two tiles, `5-hour` and `Weekly`: the percentage and the reset time. A tile is amber from `USAGE_WARN_PCT`. It has no bar.
+- Data older than 15 min mutes the percentages and adds the line `Limits as of N m ago`. Fresh data shows no age.
+- Below the tiles: the total cost of the period, the period buttons `Today`, `7d` and `30d`, and one strip with the share of each project. The default is 30 days. Cowbell remembers the choice until the app quits.
+- The rows below the strip have the same order and colours. A hover on a row dims the other parts of the strip.
+- "Estimate, not your bill" is the tooltip of `est. cost`.
 - The popover does not show context, session cost or lines. The status item keeps the ctx badge and the model badge.
 
-## No data, stale, forecast
+## One file, many sessions
+- Every Claude session writes the same legacy file. Each one writes its own copy of the limits, which can be old, or empty before the first reply.
+- `merge_limits` (`usage.rs`) keeps the last good figure of each window, in memory only. An empty or older window never replaces it.
+- Inside one window the higher figure wins, because usage only grows. A later `resets_at` (more than 60 s) is a new window.
+- `captured_at` moves only when at least one window of the write counts.
+- After an app start, the first read can still be old or empty until the next write.
+
+## No data, stale, warning
 - No `five_hour` window: the item shows `5h no data` and no meter. It never draws a 0% meter.
+- The item shows `7d NN%` after the 5-hour figure when there is a weekly window.
 - `captured_at` older than `USAGE_STALE_SECONDS` (15 min) adds `is-stale` (dim) and the title `as of N m ago`.
-- `recordUsageSamples` (called in `appEvents.ts`) keeps up to 3600 samples (`USAGE_SAMPLE_LIMIT`) per window in memory only.
-- A repeated `captured_at` or an unchanged `used_pct` is ignored. A lower `used_pct` restarts the samples.
-- `fiveHourFullAt` measures the pace from the oldest sample of the last 60 min up to now. That sample must be 10 min old or more.
-- It gives a time only when the rate is above 0 and 100% comes before `resets_at`. Stale data gives no time.
-- The weekly window has no forecast.
-- `limitAnswer` gives one sentence. The first match wins: no data, weekly limit reached, 5-hour limit reached, forecast, stale, no recent activity.
-- A `Yes:` sentence gets the blocked colour. A forecast also draws a hatched mark on the 5-hour meter.
+- `usageWarnings` gives one warning for each window at `USAGE_WARN_PCT` (85) or more. `warnAboutUsage` shows a notice and a desktop toast.
+- The `resets_at` of the warned window is in `localStorage` (`usageWarned`). A new window arms the warning again. A restart does not repeat it.
+- There is no forecast. `docs/usage-history-spec.md` still describes the old one.
 
 ## Cost by project
 - `usage_history` reads every `.jsonl` below `~/.claude/projects/`, subagent files included.
@@ -69,7 +75,7 @@ The status bar shows Claude plan usage and the context use of the focused pane. 
 - The store is `herdr-gui/usage-history.json` below `app_data_base()` (`%APPDATA%` on Windows). Totals stay after Claude deletes a transcript.
 - The store is a cache. A corrupt file or another version logs a warning and starts empty, and the next save overwrites it. The deleted-transcript days are then lost.
 - Update prices only in `PRICES`. Source: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-14. A price change also re-prices old days.
-- States: loading, error with `Retry`, no transcripts, no cost in the period, ranked projects. The top 5 show, and the rest fold into one row.
+- States: loading, error with `Retry`, no transcripts, no cost in the period, ranked projects. The top 3 show, and the rest fold into one row.
 
 ## Update tap
 - Both tap scripts carry the line `herdr-usage-tap v3`. It is `TAP_VERSION_MARKER` in `statusline.rs`.

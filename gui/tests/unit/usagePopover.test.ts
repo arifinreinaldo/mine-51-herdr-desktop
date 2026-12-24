@@ -10,9 +10,8 @@ import type { RawSnapshot } from "../../src/appTypes";
 import { publishSnapshot } from "../../src/snapshotBus";
 import {
   formatAsOfLabel,
-  formatFiveHourPopoverRow,
   formatFiveHourStatusBarLabel,
-  formatWeeklyPopoverRow,
+  formatReset,
   sessionForPane,
   type SessionUsage,
 } from "../../src/usage";
@@ -56,23 +55,11 @@ describe("formatFiveHourStatusBarLabel", () => {
   });
 });
 
-describe("formatFiveHourPopoverRow", () => {
-  it('matches "15% · resets in 1h39m"', () => {
-    expect(formatFiveHourPopoverRow({ used_pct: 15, resets_at: NOW + 5940 }, NOW)).toBe(
-      "15% · resets in 1h39m",
-    );
-  });
-});
-
-describe("formatWeeklyPopoverRow", () => {
-  it('matches "6% · resets <weekday> HH:MM" in local time', () => {
-    const resetsAt = Math.floor(new Date(2026, 0, 10, 8, 0, 0).getTime() / 1000); // a Saturday
-    const row = formatWeeklyPopoverRow({ used_pct: 6, resets_at: resetsAt }, NOW);
-    expect(row).toBe("6% · resets Sat 08:00");
-  });
-
-  it("is null with no window", () => {
-    expect(formatWeeklyPopoverRow(null, NOW)).toBeNull();
+describe("formatReset", () => {
+  it("gives the time left for the 5-hour window and the local day for the weekly one", () => {
+    const window = { used_pct: 15, resets_at: NOW + 5940 };
+    expect(formatReset("five_hour", window, NOW)).toBe("in 1h39m");
+    expect(formatReset("seven_day", window, NOW)).toMatch(/^\w{3} \d{2}:\d{2}$/);
   });
 });
 

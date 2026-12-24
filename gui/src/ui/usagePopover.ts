@@ -1,19 +1,17 @@
-// The usage popover answers two questions: will I hit my plan limit, and which project
-// costs the most. `ui/statusbar.ts` owns when it opens; this module owns what it shows.
+// The usage popover: one tile for each plan limit, then the cost split by project. `ui/statusbar.ts` owns when it opens; this module owns what it shows.
 
 import { focusKeyboardCapture } from "../keyboard/focusCapture";
 import {
-  fiveHourFullAtNow,
   formatAsOfLabel,
   formatCost,
-  formatFiveHourPopoverRow,
-  formatWeeklyPopoverRow,
-  limitAnswer,
+  formatPct,
+  formatReset,
+  isUsageStale,
+  USAGE_WARN_PCT,
   type UsageState,
   type UsageWindow,
 } from "../usage";
 import {
-  costAnswer,
   loadUsageHistory,
   summarizeCost,
   type CostLoad,
@@ -22,12 +20,12 @@ import {
 } from "../usageHistory";
 import { notifyOverlayClosed, openOverlay } from "./overlay";
 
-const PERIODS: readonly [CostPeriod, string][] = [
-  [1, "Today"],
-  [7, "7 days"],
-  [30, "30 days"],
+const PERIODS: readonly [CostPeriod, string, string][] = [
+  [1, "Today", "Today"],
+  [7, "7d", "7 days"],
+  [30, "30d", "30 days"],
 ];
-const TOP_PROJECTS = 5;
+const TOP_PROJECTS = 3;
 
 // Both live for the app run: a reopen shows the last reply at once and keeps the chosen period.
 let lastReply: HistoryReply | null = null;
@@ -67,33 +65,29 @@ function add<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** A label/value row and its meter. A window past its reset draws an empty meter. */
-function addLimitRow(
-  section: HTMLElement,
-  label: string,
-  value: string | null,
-  window: UsageWindow,
-  now: number,
-): HTMLElement {
-  const row = add(section, "div", "usage-popover__row");
-  add(row, "span", "", label);
-  add(row, "span", "", value ?? "");
-  const pct = window.resets_at < now ? 0 : window.used_pct;
-  const meter = renderUsageMeterInto(section, "usage-popover__bar", pct);
-  meter.setAttribute("role", "meter");
-  meter.setAttribute("aria-valuemin", "0");
-  meter.setAttribute("aria-valuemax", "100");
-  meter.setAttribute("aria-valuenow", String(pct));
-  meter.setAttribute("aria-label", `${label} used`);
-  return meter;
+/** One plan limit. The number is the reading, so there is no bar. */
+function addLimitTile(tiles: HTMLElement, key: "five_hour" | "seven_day", window: UsageWindow, now: number): void {
+  const name = key === "five_hour" ? "5-hour" : "Weekly";
+  const over = window.resets_at < now;
+  const pct = over ? 0 : window.used_pct;
+  const value = over ? "--" : `${formatPct(pct)}%`;
+  const reset = over ? "reset" : `resets ${formatReset(key, window, now)}`;
+  const tile = add(tiles, "div", pct >= USAGE_WARN_PCT ? "usage-popover__tile is-warning" : "usage-popover__tile");
+  add(tile, "span", "", pct >= 100 ? `${name} limit reached` : name);
+  add(tile, "b", "", value);
+  add(tile, "span", "", reset);
+  tile.setAttribute("role", "meter");
+  tile.setAttribute("aria-valuemin", "0");
+  tile.setAttribute("aria-valuemax", "100");
+  tile.setAttribute("aria-valuenow", String(pct));
+  tile.setAttribute("aria-valuetext", `${value}, ${reset}`);
+  tile.setAttribute("aria-label", `${name} used`);
 }
 
 function renderCostBody(body: HTMLElement, load: CostLoad, onRetry: () => void): void {
   if (load.state === "loading") {
-    const status = add(body, "div", "usage-popover__hint");
-    status.setAttribute("role", "status");
-    add(status, "div", "", "Reading Claude transcripts…");
-    add(status, "div", "", "The first read takes longest.");
+    add(body, "div", "usage-popover__strip");
+    add(body, "div", "usage-popover__hint", "Reading transcripts. The first read is slow.").setAttribute("role", "status");
     return;
   }
   if (load.state === "error") {
@@ -113,21 +107,29 @@ function renderCostBody(body: HTMLElement, load: CostLoad, onRetry: () => void):
     return;
   }
   if (projects.length === 0) add(body, "div", "usage-popover__hint", "No Claude cost in this period.");
-  for (const project of projects.slice(0, TOP_PROJECTS)) {
-    const row = add(body, "div", "usage-popover__row");
-    add(row, "span", "usage-popover__name", project.name).title = project.path ?? project.name;
-    add(row, "span", "usage-popover__amount", formatCost(project.usd));
-    renderUsageMeterInto(body, "usage-popover__bar", (project.usd / projects[0].usd) * 100);
-  }
   const rest = projects.slice(TOP_PROJECTS);
-  if (rest.length > 0) {
-    const row = add(body, "div", "usage-popover__row");
-    add(row, "span", "", `${rest.length} more project${rest.length === 1 ? "" : "s"}`);
-    add(row, "span", "usage-popover__amount", formatCost(rest.reduce((sum, p) => sum + p.usd, 0)));
+  const parts = projects.slice(0, TOP_PROJECTS).map(({ name, path, usd }) => ({ name, title: path ?? name, usd, more: false }));
+  if (rest.length > 0) parts.push({ name: `${rest.length} more`, title: "", usd: rest.reduce((sum, p) => sum + p.usd, 0), more: true });
+  if (parts.length > 0) {
+    const strip = add(body, "div", "usage-popover__strip"); // each part's share of the total; the rows below say it in text
+    strip.setAttribute("aria-hidden", "true");
+    const segments = parts.map(({ usd, more }) => {
+      const segment = add(strip, "i", more ? "is-more" : "");
+      segment.style.flexGrow = String(usd);
+      return segment;
+    });
+    parts.forEach(({ name, title, usd, more }, i) => {
+      const row = add(body, "div", more ? "usage-popover__row is-more" : "usage-popover__row");
+      add(row, "i", "");
+      add(row, "span", "usage-popover__name", name).title = title;
+      add(row, "span", "usage-popover__amount", formatCost(usd));
+      const dim = (on: boolean) => segments.forEach((s, j) => s.classList.toggle("is-dim", on && j !== i));
+      row.addEventListener("mouseenter", () => dim(true));
+      row.addEventListener("mouseleave", () => dim(false));
+    });
   }
-  if (projects.length > 0 || unpriced > 0) {
-    const note = unpriced > 0 ? ` ${unpriced} message(s) unpriced (unknown model).` : "";
-    add(body, "div", "usage-popover__foot", `Estimate from local Claude transcripts, not your bill.${note}`);
+  if (unpriced > 0) {
+    add(body, "div", "usage-popover__hint", `${unpriced} message${unpriced === 1 ? "" : "s"} not priced (unknown model)`);
   }
 }
 
@@ -148,33 +150,18 @@ export function openUsagePopover(
   popover.style.right = `${rootRect.right - anchorRect.right}px`;
   popover.style.bottom = `${rootRect.bottom - anchorRect.top}px`;
 
-  const answer = limitAnswer(usage, fiveHourFullAtNow(usage.five_hour, usage.captured_at, now), now);
-  const answers = add(popover, "div", "usage-popover__answers");
-  add(answers, "div", answer.hit ? "usage-popover__answer is-hit" : "usage-popover__answer", answer.text);
-  const costAnswerEl = add(answers, "div", "usage-popover__answer");
-
-  // Will I hit my limit?
-  const limits = add(popover, "div", "usage-popover__section");
-  const limitsHeader = add(limits, "div", "usage-popover__header");
-  add(limitsHeader, "b", "", "Will I hit my limit?");
-  const asOf = formatAsOfLabel(usage.captured_at, now);
-  if (asOf) add(limitsHeader, "span", "", asOf);
   if (usage.status === "ok" && (usage.five_hour || usage.seven_day)) {
-    if (usage.five_hour) {
-      const meter = addLimitRow(limits, "5-hour", formatFiveHourPopoverRow(usage.five_hour, now), usage.five_hour, now);
-      if (fiveHourFullAtNow(usage.five_hour, usage.captured_at, now) !== null) {
-        const mark = add(meter, "u", "");
-        mark.setAttribute("aria-hidden", "true");
-        mark.style.left = `${usage.five_hour.used_pct}%`;
-      }
-    }
-    if (usage.seven_day) {
-      addLimitRow(limits, "Weekly", formatWeeklyPopoverRow(usage.seven_day, now), usage.seven_day, now);
-    }
+    const stale = isUsageStale(usage.captured_at, now);
+    const tiles = add(popover, "div", stale ? "usage-popover__tiles is-stale" : "usage-popover__tiles");
+    if (usage.five_hour) addLimitTile(tiles, "five_hour", usage.five_hour, now);
+    if (usage.seven_day) addLimitTile(tiles, "seven_day", usage.seven_day, now);
+    if (stale) add(popover, "div", "usage-popover__hint", `Limits ${formatAsOfLabel(usage.captured_at, now)}`);
   } else {
-    add(limits, "div", "usage-popover__hint", "Claude's statusline sends it after a reply.");
+    const tile = add(add(popover, "div", "usage-popover__tiles"), "div", "usage-popover__tile");
+    add(tile, "div", "", usage.status === "invalid" ? "Limit data is unreadable" : "No limit data yet");
+    add(tile, "span", "", "It arrives after Claude's next reply.");
     if (options.onSetup && usage.status !== "ok") {
-      const setup = add(limits, "button", "btn btn--primary", "Set up usage tap");
+      const setup = add(tile, "button", "btn btn--primary", "Set up usage tap");
       setup.type = "button";
       setup.addEventListener("click", () => {
         dispose();
@@ -184,13 +171,14 @@ export function openUsagePopover(
   }
 
   // Cost by project
-  const cost = add(popover, "div", "usage-popover__section");
-  const costHeader = add(cost, "div", "usage-popover__header");
-  add(costHeader, "b", "", "Cost by project");
+  const costHeader = add(popover, "div", "usage-popover__header");
+  const total = add(costHeader, "b", "");
+  const estimate = add(costHeader, "span", "", "est. cost");
+  estimate.title = "Estimate from local Claude transcripts, not your bill";
   const group = add(costHeader, "div", "usage-popover__period");
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", "Cost period");
-  const costBody = add(cost, "div", "");
+  const costBody = add(popover, "div", "usage-popover__cost");
 
   let reply = lastReply;
   let failure: string | null = null;
@@ -202,7 +190,7 @@ export function openUsagePopover(
         : reply
           ? { state: "ready", summary: summarizeCost(reply, period, Date.now()) }
           : { state: "loading" };
-    costAnswerEl.textContent = costAnswer(state, period);
+    total.textContent = state.state === "ready" ? formatCost(state.summary.totalUsd) : "";
     costBody.textContent = "";
     renderCostBody(costBody, state, retry);
   };
@@ -230,9 +218,10 @@ export function openUsagePopover(
     load();
   }
 
-  const buttons = PERIODS.map(([value, label]) => {
+  const buttons = PERIODS.map(([value, label, name]) => {
     const button = add(group, "button", "", label);
     button.type = "button";
+    button.setAttribute("aria-label", name);
     button.setAttribute("aria-pressed", String(value === period));
     button.addEventListener("click", () => {
       period = value;

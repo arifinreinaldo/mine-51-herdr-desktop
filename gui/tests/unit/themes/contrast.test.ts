@@ -50,14 +50,3 @@ describe("blocked colour vs the active tab fill", () => {
     });
   }
 });
-
-// Usage popover: the projection hatch alternates the blocked colour with the popover background.
-describe("usage projection mark", () => {
-  for (const theme of BUILT_IN_THEMES) {
-    it(`${theme.label}: herdr.status.blocked on editorHoverWidget.background is at least 3:1`, () => {
-      const mark = resolveThemeColor("herdr.status.blocked", theme.colors, DARK_MODERN_COLORS)!;
-      const bg = resolveThemeColor("editorHoverWidget.background", theme.colors, DARK_MODERN_COLORS)!;
-      expect(contrastRatio(mark, bg)).toBeGreaterThanOrEqual(3);
-    });
-  }
-});

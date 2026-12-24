@@ -171,6 +171,28 @@ pub async fn notify_agent_done(
     Ok(())
 }
 
+/// The toast of a plan limit that passed the warning level (`src/appUsageWarning.ts`, which shows it
+/// once per window). The `desktopNotifications` setting gates it.
+#[tauri::command]
+pub async fn notify_usage_warning(app: AppHandle, text: String) -> Result<(), ApiError> {
+    if !crate::settings::load_settings_from(&crate::settings::settings_path())
+        .settings
+        .desktop_notifications
+    {
+        return Ok(());
+    }
+    if let Err(err) = app
+        .notification()
+        .builder()
+        .title("Claude usage")
+        .body(sanitize_toast_text(&text, TOAST_BODY_MAX_CHARS))
+        .show()
+    {
+        tracing::warn!("failed to show usage toast: {err}");
+    }
+    Ok(())
+}
+
 /// `ServerMessage::TerminalBell{count}` (terminal-parity spec P1 #13 "Bell
 /// and notifications"): flashes the focused tab (emitted to the frontend
 /// unconditionally, so it flashes even while the window is focused), and --

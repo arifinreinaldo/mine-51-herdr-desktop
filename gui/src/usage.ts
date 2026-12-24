@@ -158,20 +158,11 @@ export function formatFiveHourStatusBarLabel(window: UsageWindow | null, now: nu
   return `${formatPct(window.used_pct)}% · ${formatDuration(window.resets_at - now)} left`;
 }
 
-/** The usage popover's 5-hour row, e.g. `"15% · resets in 1h39m"` (spec
- * §7 "Usage popover"). */
-export function formatFiveHourPopoverRow(window: UsageWindow | null, now: number): string | null {
-  if (!window) return null;
-  if (window.resets_at < now) return "-- (reset)";
-  return `${formatPct(window.used_pct)}% · resets in ${formatDuration(window.resets_at - now)}`;
-}
+type WindowKey = "five_hour" | "seven_day";
 
-/** The usage popover's weekly row, e.g. `"6% · resets Sat 08:00"` (local
- * time, spec §7 "Usage popover"). */
-export function formatWeeklyPopoverRow(window: UsageWindow | null, now: number): string | null {
-  if (!window) return null;
-  if (window.resets_at < now) return "-- (reset)";
-  return `${formatPct(window.used_pct)}% · resets ${formatClockTime(window.resets_at)}`;
+/** When a window resets: `"in 1h39m"` for the 5-hour one, `"Sat 08:00"` (local time) for the weekly one. */
+export function formatReset(key: WindowKey, window: UsageWindow, now: number): string {
+  return key === "five_hour" ? `in ${formatDuration(window.resets_at - now)}` : formatClockTime(window.resets_at);
 }
 
 /** `"as of N m ago"` (spec §7 "the title 'Claude usage' + 'as of N m ago'"). */
@@ -222,96 +213,24 @@ export function isUsageStale(capturedAt: number | null, now: number): boolean {
   return capturedAt !== null && now - capturedAt > USAGE_STALE_SECONDS;
 }
 
-// ---------------------------------------------------------------------------
-// Usage samples for the 5-hour forecast. They live in memory only; a restart
-// starts over, which just hides the forecast until the samples span the minimum.
-// ---------------------------------------------------------------------------
+/** A plan limit at or above this percentage gives one warning per window. */
+export const USAGE_WARN_PCT = 85;
 
-export interface UsageSample {
-  /** `captured_at`, Unix epoch seconds. */
-  t: number;
-  pct: number;
-}
+/** The `resets_at` of the last window that gave a warning. */
+export type UsageWarned = Partial<Record<WindowKey, number>>;
 
-/** One per second for an hour: a smaller cap can drop the 10-minute span during heavy use. */
-export const USAGE_SAMPLE_LIMIT = 3600;
-
-/** Appends a sample and returns the new list. A repeated or older `t`, or an
- * unchanged `pct`, is ignored; a lower `pct` than the last means the window reset, so the list
- * restarts from this sample. Keeps the newest `USAGE_SAMPLE_LIMIT`. */
-export function addUsageSample(samples: UsageSample[], t: number, pct: number): UsageSample[] {
-  const last = samples[samples.length - 1];
-  if (last && t <= last.t) return samples;
-  if (last && pct < last.pct) return [{ t, pct }];
-  if (last && pct === last.pct) return samples; // unchanged pct adds no information
-  return [...samples, { t, pct }].slice(-USAGE_SAMPLE_LIMIT);
-}
-
-const usageSamples: Record<"five_hour" | "seven_day", UsageSample[]> = { five_hour: [], seven_day: [] };
-
-/** Feeds each present window's latest reading into the in-memory samples. */
-export function recordUsageSamples(state: UsageState): void {
-  if (state.captured_at === null) return;
-  for (const key of ["five_hour", "seven_day"] as const) {
+/** The limits to warn about now, and the new `warned`. A new reset time arms the warning again. */
+export function usageWarnings(state: UsageState, warned: UsageWarned, now: number): { texts: string[]; warned: UsageWarned } {
+  const texts: string[] = [];
+  const next = { ...warned };
+  for (const [key, name] of [["five_hour", "5-hour"], ["seven_day", "Weekly"]] as const) {
     const window = state[key];
-    if (window) usageSamples[key] = addUsageSample(usageSamples[key], state.captured_at, window.used_pct);
+    if (!window || window.resets_at < now || window.used_pct < USAGE_WARN_PCT) continue;
+    if (Math.abs((warned[key] ?? 0) - window.resets_at) <= 60) continue; // sessions can round the reset time differently
+    texts.push(`${name} limit at ${formatPct(window.used_pct)}%, resets ${formatReset(key, window, now)}`);
+    next[key] = window.resets_at;
   }
-}
-
-export const PACE_WINDOW_SECONDS = 60 * 60;
-export const PACE_MIN_SPAN_SECONDS = 10 * 60;
-
-/** The pace ends at `now`, because flat readings are dropped and idle sends none. */
-export function fiveHourFullAt(
-  samples: readonly UsageSample[],
-  window: UsageWindow,
-  capturedAt: number | null,
-  now: number,
-): number | null {
-  if (capturedAt === null || isUsageStale(capturedAt, now)) return null;
-  if (window.resets_at < now || window.used_pct >= 100) return null;
-  const first = samples.find((s) => s.t >= now - PACE_WINDOW_SECONDS);
-  if (!first || now - first.t < PACE_MIN_SPAN_SECONDS) return null;
-  const rate = (window.used_pct - first.pct) / (now - first.t); // percent per second
-  if (rate <= 0) return null;
-  const fullAt = now + (100 - window.used_pct) / rate;
-  return fullAt < window.resets_at ? fullAt : null;
-}
-
-export function fiveHourFullAtNow(window: UsageWindow | null, capturedAt: number | null, now: number): number | null {
-  return window ? fiveHourFullAt(usageSamples.five_hour, window, capturedAt, now) : null;
-}
-
-/** Local `HH:MM`. */
-function formatHourMinute(epochSeconds: number): string {
-  const date = new Date(epochSeconds * 1000);
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
-export interface LimitAnswer {
-  text: string;
-  hit: boolean;
-}
-
-/** The popover's one-sentence answer to "will I hit my limit?". The first match wins. */
-export function limitAnswer(usage: UsageState, fullAt: number | null, now: number): LimitAnswer {
-  const no = (text: string): LimitAnswer => ({ text, hit: false });
-  const yes = (text: string): LimitAnswer => ({ text, hit: true });
-  const { status, five_hour, seven_day, captured_at } = usage;
-  if (status === "missing") return no("No limit data yet.");
-  if (status === "invalid") return no("Limit data is unreadable.");
-  if (!five_hour && !seven_day) return no("No limit data from Claude Code yet.");
-  if (seven_day && seven_day.resets_at >= now && seven_day.used_pct >= 100) {
-    return yes(`Yes: weekly limit reached, resets ${formatClockTime(seven_day.resets_at)}.`);
-  }
-  if (five_hour && five_hour.resets_at >= now && five_hour.used_pct >= 100) {
-    return yes(`Yes: 5-hour limit reached, resets in ${formatDuration(five_hour.resets_at - now)}.`);
-  }
-  if (fullAt !== null) return yes(`Yes: 5-hour full around ${formatHourMinute(fullAt)} at the recent pace.`);
-  if (captured_at !== null && isUsageStale(captured_at, now)) {
-    return no(`No forecast: last limit data ${formatAgo(now - captured_at)}.`);
-  }
-  return no("No forecast: not enough recent activity.");
+  return { texts, warned: next };
 }
 
 export function formatCost(usd: number): string {

@@ -281,6 +281,11 @@ export function renderUsageStatusItem(
     if (label) el.append(label);
   }
 
+  if (usage.seven_day) {
+    const weekly = usage.seven_day.resets_at < now ? "7d — reset" : `7d ${formatPct(usage.seven_day.used_pct)}%`;
+    el.append(` · ${weekly}`);
+  }
+
   const ctxPct = focusedSession?.context.used_pct ?? null;
   if (ctxPct !== null) {
     const ctx = document.createElement("span");

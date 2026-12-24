@@ -106,6 +106,44 @@ impl UsageState {
     }
 }
 
+/// Two sessions can round the same reset time differently.
+const SAME_WINDOW_SECS: i64 = 60;
+
+/// Every Claude session writes the one usage file with its own copy of the limits, and that copy
+/// can be old, or empty before the first reply. Usage only grows inside a window, so the higher
+/// figure is the newer one. Returns the window to keep and whether it is the new one.
+// ponytail: if Anthropic lowers the usage inside a window, the old figure stays until the reset or a restart.
+fn merge_window(prev: Option<Window>, new: Option<Window>) -> (Option<Window>, bool) {
+    match (prev, new) {
+        (prev, None) => (prev, false),
+        (None, new) => (new, true),
+        (Some(p), Some(n)) => {
+            let shift = n.resets_at - p.resets_at;
+            if shift > SAME_WINDOW_SECS || (shift >= -SAME_WINDOW_SECS && n.used_pct >= p.used_pct)
+            {
+                (Some(n), true)
+            } else {
+                (Some(p), false)
+            }
+        }
+    }
+}
+
+/// `new` with the limits that `prev` knows better. `captured_at` moves only with a figure that counts.
+pub fn merge_limits(prev: Option<&UsageState>, mut new: UsageState) -> UsageState {
+    let Some(prev) = prev else {
+        return new;
+    };
+    let (five_hour, five_new) = merge_window(prev.five_hour, new.five_hour);
+    let (seven_day, seven_new) = merge_window(prev.seven_day, new.seven_day);
+    new.five_hour = five_hour;
+    new.seven_day = seven_day;
+    if !five_new && !seven_new && prev.captured_at.is_some() {
+        new.captured_at = prev.captured_at;
+    }
+    new
+}
+
 /// `~/.claude/herdr-usage.json`. Real (non-stubbed): this is plain path
 /// construction, not usage parsing.
 pub fn default_usage_path() -> PathBuf {
@@ -299,6 +337,43 @@ mod tests {
     const FULL_SAMPLE: &str = r#"{"captured_at": 1790388472,
         "rate_limits": {"five_hour": {"used_percentage": 14, "resets_at": 1790395200},
                         "seven_day": {"used_percentage": 1, "resets_at": 1790985600}}}"#;
+
+    fn limits(at: i64, five: Option<(f64, i64)>, seven: Option<(f64, i64)>) -> UsageState {
+        let window = |(used_pct, resets_at)| Window {
+            used_pct,
+            resets_at,
+        };
+        UsageState {
+            five_hour: five.map(window),
+            seven_day: seven.map(window),
+            captured_at: Some(at),
+            status: UsageStatus::Ok,
+            sessions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn merge_keeps_the_limits_when_a_session_writes_none_or_old_ones() {
+        let good = limits(10, Some((6.0, 5000)), Some((26.0, 9000)));
+        assert_eq!(merge_limits(None, good.clone()), good);
+        for old in [
+            limits(20, None, None),
+            limits(20, Some((3.0, 5000)), Some((25.0, 9000))),
+            limits(20, Some((90.0, 1000)), None), // the window before
+        ] {
+            assert_eq!(merge_limits(Some(&good), old), good);
+        }
+    }
+
+    #[test]
+    fn merge_takes_growth_and_a_new_window() {
+        let good = limits(10, Some((96.0, 5000)), Some((26.0, 9000)));
+        let grown = limits(20, Some((97.0, 5030)), Some((26.0, 9000)));
+        assert_eq!(merge_limits(Some(&good), grown.clone()), grown);
+        // The 5-hour window reset; this session has no weekly figure.
+        let merged = merge_limits(Some(&good), limits(30, Some((1.0, 23_000)), None));
+        assert_eq!(merged, limits(30, Some((1.0, 23_000)), Some((26.0, 9000))));
+    }
 
     #[test]
     fn default_usage_path_is_under_dot_claude() {

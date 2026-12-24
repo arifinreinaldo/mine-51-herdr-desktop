@@ -17,7 +17,7 @@
 | `src/flutter/`, `src/appFlutterRun.ts`, `src/ui/runToolbar.ts`, `flavorPicker.ts`, `src/mirrorTools.ts`, `src/android/`, `src-tauri/src/flutter.rs`, `android.rs`, `mirror_tools*.rs` (incl. `mirror_tools_macos.rs`), `record*.rs` | run toolbar, scrcpy | [[flutter-android]] |
 | `src/dbInspector.ts`, `db-inspector.html`, `src-tauri/src/android_db.rs` | SQLite inspector | [[sqlite-inspector]] |
 | `src/deviceExplorer.ts`, `device-explorer.html`, `src/android/deviceFiles.ts`, `src-tauri/src/device_explorer.rs`, `src-tauri/capabilities/device-explorer.json` | device explorer | [[device-explorer]] |
-| `src/usage.ts`, `src/ui/statusbar.ts`, `src/appStatusBar.ts`, `src-tauri/src/usage.rs`, `statusline.rs`, `src-tauri/resources/statusline/`, `src/usageHistory.ts`, `src/ui/usagePopover.ts`, `src-tauri/src/usage_history.rs` | usage bar | [[usage-statusline]] |
+| `src/usage.ts`, `src/appUsageWarning.ts`, `src/ui/statusbar.ts`, `src/appStatusBar.ts`, `src-tauri/src/usage.rs`, `statusline.rs`, `src-tauri/resources/statusline/`, `src/usageHistory.ts`, `src/ui/usagePopover.ts`, `src-tauri/src/usage_history.rs` | usage bar | [[usage-statusline]] |
 | `src/agentSuspend.ts`, `src/appAgentSuspend.ts`, `src/appSessions.ts`, `src/ui/sessionsPopover.ts`, `src-tauri/src/agent_suspend.rs` | suspend, resume, Sessions centre, tab rename sync | [[agent-suspend]] |
 | `src/settings.ts`, `src/appState.ts`, `src-tauri/src/settings.rs` | settings | [[settings]] |
 | `src/snapshotBus.ts` | snapshot fan-out | [[workspace-ui]] |

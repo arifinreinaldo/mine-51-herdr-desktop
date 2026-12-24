@@ -4,13 +4,10 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 import {
-  costAnswer,
   loadUsageHistory,
   periodStartMs,
   projectName,
   summarizeCost,
-  type CostLoad,
-  type CostSummary,
   type HistoryReply,
   type HistoryRow,
 } from "../../src/usageHistory";
@@ -72,30 +69,5 @@ describe("projectName", () => {
     expect(projectName("C:\\a\\b\\")).toBe("b");
     expect(projectName("/x/y")).toBe("y");
     expect(projectName("y")).toBe("y");
-  });
-});
-
-describe("costAnswer", () => {
-  const summary: CostSummary = {
-    projects: [{ project: "s", name: "api", path: "/c/api", usd: 12.345 }],
-    totalUsd: 12.345,
-    unpriced: 0,
-    hasAnyData: true,
-  };
-
-  it("covers loading, error, no transcripts and no cost", () => {
-    expect(costAnswer({ state: "loading" }, 30)).toBe("Reading Claude transcripts…");
-    expect(costAnswer({ state: "error", message: "x" }, 30)).toBe("Cannot read Claude transcripts.");
-    expect(costAnswer({ state: "ready", summary: { ...summary, projects: [], hasAnyData: false } }, 30)).toBe(
-      "No Claude transcripts on this machine yet.",
-    );
-    const none: CostLoad = { state: "ready", summary: { ...summary, projects: [] } };
-    expect(costAnswer(none, 1)).toBe("No Claude cost today.");
-    expect(costAnswer(none, 7)).toBe("No Claude cost in the last 7 days.");
-    expect(costAnswer(none, 30)).toBe("No Claude cost in the last 30 days.");
-  });
-
-  it("names the top project with the period and the estimate", () => {
-    expect(costAnswer({ state: "ready", summary }, 7)).toBe("api cost the most in the last 7 days: $12.35 est.");
   });
 });

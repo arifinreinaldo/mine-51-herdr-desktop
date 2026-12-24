@@ -180,6 +180,7 @@ pub fn run(start: Instant) {
             theme_import::import_vscode_theme,
             theme_import::list_imported_themes,
             notify::notify_agent_done,
+            notify::notify_usage_warning,
             engine::engine_status,
             engine::engine_install,
             engine::engine_ensure_server_started,
@@ -297,7 +298,7 @@ async fn run_usage_poll_loop(app: tauri::AppHandle, inner: std::sync::Arc<comman
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         if mtime != last_mtime {
             last_mtime = mtime;
-            let mut state = usage::read_usage_file(&path);
+            let mut state = usage::merge_limits(last_state.as_ref(), usage::read_usage_file(&path));
             state.sessions = usage::read_sessions(&sessions_dir, std::time::SystemTime::now());
             if last_state.as_ref() != Some(&state) {
                 inner.record_usage(state.clone());
