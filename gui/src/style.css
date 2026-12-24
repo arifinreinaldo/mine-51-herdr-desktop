@@ -4065,6 +4065,44 @@ body.db-inspector ::selection {
   overflow-wrap: anywhere;
 }
 
+button.kanban-card {
+  display: block;
+  width: 100%;
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.kanban-card:hover,
+button.kanban-card:focus-visible {
+  border-color: var(--kanban-col);
+  outline: none;
+}
+
+.kanban-card--movable {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+div.kanban-card--movable:hover,
+div.kanban-card--movable:focus-visible {
+  border-color: var(--kanban-col);
+  outline: none;
+}
+
+.kanban-card.kanban-card--dragging {
+  position: relative;
+  z-index: 1;
+  cursor: grabbing;
+  opacity: 0.85;
+}
+
+.kanban__col--drop {
+  border-color: var(--kanban-col);
+}
+
 .kanban-card__title,
 .kanban-card__why {
   display: block;

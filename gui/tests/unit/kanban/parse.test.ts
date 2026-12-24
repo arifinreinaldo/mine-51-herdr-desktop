@@ -21,11 +21,13 @@ const plan = (over: Partial<PlanSummary>): PlanSummary => ({
   id: "a",
   status: "running",
   blocked: null,
+  session: null,
   steps_done: 1,
   steps_total: 3,
   ...over,
 });
 
+const todo = parseBoard("## Todo\n- [ ] A — id:a <!-- id:a -->\n");
 const doing = parseBoard("## Doing\n- [ ] A — id:a · tab:w1:t1 <!-- id:a -->\n");
 
 describe("parseBoard", () => {
@@ -45,6 +47,7 @@ describe("parseBoard", () => {
         src: "remember",
         date: "2026-12-22",
         blocked: null,
+        session: null,
         extra: [],
       },
     ]);
@@ -66,6 +69,10 @@ describe("parseBoard", () => {
 });
 
 describe("placeCards", () => {
+  it("gives the card the session of its plan file", () => {
+    expect(placeCards(doing, [plan({ session: "s-1" })], new Set()).doing[0].session).toBe("s-1");
+  });
+
   it("takes the progress from the plan file", () => {
     expect(placeCards(doing, [plan({})], new Set()).doing[0].progress).toEqual({ done: 1, total: 3 });
   });
@@ -86,8 +93,30 @@ describe("placeCards", () => {
     expect(placeCards(blocked, [plan({})], new Set()).doing).toHaveLength(1);
   });
 
-  it("never moves a card outside Doing and Blocked", () => {
-    const todo = parseBoard("## Todo\n- [ ] A — id:a <!-- id:a -->\n");
-    expect(placeCards(todo, [plan({ status: "blocked" })], new Set()).todo).toHaveLength(1);
+  it("shows a Todo card as planned when its plan file has steps", () => {
+    for (const status of ["draft", "approved"]) {
+      const out = placeCards(todo, [plan({ status, steps_done: 0 })], new Set());
+      expect(out.todo).toEqual([]);
+      expect(out.planned).toMatchObject([{ id: "a", plan: status }]);
+    }
+    expect(placeCards(todo, [plan({ status: "draft", steps_done: 0, steps_total: 0 })], new Set()).todo).toHaveLength(1);
+    expect(placeCards(todo, [], new Set()).todo).toHaveLength(1);
+  });
+
+  it("follows the plan of a card that runs, from Todo and from Planned", () => {
+    const planned = parseBoard("## Planned\n- [ ] A — id:a · plan:approved <!-- id:a -->\n");
+    for (const board of [todo, planned]) {
+      expect(placeCards(board, [plan({})], new Set()).doing).toHaveLength(1);
+      expect(placeCards(board, [plan({ status: "blocked" })], new Set()).blocked).toHaveLength(1);
+      expect(placeCards(board, [plan({ status: "done", steps_done: 3 })], new Set()).done).toHaveLength(1);
+    }
+    expect(placeCards(planned, [plan({ status: "approved" })], new Set()).planned).toHaveLength(1);
+  });
+
+  it("never moves a card out of Done and Finished", () => {
+    for (const column of ["done", "finished"] as const) {
+      const board = parseBoard(`## ${column}\n- [x] A — id:a <!-- id:a -->\n`);
+      expect(placeCards(board, [plan({})], new Set())[column]).toHaveLength(1);
+    }
   });
 });

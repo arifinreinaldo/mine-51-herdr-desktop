@@ -1,4 +1,4 @@
-// The kanban board of the focused workspace (read-only). UI state lives here, in memory only.
+// The kanban board of the focused workspace (it does not write the board). UI state lives here, in memory only.
 
 import { errorMessage } from "./appApi";
 import { closeDiff } from "./appSourceControl";
@@ -6,8 +6,9 @@ import { diffViewEl, fileViewerEl, kanbanBadgeEl, kanbanBtn, kanbanViewEl, keybo
 import { hideFileViewer } from "./appFiles";
 import { appState } from "./appState";
 import type { RawSnapshot } from "./appTypes";
+import { planCard, runCard, showCard } from "./kanbanPlan";
 import { kanbanRead, type KanbanRead } from "./kanban/kanbanApi";
-import { parseBoard, placeCards } from "./kanban/parse";
+import { parseBoard, placeCards, type Card } from "./kanban/parse";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import { subscribeSnapshot } from "./snapshotBus";
 import { closeFindBar } from "./ui/findBar";
@@ -55,7 +56,13 @@ function render(): void {
   const key = JSON.stringify(model);
   if (key === renderedKey) return;
   renderedKey = key;
-  renderKanban(kanbanViewEl, model);
+  const [at, workspace] = [root, workspaceId];
+  const inTab = (action: typeof planCard) => (card: Card) => {
+    if (at === null || workspace === null) return;
+    closeKanban(); // the card's tab can be the tab under the board: then no tab switch closes it
+    void action(card, at, workspace);
+  };
+  renderKanban(kanbanViewEl, model, { onPlan: inTab(planCard), onRun: inTab(runCard), onShow: inTab(showCard) });
 }
 
 async function refresh(): Promise<void> {

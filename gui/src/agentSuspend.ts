@@ -27,6 +27,7 @@ export type SuspendedAgents = Record<string, SuspendedAgent>;
 /** One entry of `herdr agent list` (herdr `AgentInfo`, src/api/schema/agents.rs:210). */
 export interface CliAgent {
   pane_id: string;
+  tab_id?: string;
   agent?: string;
   agent_status: AgentStatus;
   cwd?: string;

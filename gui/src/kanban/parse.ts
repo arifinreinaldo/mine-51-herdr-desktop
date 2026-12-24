@@ -16,6 +16,8 @@ export interface Card {
   date: string | null;
   /** The reason of a blocked card. */
   blocked: string | null;
+  /** The Claude session of the plan file. Never in the card line. */
+  session: string | null;
   extra: string[];
 }
 
@@ -31,6 +33,7 @@ export interface PlanSummary {
   id: string;
   status: string | null;
   blocked: string | null;
+  session: string | null;
   steps_done: number;
   steps_total: number;
 }
@@ -52,6 +55,7 @@ function parseCard(line: string): Card | null {
     src: null,
     date: null,
     blocked: null,
+    session: null,
     extra: [],
   };
   // The last " — id:" starts the fields: a title may hold a dash of its own.
@@ -96,7 +100,8 @@ export function parseBoard(md: string): Board {
 
 /**
  * The columns the board shows. An agent reports through its plan file, and herdr reports a blocked tab; neither
- * edits `kanban.md`. So a card in Doing or Blocked shows where those two signals put it. The file does not change.
+ * edits `kanban.md`. So a card that is not in Done or Finished shows where those two signals put it. A Todo card
+ * with a written plan shows in Planned. The file does not change.
  */
 export function placeCards(board: Board, plans: readonly PlanSummary[], blockedTabs: ReadonlySet<string>): Record<Column, Card[]> {
   const byId = new Map(plans.map((p) => [p.id, p]));
@@ -107,7 +112,8 @@ export function placeCards(board: Board, plans: readonly PlanSummary[], blockedT
       const progress = plan && plan.steps_total > 0 ? { done: plan.steps_done, total: plan.steps_total } : card.progress;
       let to: Column = column;
       let blocked = card.blocked;
-      if (column === "doing" || column === "blocked") {
+      let planState = card.plan;
+      if (column !== "done" && column !== "finished") {
         const tabBlocked = card.tab !== null && blockedTabs.has(card.tab);
         if (tabBlocked || plan?.status === "blocked") {
           to = "blocked";
@@ -118,9 +124,12 @@ export function placeCards(board: Board, plans: readonly PlanSummary[], blockedT
         } else if (plan?.status === "running") {
           to = "doing";
           blocked = null;
+        } else if (column === "todo" && plan && plan.steps_total > 0 && (plan.status === "draft" || plan.status === "approved")) {
+          to = "planned";
+          planState = plan.status;
         }
       }
-      out[to].push({ ...card, progress, blocked });
+      out[to].push({ ...card, plan: planState, progress, blocked, session: plan?.session ?? null });
     }
   }
   return out;

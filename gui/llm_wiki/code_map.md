@@ -12,7 +12,7 @@
 | `src/colors.ts`, `src/render/`, `src/themes/`, `src/appLookups.ts`, `src-tauri/src/theme_import.rs` | canvas, colors, themes | [[render-themes]] |
 | `src/ui/sidebar.ts`, `tabs.ts`, `menus.ts`, `titlebar.ts`, `src/appSidebarPanel.ts`, `src/appTabStrip.ts`, `src/workspace/`, `src/notifications/`, `src-tauri/src/window_chrome.rs`, `notify.rs` | chrome, workspaces | [[workspace-ui]] |
 | `src/files/`, `src/ui/file*.ts`, `quickOpen.ts`, `viewerFind.ts`, `src/appFiles.ts`, `src-tauri/src/files.rs` | file tree, viewer | [[files]] |
-| `src/kanban/`, `src/ui/kanbanView.ts`, `src/appKanban.ts`, `src-tauri/src/kanban.rs` | kanban board | [[kanban]] |
+| `src/kanban/`, `src/ui/kanbanView.ts`, `src/appKanban.ts`, `src/kanbanPlan.ts`, `src-tauri/src/kanban.rs` | kanban board | [[kanban]] |
 | `src/git/`, `src/ui/sourceControl.ts`, `diffView.ts`, `src/appSourceControl.ts`, `src-tauri/src/git.rs` | Source Control | [[source-control]] |
 | `src/flutter/`, `src/appFlutterRun.ts`, `src/ui/runToolbar.ts`, `flavorPicker.ts`, `src/mirrorTools.ts`, `src/android/`, `src-tauri/src/flutter.rs`, `android.rs`, `mirror_tools*.rs` (incl. `mirror_tools_macos.rs`), `record*.rs` | run toolbar, scrcpy | [[flutter-android]] |
 | `src/dbInspector.ts`, `db-inspector.html`, `src-tauri/src/android_db.rs` | SQLite inspector | [[sqlite-inspector]] |

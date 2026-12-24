@@ -2,6 +2,11 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-23 — plan a kanban card
+
+- A click on a Todo card opens a tab with Claude and sends the card. New op `plan_card` of `herdr_cli`, new file `src/kanbanPlan.ts`. Pages: `areas/kanban.md`, `code_map.md`.
+- A Todo card with a written plan shows in Planned. A drag from Planned to Doing makes Claude do the plan (op `run_card`). A click on a Doing card shows its Claude or resumes it. Page: `areas/kanban.md`.
+
 ## 2026-12-22 — read-only kanban board
 
 - A button left of the tab strip opens the board of the workspace (`kanban/kanban.md` and `kanban/plans/`). New command `kanban_read`. Pages: `areas/kanban.md`, `map.md`, `code_map.md`.

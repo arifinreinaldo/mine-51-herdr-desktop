@@ -19,6 +19,8 @@ pub struct PlanSummary {
     pub status: Option<String>,
     /// The reason line of a blocked plan.
     pub blocked: Option<String>,
+    /// The Claude session that works on the card. Only a valid id: it can go on a command line.
+    pub session: Option<String>,
     pub steps_done: u32,
     pub steps_total: u32,
 }
@@ -72,6 +74,10 @@ fn parse_plan(id: &str, text: &str) -> PlanSummary {
             match key.trim() {
                 "status" => plan.status = value,
                 "blocked" => plan.blocked = value,
+                "session" => {
+                    plan.session = value
+                        .filter(|v| crate::usage::is_valid_session_id(v) && !v.starts_with('-'));
+                }
                 _ => {}
             }
         }
@@ -169,6 +175,15 @@ mod tests {
         assert_eq!(plan.status.as_deref(), Some("blocked"));
         assert_eq!(plan.blocked.as_deref(), Some("needs permission: cargo"));
         assert_eq!((plan.steps_done, plan.steps_total), (2, 3));
+    }
+
+    #[test]
+    fn plan_session_is_a_valid_id_or_none() {
+        let session = |v: &str| parse_plan("k1", &format!("---\nsession: {v}\n---\n")).session;
+        assert_eq!(session("9a361126-95f4").as_deref(), Some("9a361126-95f4"));
+        for bad in ["", "<claude session id>", "-x", "a b"] {
+            assert_eq!(session(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
