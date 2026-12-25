@@ -12,7 +12,7 @@ import { renderTabsNow, updateSeenDoneTabs } from "./appTabStrip";
 import { renderSidebarNow } from "./appSidebarPanel";
 import { warnAboutUsage } from "./appUsageWarning";
 import type { RawSnapshot, UsageEventPayload } from "./appTypes";
-import { handleDoneTransitions, handleSemanticNotification, pruneHighlightCards, toDetectionAgents, type RawSemanticNotification } from "./appDoneNotifications";
+import { autoOpenAgentList, handleDoneTransitions, handleSemanticNotification, pruneHighlightCards, toDetectionAgents, type RawSemanticNotification } from "./appDoneNotifications";
 import { showCopiedNotice } from "./copyNotice";
 import { flashFocusedTab } from "./notifications/bellFlash";
 import { refreshPaneChrome } from "./paneChrome/paneChrome";
@@ -97,6 +97,7 @@ export async function wireEvents(): Promise<void> {
     renderTabsNow();
     renderStatusBarNow();
     refreshAgentPopoverIfOpen();
+    autoOpenAgentList(); // cards that came while the window was in the background
   });
   // Terminal-parity spec P1 #13 "Bell and notifications".
   await listen<number>("terminal-bell", () => flashFocusedTab());

@@ -35,7 +35,9 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 - `shouldAlert` (line 146) decides if a transition alerts. A `done` alerts unless its tab is seen. A `blocked` alerts when `blockedAlerts` is on and its tab is not in front. The setting lives in [[settings]].
 - A card stays until `isHighlightCardStale` (line 152) is true: the pane is gone, the agent left the status of the card, or its tab is in front. `pruneHighlightCards` runs on each snapshot and on window focus (`src/appEvents.ts:35,96`). The dismiss button calls `onDismissHighlight` (`src/ui/statusbar.ts:432`). No timer removes a card.
 - `HighlightCardStack` (line 123) keeps one card per pane, `blocked` first, at most 3. The card label reads `NEEDS YOU` or `DONE`, with the age from `firedAt` (`src/ui/statusbar.ts:651`).
-- The 8 s timer in `handleDoneTransitions` closes only the auto-opened agent popover. A pinned list or a hovered card keeps it open.
+- `autoOpenAgentList` (`src/appDoneNotifications.ts`) opens the agent list once for each alert: for a new card, or on a later window focus. While another overlay is open, it does nothing and the alert waits. It does not change a list that the user opened or pinned.
+- Its 8 s timer closes only the auto-opened list. A pinned list or a hovered card keeps it open.
+- The list gives the focus back to the terminal only if it held the focus (`dispose` in `openAgentPopover`). Focus on the terminal closes an open diff.
 - `notify_agent_done` takes `needs_you: Option<bool>` (JS key `needsYou`). `toast_text` writes `■ ws · tab` and `needs you` for `blocked`, else `✓ ws · tab` and `finished`. A `blocked` toast uses `needs_you_toast_limiter` (`src-tauri/src/commands.rs:77`), apart from `toast_limiter`. The `needsYou` toast skips `doneToastDedup`. `SemanticNotification` `NeedsAttention` stays ignored.
 - The status bar lists `blocked` first (`COUNT_ORDER`, `src/ui/statusbar.ts:37`). The `blocked` item has the class `is-warning`, with white text (`src/style.css:939-946`). The blocked card has an own tint (`src/style.css:1461`).
 - `.ws-chip` is a 3 px by 14 px bar (`src/style.css:426`). No status glyph is a bar.

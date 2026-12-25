@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-24 — alerts do not interrupt
+
+- The auto-opened agent list does not replace a dialog and does not take the focus. Each alert opens the list once. An alert that no list showed opens it on a later window focus. Page: `areas/workspace-ui.md`.
+
 ## 2026-12-24 — steady usage figures, no forecast
 
 - `merge_limits` stops old or empty limits of another session. The status item shows the weekly figure. One warning at 85%. The 5-hour forecast is gone. The popover has limit tiles and one cost strip. Page: `areas/usage-statusline.md`.

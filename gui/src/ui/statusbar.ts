@@ -483,6 +483,7 @@ export function openAgentPopover(
 ): () => void {
   const popover = document.createElement("div");
   popover.className = "popover-layer agent-popover";
+  popover.tabIndex = -1; // a click on a blank part or a button keeps the focus inside, so the close can return it
   if (options.anchor) {
     const anchorRect = options.anchor.getBoundingClientRect();
     const rootRect = overlayRoot.getBoundingClientRect();
@@ -679,9 +680,13 @@ export function openAgentPopover(
   function dispose(): void {
     document.removeEventListener("keydown", onKeydown, true);
     document.removeEventListener("mousedown", onOutsideClick);
+    // Read first: `remove` blurs to body. A list that opened by itself never takes the focus of the commit box or a dialog.
+    // The status count that opened a list is rebuilt by a snapshot, so the focus of a user-opened list can be on body.
+    const active = document.activeElement;
+    const held = popover.contains(active) || (!options.autoOpened && (active === document.body || !!options.anchor?.contains(active)));
     popover.remove();
     notifyOverlayClosed(dispose);
-    focusKeyboardCapture(); // finding #3: popover close returns focus to the terminal
+    if (held) focusKeyboardCapture();
     callbacks.onClose?.();
   }
   // Finding #3 (escapableFromOutside)/#5 (onSupersededReopen): only a
@@ -710,7 +715,8 @@ export function refreshOpenAgentPopover(
 ): boolean {
   const popover = overlayRoot.querySelector<HTMLElement>(".agent-popover");
   if (!popover) return false;
-  if (popover.contains(document.activeElement)) return false;
+  const active = document.activeElement;
+  if (active !== popover && popover.contains(active)) return false; // focus on the list itself has no place to lose
   const refresh = agentPopoverRefreshers.get(popover);
   if (!refresh) return false;
   refresh(rows, options, callbacks);

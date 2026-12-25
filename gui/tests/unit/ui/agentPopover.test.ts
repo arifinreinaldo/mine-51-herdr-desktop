@@ -6,7 +6,8 @@
 // must be reported back via `onHighlightHoverChange`; and Up/Down must
 // move focus between rows (Enter-per-row already existed).
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { registerKeyboardCapture } from "../../../src/keyboard/focusCapture";
 import { closeActiveOverlay, openOverlay } from "../../../src/ui/overlay";
 import {
   formatAgentRowLine2,
@@ -698,5 +699,82 @@ describe("openAgentPopover: one-line rows and collapsed Idle (S5)", () => {
     expect(popover.style.bottom).toBe("104px");
     anchor.remove();
     overlayRoot.remove();
+  });
+});
+
+// The close returns focus to the terminal only if the list held it.
+describe("openAgentPopover: focus on close", () => {
+  let captureEl: HTMLTextAreaElement;
+  let otherEl: HTMLTextAreaElement; // the commit box, or a field of a dialog
+
+  beforeEach(() => {
+    closeActiveOverlay(); // a list left open by an earlier test must not be superseded mid-test
+    document.body.innerHTML = "";
+    captureEl = document.createElement("textarea");
+    otherEl = document.createElement("textarea");
+    document.body.append(captureEl, otherEl);
+    registerKeyboardCapture(captureEl);
+    setup();
+  });
+
+  function open(extra: { autoOpened?: boolean } = {}): () => void {
+    return openAgentPopover(
+      overlayRoot,
+      [row()],
+      { sortMode: "priority", highlightCards: [], highlightRowFor: () => undefined, ...extra },
+      { onFocusRow: vi.fn(), onToggleSort: vi.fn() },
+    );
+  }
+
+  it("an auto-opened list leaves focus in another field", () => {
+    const close = open({ autoOpened: true });
+    otherEl.focus();
+    close();
+    expect(document.activeElement).toBe(otherEl);
+  });
+
+  it("an auto-opened list does not take focus from body", () => {
+    const close = open({ autoOpened: true });
+    expect(document.activeElement).toBe(document.body);
+    close();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("an auto-opened list returns focus to the capture from a row and from its root", () => {
+    for (const selector of [".agent-row", ".agent-popover"]) {
+      const close = open({ autoOpened: true });
+      const target = overlayRoot.querySelector<HTMLElement>(selector)!;
+      target.focus();
+      expect(document.activeElement).toBe(target);
+      close();
+      expect(document.activeElement).toBe(captureEl);
+    }
+  });
+
+  it("a user-opened list returns focus to the capture from body", () => {
+    const close = open();
+    expect(document.activeElement).toBe(document.body);
+    close();
+    expect(document.activeElement).toBe(captureEl);
+  });
+
+  it("a user-opened list leaves focus in another field", () => {
+    const close = open();
+    otherEl.focus();
+    close();
+    expect(document.activeElement).toBe(otherEl);
+  });
+
+  it("refreshOpenAgentPopover refreshes while the popover root itself has focus", () => {
+    open();
+    overlayRoot.querySelector<HTMLElement>(".agent-popover")!.focus();
+    const refreshed = refreshOpenAgentPopover(
+      overlayRoot,
+      [row(), row({ pane_id: "p2" })],
+      { sortMode: "priority", highlightCards: [], highlightRowFor: () => undefined },
+      { onFocusRow: vi.fn(), onToggleSort: vi.fn() },
+    );
+    expect(refreshed).toBe(true);
+    expect(overlayRoot.querySelectorAll(".agent-row")).toHaveLength(2);
   });
 });

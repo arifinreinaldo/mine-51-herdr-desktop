@@ -10,8 +10,10 @@ import { tabLabel, workspaceLabel } from "./appLookups";
 import { appState, doneToastDedup, highlightCards, hoveredHighlightPaneIds, seenDoneTabs } from "./appState";
 import { isHighlightCardStale, shouldAlert, type AgentForDetection } from "./notifications/doneDetector";
 import { playCowbell } from "./notifications/cowbellSound";
+import { isOverlayOpen } from "./ui/overlay";
 
 let autoHideTimer: number | undefined;
+let pendingShow = false; // an alert that no list showed yet
 
 /** The tab in front of the user: the focused tab while the window has focus, else null. */
 function frontTabId(): string | null {
@@ -52,6 +54,29 @@ function agentDisplayInfo(paneId: string): { agentName: string; title: string } 
   };
 }
 
+/** Shows the agent list for an alert that no list showed yet: each alert opens the list once, so a closed list does not
+ * open again on the next window focus. It never replaces an open dialog, menu or popover (the card, the count and the
+ * sound stay, and a later window focus shows the list). It does not change a list that the user opened or pinned. */
+export function autoOpenAgentList(): void {
+  if (!pendingShow) return;
+  if (!appState.agentPopoverCloser) {
+    if (isOverlayOpen()) return; // still pending: the next window focus shows it
+    pendingShow = false;
+    if (highlightCards.list().length === 0) return;
+    openOrRefreshAgentPopover(true);
+  } else {
+    pendingShow = false;
+    if (!appState.agentPopoverAutoOpened) return;
+  }
+  window.clearTimeout(autoHideTimer); // one timer: a later transition restarts the 8s
+  autoHideTimer = window.setTimeout(() => {
+    // Cards stay until visited or dismissed; only the auto-opened popover hides. Pinned, or a card under the pointer, keeps it open.
+    if (appState.settings.agentListPinned) return;
+    const hovered = highlightCards.list().some((c) => hoveredHighlightPaneIds.has(c.transition.pane_id));
+    if (!hovered && appState.agentPopoverAutoOpened) appState.agentPopoverCloser?.();
+  }, 8100);
+}
+
 /** Done and blocked transitions from `doneDetector.diff`: sound and a card, then the auto-opened popover (window focused) or a desktop toast (unfocused). */
 export function handleDoneTransitions(all: AgentForDetection[]): void {
   // A done in a tab the user is already looking at (window focused, tab in
@@ -61,16 +86,10 @@ export function handleDoneTransitions(all: AgentForDetection[]): void {
   playCowbell();
   const now = Date.now();
   for (const t of transitions) highlightCards.push(t, now);
+  pendingShow = true;
 
   if (appState.windowFocused) {
-    openOrRefreshAgentPopover(true);
-    window.clearTimeout(autoHideTimer); // one timer: a later transition restarts the 8s
-    autoHideTimer = window.setTimeout(() => {
-      // Cards stay until visited or dismissed; only the auto-opened popover hides. Pinned, or a card under the pointer, keeps it open.
-      if (appState.settings.agentListPinned) return;
-      const hovered = highlightCards.list().some((c) => hoveredHighlightPaneIds.has(c.transition.pane_id));
-      if (!hovered && appState.agentPopoverAutoOpened) appState.agentPopoverCloser?.();
-    }, 8100);
+    autoOpenAgentList();
   } else {
     bounceDock();
     for (const t of transitions) {
