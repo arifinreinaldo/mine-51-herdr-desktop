@@ -16,6 +16,7 @@
 ## Edges
 - A new field needs a change in both `settings.rs` and `src/settings.ts`. Keep the names in camelCase on the wire.
 - `suspendedAgents` is `HashMap<String, serde_json::Value>` in Rust: one malformed record must not reset the file; the frontend checks each record.
-- `syncTabNameToClaude` (Rust `sync_tab_name_to_claude`) is `false` by default. The checked item `View ▸ Sync Tab Name to the Claude App` toggles it (`src/appMenuBar.ts`). See [[agent-suspend]].
-- `blockedAlerts` (Rust `blocked_alerts`, `#[serde(default = "default_true")]`) is `true` by default. The checked item `View ▸ Alert When an Agent Needs You` toggles it (`src/appMenuBar.ts:236-240`, `src/ui/menus.ts:232`). When it is off, a transition into `blocked` gives no sound, card or toast (`shouldAlert`, `src/notifications/doneDetector.ts:146`). See [[workspace-ui]].
+- `syncTabNameToClaude` (Rust `sync_tab_name_to_claude`) is `false` by default. The Settings dialog toggles it (`src/appMenuBar.ts`). See [[agent-suspend]].
+- `blockedAlerts` (Rust `blocked_alerts`, `#[serde(default = "default_true")]`) is `true` by default. The Settings dialog toggles it (`src/appMenuBar.ts:236-240`, `src/ui/menus.ts:232`). When it is off, a transition into `blocked` gives no sound, card or toast (`shouldAlert`, `src/notifications/doneDetector.ts:146`). See [[workspace-ui]].
 - Imported themes live in `<app data>/herdr-gui/themes/` (`src-tauri/src/theme_import.rs:123`).
+- `Cowbell ▸ Settings…` opens `src/ui/settingsModal.ts`. It calls the `MenuBarContext` handlers, so `src/appMenuBar.ts` owns each option. `Open herdr config…` opens herdr's `config.toml`.

@@ -31,4 +31,5 @@ One capture-phase router sends every key. It checks the shortcut table, then the
 - The modal Tab trap lives in `src/ui/modal.ts` (`trapTab`). Focus moves into `.modal` after `openOverlay`.
 - A text field keeps its Shift taps. Do not remove the `inTextField` guard (`src/keyboard/routing.ts:98`).
 - Tests: `tests/unit/keyboard/`, `tests/unit/keymap.test.ts`.
+- `view.kanban` is Alt+Shift+K on Windows (Ctrl+Shift+K is Clear) and Cmd+Shift+K on macOS. `agents.sessions` is Ctrl+Shift+S and Cmd+Shift+S.
 - Shortcut marker: [[shortcut-markers]] (fixed 400 ms window).

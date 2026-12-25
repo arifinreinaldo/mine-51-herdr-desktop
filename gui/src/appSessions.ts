@@ -125,7 +125,7 @@ function openCentre(focusFirstRow = false): void {
   }
 }
 
-function toggleCentre(focusFirstRow: boolean): void {
+export function toggleCentre(focusFirstRow: boolean): void {
   if (handle) handle.close();
   else openCentre(focusFirstRow);
 }

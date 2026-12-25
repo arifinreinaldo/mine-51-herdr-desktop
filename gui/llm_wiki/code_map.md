@@ -19,7 +19,7 @@
 | `src/deviceExplorer.ts`, `device-explorer.html`, `src/android/deviceFiles.ts`, `src-tauri/src/device_explorer.rs`, `src-tauri/capabilities/device-explorer.json` | device explorer | [[device-explorer]] |
 | `src/usage.ts`, `src/appUsageWarning.ts`, `src/ui/statusbar.ts`, `src/appStatusBar.ts`, `src-tauri/src/usage.rs`, `statusline.rs`, `src-tauri/resources/statusline/`, `src/usageHistory.ts`, `src/ui/usagePopover.ts`, `src-tauri/src/usage_history.rs` | usage bar | [[usage-statusline]] |
 | `src/agentSuspend.ts`, `src/appAgentSuspend.ts`, `src/appSessions.ts`, `src/ui/sessionsPopover.ts`, `src-tauri/src/agent_suspend.rs` | suspend, resume, Sessions centre, tab rename sync | [[agent-suspend]] |
-| `src/settings.ts`, `src/appState.ts`, `src-tauri/src/settings.rs` | settings | [[settings]] |
+| `src/settings.ts`, `src/appState.ts`, `src/ui/settingsModal.ts`, `src-tauri/src/settings.rs` | settings | [[settings]] |
 | `src/snapshotBus.ts` | snapshot fan-out | [[workspace-ui]] |
 | `package.json`, `vite.config.ts`, `vitest.config.ts`, `src-tauri/tauri*.conf.json`, `scripts/` | build, test | [[build-test]] |
 | `src-tauri/src/macos.rs`, `src/macShell.ts`, `src/nativeMenu.ts`, `src/wizard/usageSetup.ts` | macOS port (untracked) | [[macos-port]] |

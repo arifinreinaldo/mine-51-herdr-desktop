@@ -3,7 +3,7 @@
 ## Purpose
 Suspend ends the Claude Code process in one pane and frees its memory. The pane, tab and workspace stay.
 Claude and its MCP servers stop. Resume starts `claude --resume <id>` in the same pane. The conversation continues.
-The user starts both actions from the Sessions centre, the `Sessions` button in the status bar. No shortcut or menu item exists.
+The user starts both actions from the Sessions centre, the `Sessions` button in the status bar. `Agents ▸ Claude Sessions` (`agents.sessions`) also opens it.
 "Suspended" is GUI-local. herdr has no such status, and `AgentStatus` in `src/agents.ts` does not change.
 When the setting `syncTabNameToClaude` is on, a tab rename in Cowbell also types `/rename <name>` into the one idle Claude of the tab. The setting is off by default. See "Tab rename sync".
 

@@ -327,6 +327,9 @@ describe("macOS shortcut table", () => {
     expect(shown("herdr.showShortcuts")).toBe("⌘/");
     expect(shown("agents.jumpToNextNeedingAttention")).toBe("⌘J");
     expect(shown("view.sourceControl")).toBe("⇧⌘G");
+    expect(shown("view.kanban")).toBe("⇧⌘K");
+    expect(shown("agents.sessions")).toBe("⇧⌘S");
+    expect(shown("pane.clear")).toBe("⌘K");
   });
 
   it("leaves Move Tab unbound (drag reorders)", () => {

@@ -10,7 +10,7 @@
 // coincidence), so this test switches through three menus.
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { wireMenuBar, type MenuBarContext } from "../../../src/ui/menus";
+import { allMenus, wireMenuBar, type MenuBarContext } from "../../../src/ui/menus";
 import { DARK_MODERN_COLORS } from "../../../src/themes/dark-modern";
 import { closeActiveOverlay } from "../../../src/ui/overlay";
 
@@ -37,12 +37,14 @@ function fakeContext(): MenuBarContext {
     onClearPane: noop,
     onJumpToNextNeedingAttention: noop,
     onToggleAgentList: noop,
+    onToggleSessions: noop,
     agentSort: "priority",
     onSetAgentSort: noop,
     sidebarVisible: true,
     onToggleSidebar: noop,
     sourceControlOpen: false,
     onToggleSourceControl: noop,
+    onToggleKanban: noop,
     themes: [{ id: "dark-modern", label: "Dark Modern", kind: "dark", colors: DARK_MODERN_COLORS }],
     currentThemeId: "dark-modern",
     onSelectTheme: noop,
@@ -50,6 +52,7 @@ function fakeContext(): MenuBarContext {
     onZoomIn: noop,
     onZoomOut: noop,
     onZoomReset: noop,
+    fontSize: 14,
     desktopNotifications: true,
     onToggleDesktopNotifications: noop,
     syncTabNameToClaude: false,
@@ -57,6 +60,7 @@ function fakeContext(): MenuBarContext {
     blockedAlerts: true,
     onToggleBlockedAlerts: noop,
     onOpenSettings: noop,
+    onOpenHerdrConfig: noop,
     onOpenKeyboardShortcuts: noop,
     onReloadConfig: noop,
     onSetupWizard: noop,
@@ -127,6 +131,16 @@ describe("wireMenuBar: hover-switch (finding #11)", () => {
     tabTitle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(tabTitle.classList.contains("is-open")).toBe(false);
     expect(document.querySelector(".menu")).toBeNull();
+  });
+});
+
+describe("allMenus: the set-once options live in the Settings dialog", () => {
+  it("lists the kanban, sessions and settings items, and none of the moved toggles", () => {
+    const ids = allMenus(fakeContext()).flatMap((menu) => menu.items.map((item) => item.id));
+    expect(ids).toEqual(expect.arrayContaining(["view.kanban", "agents.sessions", "herdr.settings"]));
+    for (const moved of ["view.desktopNotifications", "view.blockedAlerts", "view.syncTabNameToClaude", "herdr.autostart"]) {
+      expect(ids).not.toContain(moved);
+    }
   });
 });
 

@@ -40,6 +40,7 @@ export interface MenuBarContext {
 
   onJumpToNextNeedingAttention(): void;
   onToggleAgentList(): void;
+  onToggleSessions(): void;
   agentSort: "priority" | "server_order";
   onSetAgentSort(mode: "priority" | "server_order"): void;
 
@@ -47,6 +48,7 @@ export interface MenuBarContext {
   onToggleSidebar(): void;
   sourceControlOpen: boolean;
   onToggleSourceControl(): void;
+  onToggleKanban(): void;
   themes: readonly ThemeDefinition[];
   currentThemeId: string;
   onSelectTheme(id: string): void;
@@ -54,6 +56,8 @@ export interface MenuBarContext {
   onZoomIn(): void;
   onZoomOut(): void;
   onZoomReset(): void;
+  /** In px, for the Settings dialog. */
+  readonly fontSize: number;
   desktopNotifications: boolean;
   onToggleDesktopNotifications(): void;
   syncTabNameToClaude: boolean;
@@ -62,6 +66,7 @@ export interface MenuBarContext {
   onToggleBlockedAlerts(): void;
 
   onOpenSettings(): void;
+  onOpenHerdrConfig(): void;
   onOpenKeyboardShortcuts(): void;
   onReloadConfig(): void;
   onSetupWizard(): void;
@@ -167,6 +172,12 @@ function agentsMenuItems(ctx: MenuBarContext): MenuItemSpec[] {
       onSelect: ctx.onToggleAgentList,
     },
     {
+      id: "agents.sessions",
+      label: "Claude Sessions",
+      shortcut: shortcutDisplay("agents.sessions"),
+      onSelect: ctx.onToggleSessions,
+    },
+    {
       id: "agents.sortPriority",
       label: "Sort: Priority",
       checked: ctx.agentSort === "priority",
@@ -222,30 +233,18 @@ function viewMenuItems(ctx: MenuBarContext): MenuItemSpec[] {
       onSelect: ctx.onZoomReset,
     },
     {
-      id: "view.desktopNotifications",
-      label: "Desktop Notifications",
-      checked: ctx.desktopNotifications,
-      separatorBefore: true,
-      onSelect: ctx.onToggleDesktopNotifications,
-    },
-    {
-      id: "view.blockedAlerts",
-      label: "Alert When an Agent Needs You",
-      checked: ctx.blockedAlerts,
-      onSelect: ctx.onToggleBlockedAlerts,
-    },
-    {
-      id: "view.syncTabNameToClaude",
-      label: "Sync Tab Name to the Claude App (types /rename into an idle Claude)",
-      checked: ctx.syncTabNameToClaude,
-      onSelect: ctx.onToggleSyncTabNameToClaude,
-    },
-    {
       id: "view.sourceControl",
       label: "Source Control",
       shortcut: shortcutDisplay("view.sourceControl"),
       checked: ctx.sourceControlOpen,
+      separatorBefore: true,
       onSelect: ctx.onToggleSourceControl,
+    },
+    {
+      id: "view.kanban",
+      label: "Kanban Board",
+      shortcut: shortcutDisplay("view.kanban"),
+      onSelect: ctx.onToggleKanban,
     },
   ];
 }
@@ -262,12 +261,6 @@ function herdrMenuItems(ctx: MenuBarContext): MenuItemSpec[] {
     { id: "herdr.reload", label: "Reload Config", onSelect: ctx.onReloadConfig },
     { id: "herdr.setup", label: "Setup…", separatorBefore: true, onSelect: ctx.onSetupWizard },
     { id: "herdr.stopServer", label: "Stop Server…", onSelect: ctx.onStopServer },
-    {
-      id: "herdr.autostart",
-      label: "Start at Login",
-      checked: ctx.autostartEnabled,
-      onSelect: ctx.onToggleAutostart,
-    },
   ];
   if (ctx.updateAvailable || ctx.latestReleaseNotesAvailable) {
     items.push({

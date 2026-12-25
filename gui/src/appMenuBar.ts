@@ -18,8 +18,10 @@ import {
 import { applySidebarVisibility } from "./appSidebarResize";
 import { applySourceControlVisibility } from "./appSourceControl";
 import { findInFileViewer } from "./appFiles";
+import { toggleKanban } from "./appKanban";
 import { triggerRunAction } from "./appFlutterRun";
 import { focusSidebarForKeyboard } from "./appSidebarPanel";
+import { toggleCentre } from "./appSessions";
 import { nextAttentionTarget } from "./agents";
 import { appState, persistSettings, seenDoneTabs, statusAge, tabMru } from "./appState";
 import { renameTab } from "./appAgentSuspend";
@@ -41,6 +43,7 @@ import { allMenus, wireMenuBar, type MenuBarContext } from "./ui/menus";
 import { closeActiveOverlay } from "./ui/overlay";
 import { openKeyboardShortcutsModal } from "./ui/shortcutsModal";
 import { openLicensesModal } from "./ui/licensesModal";
+import { openSettingsModal } from "./ui/settingsModal";
 import { openSetupWizard } from "./wizard/wizard";
 import { startTabInlineRename, type TabRow } from "./ui/tabs";
 import { resolveIndexForShortcut } from "./workspace/focusByIndex";
@@ -166,6 +169,7 @@ export const menuBarContext: MenuBarContext = {
       openOrRefreshAgentPopover(false);
     }
   },
+  onToggleSessions: () => toggleCentre(true),
   agentSort: appState.settings.agentSort,
   // Finding #15 "menu check marks update immediately on selection": each
   // setter below also updates `menuBarContext` itself, not just
@@ -197,6 +201,7 @@ export const menuBarContext: MenuBarContext = {
     applySourceControlVisibility();
     persistSettings();
   },
+  onToggleKanban: toggleKanban,
   themes: BUILT_IN_THEMES,
   currentThemeId: appState.settings.theme,
   onSelectTheme: (id: string) => {
@@ -221,6 +226,9 @@ export const menuBarContext: MenuBarContext = {
     appState.settings.fontSize = DEFAULT_FONT_SIZE_PX;
     persistSettings();
   },
+  get fontSize() {
+    return appState.settings.fontSize;
+  },
   desktopNotifications: appState.settings.desktopNotifications,
   onToggleDesktopNotifications: () => {
     appState.settings.desktopNotifications = !appState.settings.desktopNotifications;
@@ -239,7 +247,11 @@ export const menuBarContext: MenuBarContext = {
     menuBarContext.blockedAlerts = appState.settings.blockedAlerts;
     persistSettings();
   },
-  onOpenSettings: () => void invokeSafe("open_settings"),
+  onOpenSettings: () => {
+    refreshMenuBarContext(); // an imported theme is in the registry before the next snapshot
+    openSettingsModal(menuBarContext);
+  },
+  onOpenHerdrConfig: () => void invokeSafe("open_settings"),
   onSetupWizard: () => openSetupWizard(),
   onStopServer: () => {
     const agentCount = appState.snapshot?.agents.length ?? 0;
@@ -432,8 +444,10 @@ const SHORTCUT_HANDLERS: Readonly<Record<string, () => void>> = {
   "pane.focusDown": () => void api("pane.focus_direction", { direction: "down" }),
   "agents.jumpToNextNeedingAttention": () => menuBarContext.onJumpToNextNeedingAttention(),
   "agents.showList": () => menuBarContext.onToggleAgentList(),
+  "agents.sessions": () => menuBarContext.onToggleSessions(),
   "view.toggleSidebar": () => menuBarContext.onToggleSidebar(),
   "view.sourceControl": () => menuBarContext.onToggleSourceControl(),
+  "view.kanban": () => menuBarContext.onToggleKanban(),
   "view.zoomIn": () => menuBarContext.onZoomIn(),
   "view.zoomOut": () => menuBarContext.onZoomOut(),
   "view.zoomReset": () => menuBarContext.onZoomReset(),

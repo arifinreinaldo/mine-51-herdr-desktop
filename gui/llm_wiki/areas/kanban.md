@@ -48,7 +48,7 @@ A click on a Todo card opens a tab with Claude, which writes the plan of the car
 ## Show and hide
 - Press the button again or `Esc` to close. A tab press, a tab switch, the file viewer and the diff view close it.
 - A workspace switch keeps it open and shows the board of that workspace.
-- No shortcut.
+- `View ▸ Kanban Board` (`view.kanban`) toggles it. It does nothing while a dialog is open.
 
 ## Outside this repo
 The `kanban` skill and `bin/kanban-refresh` in `~/dotfiles/claude` create the board and write new ideas to `kanban/inbox.md`. Cowbell does not read `inbox.md` yet.

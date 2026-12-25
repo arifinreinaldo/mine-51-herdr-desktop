@@ -1738,6 +1738,21 @@ body.has-workspace-colors #tab-strip {
   margin-top: 10px;
 }
 
+/* Settings dialog: the rows reuse .modal-shortcut-row. */
+.settings-row {
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.settings-row > span {
+  flex: 1;
+}
+
+.settings-row input {
+  accent-color: var(--focusBorder);
+}
+
 /* Screenshot modal (docs/screenshot-design.md). */
 .modal--shot {
   width: auto;

@@ -102,6 +102,12 @@ export function closeKanban(): void {
   if (hadFocus || document.activeElement === kanbanBtn) focusKeyboardCapture();
 }
 
+export function toggleKanban(): void {
+  if (!kanbanViewEl.hidden) return closeKanban();
+  if (document.querySelector(".modal-backdrop, .wizard-backdrop")) return; // the board would take the focus from the dialog
+  openKanban();
+}
+
 function onSnapshot(snapshot: RawSnapshot): void {
   const focused = snapshot.workspaces.find((w) => w.focused);
   const nextId = focused?.workspace_id ?? null;
@@ -119,10 +125,7 @@ function onSnapshot(snapshot: RawSnapshot): void {
 }
 
 export function initKanban(): void {
-  kanbanBtn.addEventListener("click", () => {
-    if (kanbanViewEl.hidden) openKanban();
-    else closeKanban();
-  });
+  kanbanBtn.addEventListener("click", toggleKanban);
   kanbanViewEl.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();

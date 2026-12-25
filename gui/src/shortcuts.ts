@@ -175,6 +175,13 @@ const NAMED_SHORTCUTS: readonly ShortcutAction[] = [
     combo: combo(true, true, false, "KeyA"),
   },
   {
+    id: "agents.sessions",
+    menu: "Agents",
+    label: "Claude Sessions",
+    display: "Ctrl+Shift+S",
+    combo: combo(true, true, false, "KeyS"),
+  },
+  {
     id: "view.toggleSidebar",
     menu: "View",
     label: "Toggle Sidebar",
@@ -187,6 +194,14 @@ const NAMED_SHORTCUTS: readonly ShortcutAction[] = [
     label: "Source Control",
     display: "Ctrl+Shift+G",
     combo: combo(true, true, false, "KeyG"),
+  },
+  // Ctrl+Shift+K is Clear.
+  {
+    id: "view.kanban",
+    menu: "View",
+    label: "Kanban Board",
+    display: "Alt+Shift+K",
+    combo: combo(false, true, true, "KeyK"),
   },
   {
     id: "view.zoomIn",
@@ -481,8 +496,10 @@ const MAC_ENTRIES: Readonly<Record<string, MacEntry>> = {
   "pane.scrollToBottom": { combo: cmd("ArrowDown") },
   "agents.jumpToNextNeedingAttention": { combo: cmd("KeyJ") },
   "agents.showList": { combo: cmd("KeyA", { shift: true }) },
+  "agents.sessions": { combo: cmd("KeyS", { shift: true }) },
   "view.toggleSidebar": { combo: cmd("KeyB") },
   "view.sourceControl": { combo: cmd("KeyG", { shift: true }) },
+  "view.kanban": { combo: cmd("KeyK", { shift: true }) },
   "view.focusSidebar": { combo: cmd("KeyE", { shift: true }) },
   "view.zoomIn": { combo: cmd("Equal"), altCombos: [cmd("Equal", { shift: true })] }, // Cmd+= and Cmd++
   "view.zoomOut": { combo: cmd("Minus") },
