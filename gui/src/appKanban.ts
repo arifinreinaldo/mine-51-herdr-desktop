@@ -1,13 +1,14 @@
-// The kanban board of the focused workspace (it does not write the board). UI state lives here, in memory only.
+// The kanban board of the focused workspace (it does not write `kanban.md`). UI state lives here, in memory only.
 
-import { errorMessage } from "./appApi";
+import { errorMessage, showErrorNotice } from "./appApi";
+import type { CliAgent } from "./agentSuspend";
 import { closeDiff } from "./appSourceControl";
 import { diffViewEl, fileViewerEl, kanbanBadgeEl, kanbanBtn, kanbanViewEl, keyboardCapture, tabListEl } from "./appDom";
 import { hideFileViewer } from "./appFiles";
 import { appState } from "./appState";
 import type { RawSnapshot } from "./appTypes";
-import { planCard, runCard, showCard } from "./kanbanPlan";
-import { kanbanRead, type KanbanRead } from "./kanban/kanbanApi";
+import { listAgents, openCardClaude, planCard, runCard, showCard, waitingCardIds } from "./kanbanPlan";
+import { kanbanFinish, kanbanRead, type KanbanRead } from "./kanban/kanbanApi";
 import { parseBoard, placeCards, type Card } from "./kanban/parse";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import { subscribeSnapshot } from "./snapshotBus";
@@ -25,8 +26,20 @@ let loaded: Loaded = { kind: "loading" };
 let renderedKey = "";
 let reading = false; // a read is in flight: the poll waits
 
-function blockedTabs(): Set<string> {
-  return new Set((appState.snapshot?.agents ?? []).filter((a) => a.agent_status === "blocked").map((a) => a.tab_id));
+let agents: CliAgent[] = []; // `herdr agent list`: the snapshot has no session ids
+let agentsKey = "";
+
+/** Reads the session ids again when another agent starts to wait. Until then, and after a failed read, the tab name finds the card. */
+async function refreshAgents(): Promise<void> {
+  const waiting = (appState.snapshot?.agents ?? []).filter((a) => a.agent_status === "blocked");
+  const key = waiting.map((a) => `${a.pane_id}:${a.state_change_seq}`).join(" ");
+  if (loaded.kind !== "ok" || key === agentsKey) return;
+  agentsKey = key;
+  if (key === "") return;
+  const list = await listAgents().catch((): CliAgent[] => []);
+  if (key !== agentsKey) return; // a newer read runs
+  agents = list;
+  render();
 }
 
 function viewModel(): KanbanViewModel {
@@ -41,12 +54,13 @@ function viewModel(): KanbanViewModel {
     project,
     checked: board.checked,
     error: board.error,
-    columns: placeCards(board, loaded.data.plans, blockedTabs()),
+    columns: placeCards(board, loaded.data.plans, workspaceId === null ? new Set() : waitingCardIds(board, loaded.data.plans, workspaceId, agents)),
   };
 }
 
 /** Updates the badge, and the board while it shows. It rebuilds nothing when the model did not change. */
 function render(): void {
+  void refreshAgents(); // it renders again when the ids arrive
   const model = viewModel();
   const blocked = model.kind === "board" ? model.columns.blocked.length : 0;
   kanbanBadgeEl.textContent = String(blocked);
@@ -60,9 +74,20 @@ function render(): void {
   const inTab = (action: typeof planCard) => (card: Card) => {
     if (at === null || workspace === null) return;
     closeKanban(); // the card's tab can be the tab under the board: then no tab switch closes it
-    void action(card, at, workspace);
+    void action(card, at, workspace, loaded.kind === "ok" ? loaded.data.plans : []);
   };
-  renderKanban(kanbanViewEl, model, { onPlan: inTab(planCard), onRun: inTab(runCard), onShow: inTab(showCard) });
+  const onFinish = (card: Card) => {
+    if (at === null || card.id === null) return;
+    kanbanViewEl.focus(); // the next render drops the focused card
+    void kanbanFinish(at, card.id).then(refresh, (err: unknown) => showErrorNotice(`The card did not move to Finished: ${errorMessage(err)}`));
+  };
+  renderKanban(kanbanViewEl, model, {
+    onPlan: inTab(planCard),
+    onRun: inTab(runCard),
+    onShow: inTab(showCard),
+    onOpen: inTab(openCardClaude),
+    onFinish,
+  });
 }
 
 async function refresh(): Promise<void> {

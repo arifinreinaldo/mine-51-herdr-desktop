@@ -13,3 +13,8 @@ export interface KanbanRead {
 export function kanbanRead(root: string): Promise<KanbanRead> {
   return invoke<KanbanRead>("kanban_read", { root });
 }
+
+/** Moves a Done card to Finished in its plan file. `not_done`: the plan changed after the board was drawn. */
+export function kanbanFinish(root: string, id: string): Promise<void> {
+  return invoke("kanban_finish", { root, id });
+}

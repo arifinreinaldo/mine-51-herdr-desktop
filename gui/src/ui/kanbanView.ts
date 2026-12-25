@@ -27,30 +27,34 @@ function el(tag: string, className: string, text?: string): HTMLElement {
 }
 
 export interface KanbanActions {
-  /** A click on a Todo card, or on a Planned card with a draft plan. */
+  /** A click on a Todo card. */
   onPlan: (card: Card) => void;
   /** A Planned card was moved to Doing. */
   onRun: (card: Card) => void;
   /** A click on a Doing card. */
   onShow: (card: Card) => void;
+  /** A click on a draft, Blocked or Done card. It sends no prompt. */
+  onOpen: (card: Card) => void;
+  /** A Done card was moved to Finished. */
+  onFinish: (card: Card) => void;
 }
 
 const DRAG_START_PX = 5;
 
-/** Drag from Planned to Doing. Pointer capture, not HTML5 drag: see `tabs.ts`. */
-function wireRun(node: HTMLElement, card: Card, onRun: (card: Card) => void): void {
+/** Drag to the next column, or Shift+→. Pointer capture, not HTML5 drag: see `tabs.ts`. */
+function wireMove(node: HTMLElement, card: Card, to: Column, onMove: (card: Card) => void): void {
   let from: { x: number; y: number } | null = null;
   let dragged = false;
-  const doing = () => node.closest(".kanban__board")?.querySelector<HTMLElement>(".kanban__col--doing") ?? null;
+  const target = () => node.closest(".kanban__board")?.querySelector<HTMLElement>(`.kanban__col--${to}`) ?? null;
   const isOver = (event: PointerEvent): boolean => {
-    const r = doing()?.getBoundingClientRect();
+    const r = target()?.getBoundingClientRect();
     return !!r && event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom;
   };
   const reset = () => {
     from = null;
     node.style.transform = "";
     node.classList.remove("kanban-card--dragging");
-    doing()?.classList.remove("kanban__col--drop");
+    target()?.classList.remove("kanban__col--drop");
   };
   node.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
@@ -65,43 +69,58 @@ function wireRun(node: HTMLElement, card: Card, onRun: (card: Card) => void): vo
     dragged = true;
     node.classList.add("kanban-card--dragging");
     node.style.transform = `translate(${dx}px, ${dy}px)`;
-    doing()?.classList.toggle("kanban__col--drop", isOver(event));
+    target()?.classList.toggle("kanban__col--drop", isOver(event));
   });
   node.addEventListener("pointerup", (event) => {
     const drop = from !== null && dragged && isOver(event);
     reset();
-    if (drop) onRun(card);
+    if (drop) onMove(card);
   });
   node.addEventListener("pointercancel", reset);
-  // The click that follows a drag must not open the planning tab.
+  // The click that follows a drag must not open the card.
   node.addEventListener("click", (event) => dragged && event.stopImmediatePropagation(), true);
   node.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowRight" || !event.shiftKey || event.repeat) return;
     event.preventDefault();
-    onRun(card);
+    onMove(card);
   });
 }
 
-function cardEl(card: Card, column: Column, { onPlan, onRun, onShow }: KanbanActions): HTMLElement {
+interface CardUse {
+  run: (card: Card) => void;
+  hint: string;
+}
+
+/** The click of a card. An approved plan and a Finished card have none. */
+function clickOf(column: Column, isDraft: boolean, a: KanbanActions): CardUse | null {
+  if (column === "todo") return { run: a.onPlan, hint: "Click: go to the tab of this card. Without one, open a tab and start Claude to plan this card (uses tokens)" };
+  if (column === "doing") return { run: a.onShow, hint: "Click: go to the Claude of this card. If it is closed, resume it and continue the plan (uses tokens)" };
+  if (isDraft || column === "blocked" || column === "done") return { run: a.onOpen, hint: "Click: go to the Claude of this card. If it is closed, open its session again. No prompt is sent" };
+  return null;
+}
+
+/** The move of a card to the next column. */
+function moveOf(column: Column, a: KanbanActions): (CardUse & { to: Column }) | null {
+  if (column === "planned") return { to: "doing", run: a.onRun, hint: "Drag to Doing (or Shift+→): approve and run the plan (uses tokens)" };
+  if (column === "done") return { to: "finished", run: a.onFinish, hint: "Drag to Finished (or Shift+→): accept the work" };
+  return null;
+}
+
+function cardEl(card: Card, column: Column, actions: KanbanActions): HTMLElement {
   const isDraft = column === "planned" && card.plan === "draft"; // the user did not approve it yet
-  const canPlan = (column === "todo" || isDraft) && card.id !== null;
-  const canShow = column === "doing" && card.id !== null;
-  const node = el(canPlan || canShow ? "button" : "div", "kanban-card");
-  if (canPlan) {
-    node.setAttribute("type", "button");
-    if (column === "planned") wireRun(node, card, onRun); // before the click listener: it stops the click after a drag
-    node.title = isDraft ? "Click: go to the planning tab. Drag to Doing (or Shift+→): approve and run the plan" : "Plan this card with Claude in a new tab";
-    node.addEventListener("click", () => onPlan(card));
-  } else if (canShow) {
-    node.setAttribute("type", "button");
-    node.title = "Go to the Claude of this card. If it is closed, resume it";
-    node.addEventListener("click", () => onShow(card));
-  } else if (column === "planned" && card.id !== null) {
-    node.tabIndex = 0;
-    node.title = "Drag to Doing (or Shift+→) to run the plan";
-    wireRun(node, card, onRun);
+  const click = card.id === null ? null : clickOf(column, isDraft, actions);
+  const move = card.id === null ? null : moveOf(column, actions);
+  const node = el(click ? "button" : "div", "kanban-card");
+  if (click || move) node.title = [click?.hint, move?.hint].filter(Boolean).join(". ");
+  if (move) {
+    wireMove(node, card, move.to, move.run); // before the click listener: it stops the click after a drag
+    node.classList.add("kanban-card--movable");
+    if (!click) node.tabIndex = 0;
   }
-  if (column === "planned" && card.id !== null) node.classList.add("kanban-card--movable");
+  if (click) {
+    node.setAttribute("type", "button");
+    node.addEventListener("click", () => click.run(card));
+  }
   node.appendChild(el("span", "kanban-card__title", card.title));
   if (card.progress) {
     const bar = el("span", "kanban-card__bar");

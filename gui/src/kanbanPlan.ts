@@ -1,13 +1,15 @@
-// The tab of a kanban card. A click on a Todo card starts Claude there to write the plan (`plan_card` in
-// `agent_suspend.rs`). A move to Doing makes Claude do the plan (`run_card`), in the planning session if it is open.
-// A click on a Doing card shows its Claude, or resumes it.
+// The Claude of a kanban card. A click on a Todo card focuses its tab. Without a tab, it starts Claude to write the
+// plan (`plan_card` in `agent_suspend.rs`). A move to Doing makes Claude do the plan (`run_card`), in the planning
+// session if it is open. A click on a Doing card shows its Claude, or resumes it. A click on a draft, Blocked or Done
+// card never sends a prompt.
 
 import { invoke } from "@tauri-apps/api/core";
 import { api, errorMessage, showErrorNotice, showInfoNotice } from "./appApi";
 import { requireConnected } from "./appConnectionGuard";
 import { appState } from "./appState";
 import type { CliAgent } from "./agentSuspend";
-import type { Card } from "./kanban/parse";
+import type { RawAgent } from "./appTypes";
+import { COLUMNS, type Board, type Card, type PlanSummary } from "./kanban/parse";
 
 const SHELL_STARTUP_GRACE_MS = 800; // as in `wizard/stepProviders.ts`
 const BUSY_RETRIES = 10; // a slow shell profile reads as a running program
@@ -23,8 +25,15 @@ function tabLabel(title: string): string {
   return chars.length > LABEL_CHARS ? `${chars.slice(0, LABEL_CHARS - 1).join("")}…` : chars.join("");
 }
 
-type Mode = "plan" | "run" | "show";
-type CardOp = { op: "plan_card" } | { op: "run_card"; reuse: boolean; session_id: string | null };
+type Mode = "plan" | "run" | "show" | "open";
+type CardOp =
+  | { op: "plan_card" }
+  | { op: "run_card"; reuse: boolean; session_id: string | null }
+  | { op: "resume_claude"; session_id: string };
+
+const run = (session_id: string | null): CardOp => ({ op: "run_card", reuse: false, session_id });
+/** Opens the saved session. It sends no prompt. */
+const resume = (session_id: string): CardOp => ({ op: "resume_claude", session_id });
 
 const send = (op: CardOp, paneId: string, card: Card) => invoke("herdr_cli", { op: { ...op, pane_id: paneId, card_id: card.id, title: card.title } });
 
@@ -41,29 +50,66 @@ async function startClaude(op: CardOp, paneId: string, card: Card): Promise<void
   }
 }
 
-/** Starts Claude on the plan: the session of the plan file, or a new one that continues from the ticked steps. */
-async function startRun(paneId: string, card: Card): Promise<void> {
-  const op = { op: "run_card", reuse: false } as const;
+/** Starts Claude with the saved session of the card. Without one, or when it is gone, it starts `fresh`. `null`: no new Claude. */
+async function startSession(paneId: string, card: Card, saved: (id: string) => CardOp, fresh: CardOp | null): Promise<void> {
   if (card.session !== null) {
     try {
-      return await startClaude({ ...op, session_id: card.session }, paneId, card);
+      return await startClaude(saved(card.session), paneId, card);
     } catch (err) {
       // These two mean that a program is in the pane. Another error: the session is gone (deleted, another computer).
-      if (codeOf(err) === "agent_not_ready" || codeOf(err) === "agent_pane_busy") throw err;
+      if (fresh === null || codeOf(err) === "agent_not_ready" || codeOf(err) === "agent_pane_busy") throw err;
       showInfoNotice("Could not resume the session of this card. Starting a new Claude from the plan file…");
     }
   }
-  await startClaude({ ...op, session_id: null }, paneId, card);
+  if (fresh !== null) await startClaude(fresh, paneId, card);
 }
 
-/** The Claude that has the session of the card. It finds the tab also after a rename. The snapshot has no session ids. */
-async function agentOfSession(card: Card): Promise<CliAgent | undefined> {
-  if (card.session === null) return undefined;
-  const list = await invoke<{ agents: CliAgent[] }>("herdr_cli", { op: { op: "agent_list" } });
-  return list.agents.find((a) => a.agent_session?.value === card.session);
+/** `herdr agent list`: the snapshot has no session ids. */
+export async function listAgents(): Promise<CliAgent[]> {
+  return (await invoke<{ agents: CliAgent[] }>("herdr_cli", { op: { op: "agent_list" } })).agents;
 }
 
-async function openCard(card: Card, root: string, workspaceId: string, mode: Mode): Promise<void> {
+/**
+ * The tab of a card and the Claude in it. The session of the plan file decides, also after a tab rename. The tab name is
+ * the fallback, only in the workspace of the board. It skips a Claude that has the session of another card: two cards
+ * can have the same name.
+ */
+export function findCard(
+  card: Card,
+  workspaceId: string,
+  agents: readonly CliAgent[],
+  plans: readonly PlanSummary[],
+): { tabId?: string; claude?: Pick<RawAgent, "pane_id" | "agent_status"> } {
+  const bySession = card.session === null ? undefined : agents.find((a) => a.agent_session?.value === card.session);
+  if (bySession) return { tabId: bySession.tab_id, claude: bySession };
+  // ponytail: two cards with one name and no session share a tab. A card id in the herdr tab would split them.
+  const taken = new Set(plans.filter((p) => p.id !== card.id).map((p) => p.session));
+  const label = tabLabel(card.title);
+  for (const tab of appState.snapshot?.tabs ?? []) {
+    if (tab.workspace_id !== workspaceId || tab.label !== label) continue;
+    const claude = appState.snapshot?.agents.find((a) => a.tab_id === tab.tab_id && a.agent === "claude");
+    const session = agents.find((a) => a.pane_id === claude?.pane_id)?.agent_session?.value;
+    if (session !== undefined && taken.has(session)) continue;
+    return { tabId: tab.tab_id, claude };
+  }
+  return {};
+}
+
+/** The ids of the cards whose Claude waits for the user. */
+export function waitingCardIds(board: Board, plans: readonly PlanSummary[], workspaceId: string, agents: readonly CliAgent[]): Set<string> {
+  const ids = new Set<string>();
+  const panes = new Set((appState.snapshot?.agents ?? []).filter((a) => a.agent_status === "blocked").map((a) => a.pane_id));
+  if (panes.size === 0) return ids;
+  const sessions = new Map(plans.map((p) => [p.id, p.session]));
+  for (const card of COLUMNS.flatMap((c) => board.columns[c])) {
+    if (card.id === null) continue;
+    const { claude } = findCard({ ...card, session: sessions.get(card.id) ?? null }, workspaceId, agents, plans);
+    if (claude && panes.has(claude.pane_id)) ids.add(card.id);
+  }
+  return ids;
+}
+
+async function openCard(card: Card, root: string, workspaceId: string, plans: readonly PlanSummary[], mode: Mode): Promise<void> {
   if (!requireConnected()) return;
   if (card.id === null) return showErrorNotice("This card has no id, so it cannot have a plan");
   const key = `${workspaceId} ${card.id}`;
@@ -71,13 +117,14 @@ async function openCard(card: Card, root: string, workspaceId: string, mode: Mod
   starting.add(key);
   try {
     const label = tabLabel(card.title);
-    const bySession = await agentOfSession(card);
-    const tabId = bySession?.tab_id ?? appState.snapshot?.tabs.find((t) => t.workspace_id === workspaceId && t.label === label)?.tab_id;
-    const claude = bySession ?? appState.snapshot?.agents.find((a) => a.tab_id === tabId && a.agent === "claude");
+    const { tabId, claude } = findCard(card, workspaceId, await listAgents(), plans);
     if (tabId !== undefined) await api("tab.focus", { tab_id: tabId });
-    if (tabId !== undefined && (mode === "plan" || (mode === "show" && claude))) return;
+    if (tabId !== undefined && (mode === "plan" || (claude && mode !== "run"))) return;
+    if (mode === "open" && card.session === null) {
+      return showInfoNotice("The Claude of this card is closed and its plan file has no session to open again. Nothing was started.");
+    }
     // A card can be in Doing with no plan file: the user edited the board, and a Claude can work on it in another tab.
-    if (mode !== "plan" && card.progress === null) {
+    if ((mode === "run" || mode === "show") && card.progress === null) {
       return showErrorNotice("This card has no plan file, so Cowbell cannot find or start its Claude");
     }
     if (claude) {
@@ -94,29 +141,37 @@ async function openCard(card: Card, root: string, workspaceId: string, mode: Mod
       paneId = created.root_pane?.pane_id;
     }
     if (!paneId) return showErrorNotice("Could not find the pane of the card: Claude was not started");
-    showInfoNotice(`Starting Claude to ${mode === "plan" ? "plan" : "do"} "${label}"…`);
-    if (mode === "plan") await startClaude({ op: "plan_card" }, paneId, card);
-    else await startRun(paneId, card);
+    const reopens = mode === "open";
+    showInfoNotice(reopens ? `Opening the Claude of "${label}" again…` : `Starting Claude to ${mode === "plan" ? "plan" : "do"} "${label}"…`);
+    if (mode === "open") await startSession(paneId, card, resume, null);
+    else if (mode === "plan") await startClaude({ op: "plan_card" }, paneId, card);
+    else await startSession(paneId, card, run, run(null));
   } catch (err) {
+    const failed = mode === "plan" ? "Planning did not start" : mode === "open" ? "The Claude of this card did not open" : "The plan did not start";
     showErrorNotice(
-      codeOf(err) === "agent_not_ready"
-        ? mode === "plan"
+      codeOf(err) !== "agent_not_ready"
+        ? `${failed}: ${errorMessage(err)}`
+        : mode === "plan"
           ? "Claude waits for an answer in the tab and did not get the card. Answer it, close the tab, then click the card again."
-          : "Claude is not ready in the tab and did not get the card. Answer it there, then tell it to continue the plan."
-        : `${mode === "plan" ? "Planning" : "The plan"} did not start: ${errorMessage(err)}`,
+          : mode === "open"
+            ? "Claude is not ready in the tab. Answer it there."
+            : "Claude is not ready in the tab and did not get the card. Answer it there, then tell it to continue the plan.",
     );
   } finally {
     starting.delete(key);
   }
 }
 
-type CardAction = (card: Card, root: string, workspaceId: string) => Promise<void>;
+type CardAction = (card: Card, root: string, workspaceId: string, plans: readonly PlanSummary[]) => Promise<void>;
 
-/** Opens the planning tab of a card. A tab that is already open for the card gets the focus: no second Claude. */
-export const planCard: CardAction = (card, root, workspaceId) => openCard(card, root, workspaceId, "plan");
+/** Todo: focuses the tab of the card. Without one, it opens a tab and starts a Claude that writes the plan. It never resumes a session. */
+export const planCard: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "plan");
 
 /** Does the plan of a card. Claude sets `status: running` in the plan file, and that moves the card to Doing. */
-export const runCard: CardAction = (card, root, workspaceId) => openCard(card, root, workspaceId, "run");
+export const runCard: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "run");
 
 /** Shows the Claude that does the card, or resumes it when it is closed. It sends nothing to an open Claude. */
-export const showCard: CardAction = (card, root, workspaceId) => openCard(card, root, workspaceId, "show");
+export const showCard: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "show");
+
+/** Draft, Blocked and Done: shows the Claude, or opens its saved session. It never sends a prompt and never starts a new Claude. */
+export const openCardClaude: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "open");

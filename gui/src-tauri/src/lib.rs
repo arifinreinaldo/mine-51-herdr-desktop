@@ -177,6 +177,7 @@ pub fn run(start: Instant) {
             files::fs_search,
             files::fs_grep,
             kanban::kanban_read,
+            kanban::kanban_finish,
             theme_import::import_vscode_theme,
             theme_import::list_imported_themes,
             notify::notify_agent_done,

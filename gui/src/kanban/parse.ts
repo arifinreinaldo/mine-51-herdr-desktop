@@ -99,11 +99,11 @@ export function parseBoard(md: string): Board {
 }
 
 /**
- * The columns the board shows. An agent reports through its plan file, and herdr reports a blocked tab; neither
- * edits `kanban.md`. So a card that is not in Done or Finished shows where those two signals put it. A Todo card
- * with a written plan shows in Planned. The file does not change.
+ * The columns the board shows. An agent reports through its plan file, and herdr reports an agent that waits
+ * (blockedIds: card ids); neither edits `kanban.md`. So a card that is not in Done or Finished shows where those
+ * two signals put it. A Todo card with a written plan shows in Planned. The file does not change.
  */
-export function placeCards(board: Board, plans: readonly PlanSummary[], blockedTabs: ReadonlySet<string>): Record<Column, Card[]> {
+export function placeCards(board: Board, plans: readonly PlanSummary[], blockedIds: ReadonlySet<string>): Record<Column, Card[]> {
   const byId = new Map(plans.map((p) => [p.id, p]));
   const out = emptyColumns();
   for (const column of COLUMNS) {
@@ -113,11 +113,14 @@ export function placeCards(board: Board, plans: readonly PlanSummary[], blockedT
       let to: Column = column;
       let blocked = card.blocked;
       let planState = card.plan;
-      if (column !== "done" && column !== "finished") {
-        const tabBlocked = card.tab !== null && blockedTabs.has(card.tab);
-        if (tabBlocked || plan?.status === "blocked") {
+      if (plan?.status === "finished") {
+        to = "finished"; // the user accepted the work (`kanban_finish`)
+        blocked = null;
+      } else if (column !== "done" && column !== "finished") {
+        const waits = card.id !== null && blockedIds.has(card.id);
+        if (waits || plan?.status === "blocked") {
           to = "blocked";
-          blocked = plan?.blocked ?? blocked ?? (tabBlocked ? "the agent waits for you" : null);
+          blocked = plan?.blocked ?? blocked ?? (waits ? "the agent waits for you" : null);
         } else if (plan?.status === "done" && plan.steps_done === plan.steps_total) {
           to = "done";
           blocked = null;

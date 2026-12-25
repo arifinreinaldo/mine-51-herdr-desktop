@@ -80,7 +80,7 @@ describe("placeCards", () => {
   it("shows a card as blocked from the plan or from the herdr tab", () => {
     const byPlan = placeCards(doing, [plan({ status: "blocked", blocked: "needs permission" })], new Set());
     expect(byPlan.blocked[0].blocked).toBe("needs permission");
-    expect(placeCards(doing, [], new Set(["w1:t1"])).blocked).toHaveLength(1);
+    expect(placeCards(doing, [], new Set(["a"])).blocked).toHaveLength(1);
   });
 
   it("shows a card as done only when the plan is done and every step is ticked", () => {
@@ -111,6 +111,17 @@ describe("placeCards", () => {
       expect(placeCards(board, [plan({ status: "done", steps_done: 3 })], new Set()).done).toHaveLength(1);
     }
     expect(placeCards(planned, [plan({ status: "approved" })], new Set()).planned).toHaveLength(1);
+  });
+
+  it("shows a card with a finished plan in Finished from every column, also when its agent waits", () => {
+    for (const column of ["todo", "planned", "doing", "blocked", "done"] as const) {
+      const board = parseBoard(`## ${column}\n- [ ] A — id:a · blocked:why <!-- id:a -->\n`);
+      for (const waiting of [new Set<string>(), new Set(["a"])]) {
+        const out = placeCards(board, [plan({ status: "finished" })], waiting);
+        expect(out.finished).toMatchObject([{ id: "a", blocked: null }]);
+        expect(Object.values(out).flat()).toHaveLength(1);
+      }
+    }
   });
 
   it("never moves a card out of Done and Finished", () => {

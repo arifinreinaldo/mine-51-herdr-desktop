@@ -1,5 +1,7 @@
-//! Kanban board, read-only: `<root>/kanban/kanban.md` and the plan files under `<root>/kanban/plans/`.
+//! Kanban board: `<root>/kanban/kanban.md` and the plan files under `<root>/kanban/plans/`.
 //! Every path goes through `files::confine`. The card lines are parsed in `src/kanban/parse.ts`.
+//! The only write is `kanban_finish`: the status of one plan file. `kanban.md` is never written:
+//! `kanban-refresh` rewrites the whole file to change its header lines, so a write at the same moment can be lost.
 
 use crate::commands::ApiError;
 use crate::files::confine;
@@ -148,6 +150,71 @@ pub async fn kanban_read(root: String) -> Result<KanbanBoard, ApiError> {
         .map_err(|e| api_error("fs_failed", e.to_string()))?
 }
 
+/// `text` with the front matter `status: done` changed to `finished`. `None` when the status is not `done`.
+/// As in `parse_plan`, the last `status` line counts.
+fn finished_text(text: &str) -> Option<String> {
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next().filter(|l| l.trim_end() == "---")?;
+    let mut at = first.len();
+    let mut status = None;
+    for line in lines {
+        if line.trim_end() == "---" {
+            break;
+        }
+        if let Some((_, rest)) = line
+            .split_once(':')
+            .filter(|(key, _)| key.trim() == "status")
+        {
+            status = Some((at + line.len() - rest.trim_start().len(), rest.trim()));
+        }
+        at += line.len();
+    }
+    let (start, old) = status.filter(|(_, value)| *value == "done")?;
+    Some(format!(
+        "{}finished{}",
+        &text[..start],
+        &text[start + old.len()..]
+    ))
+}
+
+/// Moves a Done card to Finished: the user accepted the work. Only the status value in the plan file changes.
+// ponytail: an edit between the read and the rename is lost. A done plan has no writer; add a lock if one appears.
+fn finish_plan(root: &str, id: &str) -> Result<(), ApiError> {
+    if !crate::agent_suspend::valid_card_id(id) {
+        return Err(api_error("invalid_id", "Invalid card id"));
+    }
+    let rel = format!("kanban/plans/{id}.md");
+    let (text, _) = read_capped(root, &rel, MAX_PLAN_BYTES).map_err(|e| {
+        if e.code == "not_found" {
+            api_error("not_found", "The card has no plan file")
+        } else {
+            e
+        }
+    })?;
+    // `read_capped` replaces bytes that are not UTF-8. Such a text must not go back to the file.
+    if text.contains('\u{FFFD}') {
+        return Err(api_error("not_utf8", "The plan file is not UTF-8"));
+    }
+    let Some(next) = finished_text(&text) else {
+        return Err(api_error("not_done", "The plan is not done"));
+    };
+    let path = confine(root, &rel)?;
+    // The name does not end with `.md`, so `read_plans` skips it.
+    let tmp = path.with_extension(format!("md.tmp.{}", std::process::id()));
+    let written = std::fs::write(&tmp, next).and_then(|()| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map_err(|e| api_error("io_error", e.to_string()))
+}
+
+#[tauri::command]
+pub async fn kanban_finish(root: String, id: String) -> Result<(), ApiError> {
+    tokio::task::spawn_blocking(move || finish_plan(&root, &id))
+        .await
+        .map_err(|e| api_error("fs_failed", e.to_string()))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +291,47 @@ mod tests {
         std::os::unix::fs::symlink(&outside, root.join("kanban/kanban.md")).unwrap();
         let err = read_board(&root.to_string_lossy()).unwrap_err();
         assert_eq!(err.code, "outside_root");
+    }
+
+    #[test]
+    fn finish_changes_only_the_status_value() {
+        let before = "---\r\nid: k1\r\nstatus:  done \r\nsession: s-1\r\n---\r\n# Steps\r\n- [x] status: done\r\n";
+        let after = finished_text(before).unwrap();
+        assert_eq!(
+            after,
+            before.replacen("status:  done ", "status:  finished ", 1)
+        );
+        assert_eq!(parse_plan("k1", &after).status.as_deref(), Some("finished"));
+        for other in [
+            "---\nstatus: running\n---\n",
+            "---\nstatus: done\nstatus: running\n---\n",
+            "status: done\n",
+            "",
+        ] {
+            assert_eq!(finished_text(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn finish_writes_the_plan_file_only() {
+        let dir = temp_root("finish");
+        let plans = dir.join("kanban/plans");
+        std::fs::write(dir.join("kanban/kanban.md"), "## Todo\n").unwrap();
+        std::fs::write(plans.join("k1.md"), "---\nstatus: done\n---\n# Goal\n").unwrap();
+        std::fs::write(plans.join("k2.md"), b"---\nstatus: done\n---\n\xff").unwrap();
+        let root = dir.to_string_lossy();
+        finish_plan(&root, "k1").unwrap();
+        let read = |p: PathBuf| std::fs::read_to_string(p).unwrap();
+        assert_eq!(
+            read(plans.join("k1.md")),
+            "---\nstatus: finished\n---\n# Goal\n"
+        );
+        assert_eq!(read(dir.join("kanban/kanban.md")), "## Todo\n");
+        let code = |id: &str| finish_plan(&root, id).unwrap_err().code;
+        assert_eq!(code("k1"), "not_done");
+        assert_eq!(code("k2"), "not_utf8");
+        assert_eq!(code("k3"), "not_found");
+        assert_eq!(code("../kanban"), "invalid_id");
+        assert_eq!(std::fs::read_dir(&plans).unwrap().count(), 2); // no temporary file stays
     }
 }
