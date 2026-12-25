@@ -18,6 +18,23 @@ fn main_window(app: &AppHandle) -> Result<tauri::WebviewWindow, ApiError> {
     })
 }
 
+/// Shows `main` in front, also when it was hidden or minimized.
+pub fn show_main(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        // A close in full screen hides late: this show wins over it.
+        crate::macos::PENDING_HIDE.store(false, std::sync::atomic::Ordering::SeqCst);
+        // `hide_main` can hide the whole app, not only the window.
+        let _ = app.show();
+    }
+    let Ok(window) = main_window(app) else {
+        return;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 #[tauri::command]
 pub async fn window_minimize(app: AppHandle) -> Result<(), ApiError> {
     main_window(&app)?.minimize().map_err(|err| ApiError {

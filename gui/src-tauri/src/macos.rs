@@ -183,3 +183,63 @@ fn window_menu<R: tauri::Runtime>(
     window.append(&PredefinedMenuItem::fullscreen(app, None)?)?;
     Ok(window)
 }
+
+/// True while a close in full screen waits to hide. `show_main` clears it.
+#[cfg(target_os = "macos")]
+pub(crate) static PENDING_HIDE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Hides `main` for a close. The app and the agent alerts go on, and the Dock icon brings the window back.
+#[cfg(target_os = "macos")]
+pub fn hide_main(app: &tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+    // ponytail: a fixed wait, because tao sends no event when the window left full screen. Raise it if a black Space stays.
+    const LEAVE_FULLSCREEN: std::time::Duration = std::time::Duration::from_millis(1000);
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if !window.is_fullscreen().unwrap_or(false) {
+        hide_now(app, &window);
+        return;
+    }
+    PENDING_HIDE.store(true, Ordering::SeqCst);
+    let _ = window.set_fullscreen(false);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(LEAVE_FULLSCREEN).await;
+        if PENDING_HIDE.swap(false, Ordering::SeqCst) {
+            hide_now(&app, &window);
+        }
+    });
+}
+
+/// Hides the app, so that macOS sends the Dock bounce and the toast of an inactive app. While another window (a tool
+/// window) is visible, it hides only `main`.
+#[cfg(target_os = "macos")]
+fn hide_now(app: &tauri::AppHandle, main: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    let other_visible = app
+        .webview_windows()
+        .iter()
+        .any(|(label, w)| label != "main" && w.is_visible().unwrap_or(false));
+    if other_visible {
+        let _ = main.hide();
+    } else {
+        let _ = app.hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Agent alerts run in the page. WebKit stops a hidden page after some minutes without this key.
+    #[test]
+    fn a_hidden_window_keeps_its_page_running() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.macos.conf.json")).unwrap();
+        assert_eq!(
+            conf["app"]["windows"][0]["backgroundThrottling"],
+            "disabled"
+        );
+    }
+}

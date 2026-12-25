@@ -5,7 +5,7 @@
 // truth for both the menu labels and the key-capture layer).
 
 import { keyboardCaptureReturnTarget } from "../keyboard/focusCapture";
-import { shortcutDisplay } from "../shortcuts";
+import { IS_MAC, shortcutDisplay } from "../shortcuts";
 import type { ThemeDefinition } from "../themes/index";
 import { closeActiveOverlay, isOverlayOpen } from "./overlay";
 import { openMenu, type MenuItemSpec } from "./menu";
@@ -276,7 +276,7 @@ function herdrMenuItems(ctx: MenuBarContext): MenuItemSpec[] {
   }
   items.push({
     id: "herdr.detach",
-    label: "Detach (keep agents running)",
+    label: IS_MAC ? "Close Window (keep agents running)" : "Detach (keep agents running)",
     separatorBefore: true,
     onSelect: ctx.onDetach,
   });
