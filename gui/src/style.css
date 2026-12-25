@@ -3420,6 +3420,37 @@ body.db-inspector ::selection {
   background: var(--menu-selectionBackground, var(--tab-hoverBackground));
 }
 
+/* macOS entry motion. Menus and popovers only fade: their code measures them to place them. */
+.mac .modal-backdrop {
+  animation: mac-fade 160ms ease-out;
+}
+
+.mac .modal {
+  animation: mac-grow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.mac .menu,
+.mac .popover-layer {
+  animation: mac-fade 100ms ease-out;
+}
+
+/* On the panel, not on the cards: each board change rebuilds the cards. */
+.mac #kanban-view {
+  animation: mac-fade 140ms ease-out;
+}
+
+@keyframes mac-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes mac-grow {
+  from {
+    scale: 0.97;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
