@@ -8,6 +8,7 @@ use crate::files::confine;
 use crate::flutter::api_error;
 use serde::Serialize;
 use sha1::{Digest, Sha1};
+use std::io::Write;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -201,7 +202,13 @@ fn finish_plan(root: &str, id: &str) -> Result<(), ApiError> {
     let path = confine(root, &rel)?;
     // The name does not end with `.md`, so `read_plans` skips it.
     let tmp = path.with_extension(format!("md.tmp.{}", std::process::id()));
-    let written = std::fs::write(&tmp, next).and_then(|()| std::fs::rename(&tmp, &path));
+    // `create_new` does not follow a link that waits at this name: the write stays inside the root.
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(next.as_bytes()))
+        .and_then(|()| std::fs::rename(&tmp, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -310,6 +317,23 @@ mod tests {
         ] {
             assert_eq!(finished_text(other), None, "{other:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finish_does_not_write_through_a_link() {
+        let dir = temp_root("finish-link");
+        let outside = temp_root("finish-link-outside").join("target");
+        std::fs::write(&outside, "keep").unwrap();
+        let plan = dir.join("kanban/plans/k1.md");
+        std::fs::write(&plan, "---\nstatus: done\n---\n").unwrap();
+        let tmp = plan.with_extension(format!("md.tmp.{}", std::process::id()));
+        std::os::unix::fs::symlink(&outside, &tmp).unwrap();
+        let root = dir.to_string_lossy();
+        assert_eq!(finish_plan(&root, "k1").unwrap_err().code, "io_error");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+        finish_plan(&root, "k1").unwrap(); // the failed try removed the link
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
     }
 
     #[test]
