@@ -2,6 +2,18 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-25 — sidebar button and full width
+
+- A button in the tab strip shows and hides the sidebar. `#editor` has an explicit grid column: before, a hidden sidebar left the terminal 0 px wide. Page: `areas/workspace-ui.md`.
+
+## 2026-12-25 — macOS entry motion
+
+- Dialogs fade and grow in. Menus, popovers and the kanban board fade in. macOS only. File: `src/style.css`.
+
+## 2026-12-25 — Settings dialog
+
+- `Settings…` opens a dialog with the Cowbell options. Four checked menu items moved there. New shortcuts open the kanban board and the Sessions centre. Pages: `settings.md`, `areas/keyboard.md`.
+
 ## 2026-12-24 — alerts do not interrupt
 
 - The auto-opened agent list does not replace a dialog and does not take the focus. Each alert opens the list once. An alert that no list showed opens it on a later window focus. Page: `areas/workspace-ui.md`.
