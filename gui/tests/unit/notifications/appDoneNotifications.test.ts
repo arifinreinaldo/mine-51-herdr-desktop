@@ -153,4 +153,21 @@ describe("the auto-opened agent list", () => {
     notifications.autoOpenAgentList();
     expect(mocks.openOrRefreshAgentPopover.mock.calls).toEqual([[true]]);
   });
+
+  it("does not open for a blocked alert that the user's own list showed", () => {
+    overlay.openOverlay(vi.fn());
+    notifications.handleDoneTransitions([done()]);
+    overlay.closeActiveOverlay();
+    mocks.appState.agentPopoverCloser = mocks.closer; // the user opens the list
+    notifications.pruneHighlightCards(); // the next snapshot
+    mocks.closer();
+    highlightWaits();
+    notifications.autoOpenAgentList();
+    expect(mocks.openOrRefreshAgentPopover).not.toHaveBeenCalled();
+  });
 });
+
+/** Puts a card back: `pruneHighlightCards` drops the card of an agent that the empty mock snapshot does not have. */
+function highlightWaits(): void {
+  state.highlightCards.push(done(), Date.now());
+}

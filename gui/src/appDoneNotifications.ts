@@ -29,6 +29,7 @@ export function pruneHighlightCards(): void {
   for (const id of hoveredHighlightPaneIds) {
     if (!live.has(id)) hoveredHighlightPaneIds.delete(id); // a removed card fires no mouseleave
   }
+  if (appState.agentPopoverCloser) pendingShow = false; // an open list shows every card
 }
 
 export function toDetectionAgents(): AgentForDetection[] {
