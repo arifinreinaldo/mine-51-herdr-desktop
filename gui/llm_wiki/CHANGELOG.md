@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-25 — kanban cards open their Claude
+
+- Draft, Blocked and Done cards open their Claude without a prompt. A waiting Claude moves its card to Blocked, found by session or tab name. Done to Finished writes `status: finished` (new command `kanban_finish`). Page: `areas/kanban.md`.
+
 ## 2026-12-25 — sidebar button and full width
 
 - A button in the tab strip shows and hides the sidebar. `#editor` has an explicit grid column: before, a hidden sidebar left the terminal 0 px wide. Page: `areas/workspace-ui.md`.
