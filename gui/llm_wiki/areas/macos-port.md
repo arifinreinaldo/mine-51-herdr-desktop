@@ -19,7 +19,7 @@
 - A native menu action while `main` is hidden or minimized only shows the window (`src-tauri/src/lib.rs`).
 - Cmd+Q quits. It sends no `CloseRequested`. Record does not exist on macOS, so there is no file to finalize.
 - `backgroundThrottling: disabled` keeps the page and the agent alerts running. It needs macOS 14.
-- A hidden page counts as unfocused (`visibilitychange`, `src/appFocusReporting.ts`).
+- A hidden page counts as unfocused (`visibilitychange`, `src/appFocusReporting.ts`). When it shows again with the focus, the page sends its own `focus` event.
 - Tool windows stay open when `main` hides.
 
 ## Edges

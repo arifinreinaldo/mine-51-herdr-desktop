@@ -24,5 +24,8 @@ export function wireFocusReporting(): void {
   window.addEventListener("blur", reportBlur);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) reportBlur();
+    // A covered window or a sleeping display also hides the page. The window can keep the focus, and then no `focus`
+    // event follows. This one runs every focus listener.
+    else if (!appState.windowFocused && document.hasFocus()) window.dispatchEvent(new Event("focus"));
   });
 }

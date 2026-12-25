@@ -199,6 +199,10 @@ pub fn hide_main(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    // tao reports "not full screen" before the transition ends: a second close must not hide in the middle of it.
+    if PENDING_HIDE.load(Ordering::SeqCst) {
+        return;
+    }
     if !window.is_fullscreen().unwrap_or(false) {
         hide_now(app, &window);
         return;

@@ -37,6 +37,17 @@ describe("wireFocusReporting", () => {
     expect(mocks.invokeSafe).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [true, [["set_client_focus", { focused: false }], ["set_client_focus", { focused: true }]]],
+    [false, [["set_client_focus", { focused: false }]]],
+  ])("after a hidden page shows again, follows the real focus (%s)", (hasFocus, calls) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(hasFocus);
+    setHidden(true);
+    setHidden(false);
+    expect(mocks.appState.windowFocused).toBe(hasFocus);
+    expect(mocks.invokeSafe.mock.calls).toEqual(calls);
+  });
+
   it("reports nothing when the document becomes visible", () => {
     setHidden(false);
     expect(mocks.appState.windowFocused).toBe(true);
