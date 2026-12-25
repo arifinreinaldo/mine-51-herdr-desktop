@@ -562,6 +562,8 @@ button {
 /* ---------------------------------------------------------------------- */
 
 #editor {
+  /* Explicit: with the sidebar hidden, auto-placement puts the editor in the 0px first column. */
+  grid-column: 3;
   display: grid;
   /* Third row: the open-file tabs (#file-tabs), present only while a file is open. */
   grid-template-rows: 35px 1fr auto;

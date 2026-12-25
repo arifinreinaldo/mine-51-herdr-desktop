@@ -127,7 +127,7 @@ Rust error codes: `not_installed`, `invalid_argument`, `herdr_cli_failed`, `herd
 ## Tab rename sync
 - `renameTab` (`appAgentSuspend.ts:234`) is the one commit path of an inline tab rename.
   The tab strip (double-click, context menu) and F2 / `Tab ▸ Rename Tab…` call it. The workspace rename does not call it.
-- The setting `syncTabNameToClaude` is off by default. The checked item `View ▸ Sync Tab Name to the Claude App` turns it on (`src/appMenuBar.ts`).
+- The setting `syncTabNameToClaude` is off by default. The Settings dialog turns it on (`src/appMenuBar.ts`).
   The live check of the draft clear has not run (see "Not verified"). If the clear fails, the draft and `/rename` go to Claude as a paid prompt.
 - A rename from the herdr CLI, the TUI or another client types nothing. The GUI gets no `tab.renamed` event.
   A diff of two snapshots would misfire, and two Cowbell windows would type twice.

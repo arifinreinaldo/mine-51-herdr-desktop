@@ -9,7 +9,7 @@ A click on a Todo card opens a tab with Claude, which writes the plan of the car
 - `src/kanban/parse.ts` - pure: `parseBoard` (six columns, card fields) and `placeCards`. `src/kanban/kanbanApi.ts` - the `invoke` wrapper.
 - `src/ui/kanbanView.ts` - `renderKanban`. Card text is untrusted: `textContent` only.
 - `src/appKanban.ts` - `initKanban`, `closeKanban`, the 2 s poll, the Blocked badge.
-- `index.html` - `#kanban-btn` (first child of `#tab-strip`), `#kanban-view` (in `#terminal-wrap`).
+- `index.html` - `#kanban-btn` (in `#tab-strip`, after `#sidebar-toggle-btn`), `#kanban-view` (in `#terminal-wrap`).
 
 ## Data
 - `<root>/kanban/kanban.md`, one line per card. `<root>/kanban/plans/<id>.md`: front matter `status`, `blocked`, `session`, and `- [ ]` / `- [x]` lines under `# Steps`.
