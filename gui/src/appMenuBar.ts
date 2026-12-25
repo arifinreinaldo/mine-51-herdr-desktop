@@ -15,7 +15,7 @@ import {
   focusedWorkspaceTabs,
   neighbourWorkspaceId,
 } from "./appLookups";
-import { applySidebarVisibility } from "./appSidebarResize";
+import { applySidebarVisibility, wireSidebarToggle } from "./appSidebarResize";
 import { applySourceControlVisibility } from "./appSourceControl";
 import { findInFileViewer } from "./appFiles";
 import { toggleKanban } from "./appKanban";
@@ -536,5 +536,6 @@ export function wirePerfHudToggle(): void {
 
 export function wireMenuBarNow(): void {
   wireMenuBar(menuTitleEls, menuBarContext);
+  wireSidebarToggle(() => menuBarContext.onToggleSidebar());
   syncNativeMenu(allMenus(menuBarContext));
 }

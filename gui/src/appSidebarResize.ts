@@ -1,11 +1,13 @@
 // Sidebar sash drag-resize and Ctrl+Shift+B visibility toggle support
 // (finding #16 extraction from `main.ts`).
 
-import { mainEl, sidebarFooterEl, sidebarNewWorkspaceBtn, sidebarResizeHandleEl } from "./appDom";
+import { mainEl, sidebarFooterEl, sidebarNewWorkspaceBtn, sidebarResizeHandleEl, sidebarToggleBtn } from "./appDom";
 import { requireConnected } from "./appConnectionGuard";
 import { appState, persistSettings } from "./appState";
 import { setResizeHeld } from "./appTerminalInput";
 import { newWorkspaceFlow } from "./appWorkspaceFlows";
+import { focusKeyboardCapture } from "./keyboard/focusCapture";
+import { shortcutDisplay } from "./shortcuts";
 
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 400;
@@ -17,6 +19,21 @@ export function applySidebarWidth(width: number): void {
 
 export function applySidebarVisibility(): void {
   mainEl.classList.toggle("sidebar-hidden", !appState.settings.sidebarVisible);
+  sidebarToggleBtn.setAttribute("aria-pressed", String(appState.settings.sidebarVisible));
+}
+
+/** The tab strip button. `toggle` is the action of the menu and the shortcut. */
+export function wireSidebarToggle(toggle: () => void): void {
+  sidebarToggleBtn.title = `Toggle Sidebar (${shortcutDisplay("view.toggleSidebar")})`;
+  // The click must not move the focus, as with the shortcut: focus on the terminal closes an open diff or file.
+  sidebarToggleBtn.addEventListener("mousedown", (event) => event.preventDefault());
+  sidebarToggleBtn.addEventListener("click", () => {
+    toggle();
+    // Typing goes to the terminal when the focus has no visible place: body, this button, or the hidden sidebar.
+    const active = document.activeElement;
+    const inHiddenSidebar = !appState.settings.sidebarVisible && !!active?.closest("#sidebar");
+    if (active === document.body || active === sidebarToggleBtn || inHiddenSidebar) focusKeyboardCapture();
+  });
 }
 
 export function wireSidebarResize(): void {

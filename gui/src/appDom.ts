@@ -22,6 +22,7 @@ export const fileViewerEl = document.getElementById("file-viewer") as HTMLDivEle
 export const kanbanViewEl = document.getElementById("kanban-view") as HTMLDivElement;
 export const kanbanBtn = document.getElementById("kanban-btn") as HTMLButtonElement;
 export const kanbanBadgeEl = document.getElementById("kanban-badge") as HTMLSpanElement;
+export const sidebarToggleBtn = document.getElementById("sidebar-toggle-btn") as HTMLButtonElement;
 export const fileTabsEl = document.getElementById("file-tabs") as HTMLDivElement;
 export const tabListEl = document.getElementById("tab-list") as HTMLDivElement;
 export const tabPlusEl = document.getElementById("tab-plus") as HTMLButtonElement;

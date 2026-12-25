@@ -43,4 +43,5 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 - `.ws-chip` is a 3 px by 14 px bar (`src/style.css:426`). No status glyph is a bar.
 - `DEFAULT_WORKSPACE_PALETTE` has 7 entries (`src/themes/tokens.ts:148`). `WORKSPACE_PALETTE_SIZE` derives from it (`src/workspace/colors.ts:13`). Dark Modern repeats the 7 values as `herdr.workspace.1..7`. A saved index past the end counts as unassigned.
 - `Ctrl+Shift+J` (`agents.jumpToNextNeedingAttention`) calls `nextAttentionTarget` (`src/agents.ts:52`). It cycles `blocked` agents, then unseen `done` agents, each oldest first. The handler is `onJumpToNextNeedingAttention` (`src/appMenuBar.ts:144`).
+- `#sidebar-toggle-btn` (first child of `#tab-strip`) runs `onToggleSidebar`. `applySidebarVisibility` (`src/appSidebarResize.ts`) sets its `aria-pressed`, so the menu, the shortcut and Source Control keep it in step.
 - Tests: `tests/unit/workspace/`, `tests/unit/notifications/`, `tests/unit/ui/`.
