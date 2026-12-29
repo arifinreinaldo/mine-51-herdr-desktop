@@ -88,11 +88,7 @@ pub fn run(start: Instant) {
         // window instead of failing to create its own webview
         // (`0x800700AA`, the profile is already in use) and then exits.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            window_chrome::show_main(app);
         }))
         .plugin(prevent_default_plugin)
         .plugin(tauri_plugin_dialog::init())
@@ -230,7 +226,16 @@ pub fn run(start: Instant) {
             {
                 use tauri::Emitter;
                 app.on_menu_event(|app, event| {
-                    let _ = app.emit("native-menu", event.id().0.clone());
+                    // Cmd+W must not close a tab that the user cannot see: the
+                    // first menu action only brings a hidden window back.
+                    let hidden = app
+                        .get_webview_window("main")
+                        .is_some_and(|w| matches!(w.is_visible(), Ok(false)));
+                    if hidden {
+                        window_chrome::show_main(app);
+                    } else {
+                        let _ = app.emit("native-menu", event.id().0.clone());
+                    }
                 });
             }
             Ok(())
@@ -245,6 +250,21 @@ pub fn run(start: Instant) {
     // instead of relying on an implicit end-of-function drop.
     let mut log_guard = Some(log_guard);
     app.run(move |app_handle, event| match event {
+        // macOS: a closed window is not a closed app. The red button and
+        // `window_close` hide `main`. Cmd+Q sends no `CloseRequested`.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == "main" => {
+            api.prevent_close();
+            macos::hide_main(app_handle);
+        }
+        // A Dock click. An open tool window counts as visible for macOS, so
+        // the flag of this event says nothing about `main`.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => window_chrome::show_main(app_handle),
         // Closing `main` ends the app. With a mirror tools window open, Tauri
         // would keep the process alive with only that window. scrcpy is
         // detached and keeps running.

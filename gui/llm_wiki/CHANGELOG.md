@@ -53,6 +53,10 @@
 
 - A `resize` during the handshake failed, and herdr kept the hello size. Cowbell now sends a changed size again after the connect. The log shows the hello size and each size from the page. Page: `protocol.md`.
 
+## 2026-12-25 — macOS window close hides the window
+
+- The red button hides the app, or only `main` while a tool window is open. The Dock icon shows it again, and the alerts go on. A hidden page counts as unfocused. Page: `areas/macos-port.md`.
+
 ## 2026-12-25 — kanban cards open their Claude
 
 - Draft, Blocked and Done cards open their Claude without a prompt. A waiting Claude moves its card to Blocked, found by session or tab name. Done to Finished writes `status: finished` (new command `kanban_finish`). Page: `areas/kanban.md`.

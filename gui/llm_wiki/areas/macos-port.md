@@ -12,6 +12,16 @@
 - `src-tauri/tauri.macos.conf.json:12,15-16` - native decorations, Overlay title bar, hidden title.
 - Build command: `npx tauri build --bundles app`. Output: `gui/target/release/bundle/macos/Cowbell.app`. See [[build-test]].
 
+## Window close
+- The red button and `window_close` call `hide_main` (`src-tauri/src/macos.rs`). It hides the app. While another webview window is visible, it hides only `main`.
+- In full screen, the window leaves full screen first and hides 1 s later. A `show_main` call in that second cancels the hide (`PENDING_HIDE`).
+- A Dock click (`RunEvent::Reopen`) or a second start calls `show_main` (`src-tauri/src/window_chrome.rs`). On macOS it shows the app first.
+- A native menu action while `main` is hidden or minimized only shows the window (`src-tauri/src/lib.rs`).
+- Cmd+Q quits. It sends no `CloseRequested`. Record does not exist on macOS, so there is no file to finalize.
+- `backgroundThrottling: disabled` keeps the page and the agent alerts running. It needs macOS 14.
+- A hidden page counts as unfocused (`visibilitychange`, `src/appFocusReporting.ts`). When it shows again with the focus, the page sends its own `focus` event.
+- Tool windows stay open when `main` hides.
+
 ## Edges
 - Unit tests always run the Windows shortcut table (`src/shortcuts.ts:493-494`).
 - Several Rust modules have Windows-only parts (`src-tauri/src/lib.rs:19-24`). Check `#[cfg]` gates before you add a macOS path.
