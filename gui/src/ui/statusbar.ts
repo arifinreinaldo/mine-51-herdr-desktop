@@ -63,7 +63,11 @@ export function renderAgentCounts(
     item.tabIndex = 0;
     item.appendChild(createStatusDot(key));
     const label = document.createElement("span");
-    label.textContent = `${n} ${key}`;
+    const word = document.createElement("span");
+    word.className = "status-word"; // a narrow window hides it
+    word.textContent = ` ${key}`;
+    label.append(String(n), word);
+    item.title = `${n} ${key}`;
     item.appendChild(label);
     item.addEventListener("click", () => onClickGroup(key));
     item.addEventListener("keydown", (event) => {
@@ -92,6 +96,8 @@ export function renderConnectionStatus(el: HTMLElement, status: string): void {
   el.appendChild(icon);
   const label = document.createElement("span");
   label.textContent = status === "connected" ? "herdr connected" : "reconnecting…";
+  label.className = "status-word";
+  el.title = label.textContent;
   el.appendChild(label);
 }
 
@@ -283,7 +289,10 @@ export function renderUsageStatusItem(
 
   if (usage.seven_day) {
     const weekly = usage.seven_day.resets_at < now ? "7d — reset" : `7d ${formatPct(usage.seven_day.used_pct)}%`;
-    el.append(` · ${weekly}`);
+    const week = document.createElement("span");
+    week.className = "usage-weekly";
+    week.textContent = `· ${weekly}`;
+    el.appendChild(week);
   }
 
   const ctxPct = focusedSession?.context.used_pct ?? null;

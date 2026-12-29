@@ -17,7 +17,7 @@
         "title": "Cowbell",
         "width": 1100,
         "height": 720,
-        "minWidth": 640,
+        "minWidth": 480,
         "minHeight": 400,
         "visible": false,
         "decorations": false,

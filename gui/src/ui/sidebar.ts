@@ -234,6 +234,7 @@ function renderRow(
   const name = document.createElement("span");
   name.className = "ws-name";
   name.textContent = workspace.label;
+  name.dataset.initial = [...workspace.label.trim()][0]?.toUpperCase() ?? ""; // for the 52px rail
   nameRow.appendChild(name);
   if (workspace.hasClaude) nameRow.appendChild(createClaudeMark());
   row.appendChild(nameRow);

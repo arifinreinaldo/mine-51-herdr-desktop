@@ -22,7 +22,7 @@ export interface CellBox {
 }
 
 /** The union of `inner_rect` and `scrollbar_rect`: the pane without borders. */
-function contentBox(pane: LayoutPane): CellBox {
+export function contentBox(pane: LayoutPane): CellBox {
   const i = pane.inner_rect;
   const box: CellBox = { left: i.x, top: i.y, right: i.x + i.width, bottom: i.y + i.height };
   const s = pane.scrollbar_rect;

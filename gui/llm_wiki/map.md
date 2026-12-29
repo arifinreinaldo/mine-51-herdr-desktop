@@ -15,6 +15,7 @@
 | Sidebar, tabs, workspaces, menu bar, title bar | [[workspace-ui]] |
 | File tree, file viewer, Find File, big-file paging | [[files]] |
 | Kanban board button, columns, cards, Blocked badge | [[kanban]] |
+| Chat view of a Claude pane: transcript, messages, images, focus | [[chat]] |
 | Source Control panel, diff view, stage and commit | [[source-control]] |
 | Flutter run toolbar, scrcpy mirror, APK install status from scrcpy's log, screenshot, record | [[flutter-android]] |
 | SQLite inspector on an Android device | [[sqlite-inspector]] |

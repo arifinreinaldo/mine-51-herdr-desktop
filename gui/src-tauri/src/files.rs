@@ -158,7 +158,10 @@ fn list_dir(root: &str, rel: &str) -> Result<Vec<DirEntry>, ApiError> {
 }
 
 /// The confined path and the metadata of a regular file.
-fn regular_file(root: &str, rel: &str) -> Result<(PathBuf, std::fs::Metadata), ApiError> {
+pub(crate) fn regular_file(
+    root: &str,
+    rel: &str,
+) -> Result<(PathBuf, std::fs::Metadata), ApiError> {
     let path = confine(root, rel)?;
     let meta = std::fs::metadata(&path).map_err(io_error)?;
     // A FIFO open blocks on Unix; a folder or a submodule is not a file.

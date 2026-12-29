@@ -49,6 +49,7 @@ export interface MenuBarContext {
   sourceControlOpen: boolean;
   onToggleSourceControl(): void;
   onToggleKanban(): void;
+  onToggleChat(): void;
   themes: readonly ThemeDefinition[];
   currentThemeId: string;
   onSelectTheme(id: string): void;
@@ -245,6 +246,12 @@ function viewMenuItems(ctx: MenuBarContext): MenuItemSpec[] {
       label: "Kanban Board",
       shortcut: shortcutDisplay("view.kanban"),
       onSelect: ctx.onToggleKanban,
+    },
+    {
+      id: "view.chat",
+      label: "Chat",
+      shortcut: shortcutDisplay("view.chat"),
+      onSelect: ctx.onToggleChat,
     },
   ];
 }

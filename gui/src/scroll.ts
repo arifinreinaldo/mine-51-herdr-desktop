@@ -8,7 +8,7 @@
 // server-side PgUp/PgDn behavior).
 
 import { api, invokeSafe } from "./appApi";
-import { focusedPaneId } from "./appLookups";
+import { focusedPaneId, focusedPaneShowsChat } from "./appLookups";
 
 export interface ScrollMetricsLike {
   offset_from_bottom: number;
@@ -31,7 +31,7 @@ export function pageScrollOffset(
 
 async function focusedPaneScrollMetrics(): Promise<{ paneId: string; scroll: ScrollMetricsLike } | null> {
   const paneId = focusedPaneId();
-  if (!paneId) return null;
+  if (!paneId || focusedPaneShowsChat()) return null;
   const scroll = await invokeSafe<ScrollMetricsLike | null>("pane_scroll_info", { paneId });
   if (!scroll) return null;
   return { paneId, scroll };
@@ -51,7 +51,7 @@ export async function scrollFocusedPaneByPage(direction: "up" | "down"): Promise
  * always the live bottom), so it skips the round trip `"top"` needs. */
 export async function scrollFocusedPaneToEdge(edge: "top" | "bottom"): Promise<void> {
   const paneId = focusedPaneId();
-  if (!paneId) return;
+  if (!paneId || focusedPaneShowsChat()) return;
   if (edge === "bottom") {
     void api("pane.scroll", { pane_id: paneId, offset_from_bottom: 0 });
     return;

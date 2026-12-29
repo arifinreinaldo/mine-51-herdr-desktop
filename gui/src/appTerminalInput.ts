@@ -11,7 +11,7 @@ import { invokeSafe } from "./appApi";
 import { refreshPaneChrome } from "./paneChrome/paneChrome";
 import { clearSelectionOnInput } from "./appTerminalMouse";
 import { keyboardCapture, terminalWrapEl } from "./appDom";
-import { targetPaneId } from "./appLookups";
+import { focusedPaneShowsChat, targetPaneId } from "./appLookups";
 import { appState } from "./appState";
 import { applyDecodedFrame } from "./grid";
 import { decodeSurfaceFrame } from "./decoder";
@@ -21,7 +21,7 @@ import { focusKeyboardCapture, registerKeyboardCapture } from "./keyboard/focusC
 export function sendTextCommit(text: string): void {
   if (!text) return;
   const paneId = targetPaneId();
-  if (!paneId) return;
+  if (!paneId || focusedPaneShowsChat()) return;
   clearSelectionOnInput(); // P0 #1: "... until the next click or input"
   void invokeSafe("send_input", { paneId, events: [{ TextCommit: text }] });
 }
@@ -29,7 +29,7 @@ export function sendTextCommit(text: string): void {
 export function sendPaste(text: string): void {
   if (!text) return;
   const paneId = targetPaneId();
-  if (!paneId) return;
+  if (!paneId || focusedPaneShowsChat()) return;
   clearSelectionOnInput();
   void invokeSafe("send_input", { paneId, events: [{ Paste: text }] });
 }
@@ -52,7 +52,7 @@ export function keyEvent(code: unknown, modifiers: number): unknown {
 
 export function sendKeyEvent(mapped: { code: unknown; modifiers: number }): void {
   const paneId = targetPaneId();
-  if (!paneId) return;
+  if (!paneId || focusedPaneShowsChat()) return;
   clearSelectionOnInput();
   void invokeSafe("send_input", { paneId, events: [keyEvent(mapped.code, mapped.modifiers)] });
 }

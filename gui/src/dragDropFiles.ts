@@ -7,7 +7,7 @@
 // dropped on its own window (`mirror_tools::follow_scrcpy_log` shows that).
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, invokeSafe } from "./appApi";
+import { api, invokeSafe, showInfoNotice } from "./appApi";
 import { canvas } from "./appDom";
 import { appState } from "./appState";
 import { pixelToCell } from "./mouse/geometry";
@@ -40,6 +40,10 @@ async function onDrop(paths: string[], position: { x: number; y: number }): Prom
   const cell = pixelToCell(position.x / dpr, position.y / dpr, rect.left, rect.top, dpr, cellWidthPx, cellHeightPx);
   const hit = await invokeSafe<PaneMouseHitLike | null>("pane_mouse_hit", { col: cell.col, row: cell.row });
   if (!hit) return;
+  if (appState.chatPanes.has(hit.pane_id)) {
+    showInfoNotice("Open Terminal to drop files into Claude.");
+    return;
+  }
   void api("pane.focus", { pane_id: hit.pane_id });
   void invokeSafe("send_input", { paneId: hit.pane_id, events: [{ Paste: pathsToPasteText(paths) }] });
 }

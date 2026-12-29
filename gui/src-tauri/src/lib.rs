@@ -38,6 +38,7 @@ pub mod socket;
 pub mod statusline;
 pub mod surface_encode;
 pub mod theme_import;
+pub mod transcript;
 pub mod usage;
 pub mod usage_history;
 pub mod window_chrome;
@@ -178,6 +179,9 @@ pub fn run(start: Instant) {
             files::fs_grep,
             kanban::kanban_read,
             kanban::kanban_finish,
+            transcript::transcript_read,
+            transcript::transcript_image,
+            transcript::chat_image_file,
             theme_import::import_vscode_theme,
             theme_import::list_imported_themes,
             notify::notify_agent_done,

@@ -124,6 +124,12 @@ interface RenderMenuOptions {
   onSwitchTopLevel?: (direction: 1 | -1) => void;
 }
 
+/** Moves a menu left until it fits the window. `clientWidth` is 0 in jsdom, which has no layout. */
+function fitLeft(root: HTMLElement, el: HTMLElement, left: number): void {
+  const max = root.clientWidth - el.offsetWidth - 8;
+  if (root.clientWidth > 0 && left > max) el.style.left = `${Math.max(8, max)}px`;
+}
+
 /**
  * Renders `items` as a `.menu` positioned at `position`, wired for click,
  * hover-highlight, one level of submenu (opened on hover), arrow-key
@@ -269,6 +275,7 @@ export function openMenu(
     document.addEventListener("keydown", onGridKeydown, true);
 
     root.appendChild(grid);
+    fitLeft(root, grid, rect.right);
     setFocusedSwatch(focusedSwatch);
     openSubDispose = () => {
       document.removeEventListener("keydown", onGridKeydown, true);
@@ -381,6 +388,7 @@ export function openMenu(
   window.setTimeout(() => document.addEventListener("mousedown", onOutsideClick), 0);
 
   root.appendChild(menuEl);
+  fitLeft(root, menuEl, position.left);
   // Highlights the first *enabled* item (spec §4: switching a top-level
   // menu highlights "its first enabled item"), not just index 0 -- matters
   // whenever a menu's very first entry happens to be disabled.

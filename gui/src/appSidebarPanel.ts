@@ -5,6 +5,7 @@ import { agentDisplayName } from "./agentText";
 import { api, errorMessage, showErrorNotice } from "./appApi";
 import { requireConnected } from "./appConnectionGuard";
 import { overlayRoot, sidebarEl } from "./appDom";
+import { closeSidebarDrawer, openSidebarDrawer } from "./appSidebarResize";
 import { isFilesExpanded, toggleWorkspaceFiles, workspaceFilesElement } from "./appFiles";
 import { currentThemeDef, tabLabel, updateWorkspaceColorTitlebarVar } from "./appLookups";
 import { appState, persistSettings, statusAge } from "./appState";
@@ -155,6 +156,7 @@ export function renderSidebarNow(force = false): void {
     theme,
     {
       onFocusWorkspace: (id) => {
+        closeSidebarDrawer(false); // the row gives the focus to the terminal after this
         // UX pass 1 spec §4: "not interactive (no API calls). A click
         // shows the notice 'herdr is not connected'."
         if (!requireConnected()) return;
@@ -217,5 +219,6 @@ export function renderSidebarNow(force = false): void {
  * `appMenuBar.ts` shortcut handler's entry point into the sidebar's own
  * roving-focus DOM logic (`ui/sidebar.ts`'s `focusSidebarRow`). */
 export function focusSidebarForKeyboard(): void {
+  openSidebarDrawer();
   focusSidebarRow(sidebarEl);
 }

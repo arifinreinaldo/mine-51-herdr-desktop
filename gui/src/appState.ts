@@ -49,6 +49,8 @@ export const appState = {
    * popovers, not user-opened": set only by the two real "open from
    * closed" call sites; a refresh (sort toggle) leaves it as-is. */
   agentPopoverAutoOpened: false,
+  /** Panes whose Chat is visible now (`appChat.ts`). A Chat that is open but hidden is not in it. In memory only. */
+  chatPanes: new Set<string>(),
 };
 
 export const doneDetector = new DoneTransitionDetector();

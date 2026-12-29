@@ -2,6 +2,14 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — narrow windows
+
+- The window can be 480 px wide. The sidebar becomes a 52 px rail under 840 px and hides under 600 px. The toggle then opens it as a drawer. The status bar, menus and popovers fit. Chat shows an enlarged image beside the messages from 1500 px. Pages: `areas/workspace-ui.md`, `areas/chat.md`.
+
+## 2026-12-29 — Chat view
+
+- A button, `View ▸ Chat` and Cmd+Shift+L show the session of a Claude pane as messages, read-only. New commands: `transcript_read`, `transcript_image`, `chat_image_file`. `appState.chatPanes` keeps input away from the terminal below. Page: `areas/chat.md`.
+
 ## 2026-12-29 — the first window size reaches herdr
 
 - A `resize` during the handshake failed, and herdr kept the hello size. Cowbell now sends a changed size again after the connect. The log shows the hello size and each size from the page. Page: `protocol.md`.

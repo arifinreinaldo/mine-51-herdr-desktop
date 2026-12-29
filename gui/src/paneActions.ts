@@ -4,7 +4,7 @@
 // not one per UI surface.
 
 import { api, invokeSafe } from "./appApi";
-import { focusedPaneId } from "./appLookups";
+import { focusedPaneId, focusedPaneShowsChat } from "./appLookups";
 
 /** `Pane ▸ Clear` / the context menu's `Clear` (P1 #12): `pane.clear`. */
 export function clearPane(paneId: string): void {
@@ -26,7 +26,7 @@ export function pasteIntoPane(paneId: string, text: string): void {
  * focused pane, a no-op with none. */
 export function clearFocusedPane(): void {
   const paneId = focusedPaneId();
-  if (paneId) clearPane(paneId);
+  if (paneId && !focusedPaneShowsChat()) clearPane(paneId);
 }
 
 /** The context menu's toggle for herdr's own `right_click_passthrough`

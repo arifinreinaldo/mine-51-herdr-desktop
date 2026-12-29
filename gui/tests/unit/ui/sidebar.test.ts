@@ -80,6 +80,13 @@ afterEach(() => {
   overlayRoot.remove();
 });
 
+describe("the initial for the narrow rail", () => {
+  it.each([[" herdr", "H"], ["🐄 farm", "🐄"], ["", ""]])("label %j gives %j", (label, initial) => {
+    renderSidebar(listEl, overlayRoot, [{ ...workspaces()[0], label }], new Map(), {}, DARK_MODERN_COLORS, makeCallbacks());
+    expect(listEl.querySelector<HTMLElement>(".ws-name")!.dataset.initial).toBe(initial);
+  });
+});
+
 describe("sidebar inline workspace rename (finding #14)", () => {
   it("opening Rename… from the row's context menu replaces the label with an input, never window.prompt", () => {
     const promptSpy = vi.spyOn(window, "prompt");

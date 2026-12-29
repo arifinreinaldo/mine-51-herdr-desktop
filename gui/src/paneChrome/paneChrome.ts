@@ -11,7 +11,7 @@ import { focusKeyboardCapture } from "../keyboard/focusCapture";
 import { paneOverlayOrigin } from "../mouse/overlayGeometry";
 import { requestClosePane } from "../paneClose";
 import { shortcutDisplay } from "../shortcuts";
-import { borderTitle, headerMode, ringBox, type LayoutPane } from "./geometry";
+import { borderTitle, contentBox, headerMode, ringBox, type LayoutPane } from "./geometry";
 
 const BTN = 24;
 const BTN_GAP = 2;
@@ -26,6 +26,34 @@ let lastKey = "";
 /** Wrap-relative CSS boxes of the last drawn layout, for the hover test. */
 let paneBoxes: { paneId: string; left: number; top: number; right: number; bottom: number }[] = [];
 let pointer: { x: number; y: number } | null = null;
+
+/** Where a view over one pane goes: its content box in `#terminal-wrap`, as CSS lengths. */
+export interface PaneBox {
+  paneId: string;
+  left: string;
+  top: string;
+  width: string;
+  height: string;
+  /** The only pane of the tab. */
+  single: boolean;
+  /** Width in px of the zoomed pane's button pill, which draws over the top right corner. */
+  pillWidth: number;
+}
+
+let boxListener: (boxes: PaneBox[]) => void = () => {};
+let lastBoxes: PaneBox[] = [];
+
+function publishBoxes(boxes: PaneBox[]): void {
+  lastBoxes = boxes;
+  boxListener(boxes);
+}
+
+/** `appChat.ts` listens. It gets the last boxes at once, because `render` skips an unchanged layout. Then it gets the boxes when
+ * the pane geometry changes, and `[]` when the chrome clears (no surface, or a herdr popup). */
+export function onPaneBoxes(listener: (boxes: PaneBox[]) => void): void {
+  boxListener = listener;
+  listener(lastBoxes);
+}
 
 function tooltip(label: string, id: string): string {
   const key = shortcutDisplay(id);
@@ -65,6 +93,7 @@ function clear(): void {
   if (container) container.replaceChildren();
   terminalWrapEl.style.setProperty("--pane-chrome-top", "0px");
   paneBoxes = [];
+  if (lastKey !== "") publishBoxes([]);
   lastKey = "";
 }
 
@@ -139,6 +168,7 @@ function render(layout: LayoutPane[]): void {
   const x = (c: number) => originLeft + c * cw;
   const y = (c: number) => originTop + c * ch;
   const multi = layout.length >= 2;
+  const boxes: PaneBox[] = [];
   let touchesTop = false;
 
   for (const { pane, mode, title } of items) {
@@ -170,9 +200,21 @@ function render(layout: LayoutPane[]): void {
         nodes.push(dim);
       }
     }
-    if (mode === "none") continue;
     const showZoomed = zoomed && pane.focused;
     const actionsWidth = 3 * BTN + 2 * BTN_GAP + ACTIONS_PAD + (showZoomed ? ZOOMED_BADGE_WIDTH + BTN_GAP : 0);
+    const content = contentBox(pane);
+    // A single pane without a border fills the wrap, so its view follows a window drag before herdr answers.
+    const fill = !multi && mode !== "strip";
+    boxes.push({
+      paneId: pane.pane_id,
+      left: fill ? "0" : `${x(content.left)}px`,
+      top: fill ? "0" : `${y(content.top)}px`,
+      width: fill ? "100%" : `${(content.right - content.left) * cw}px`,
+      height: fill ? "100%" : `${(content.bottom - content.top) * ch}px`,
+      single: !multi,
+      pillWidth: mode === "pill" ? actionsWidth : 0,
+    });
+    if (mode === "none") continue;
     const headerLeft = x(box.left);
     const headerWidth = x(box.right) - headerLeft;
     if (headerWidth < 3 * BTN + 8) continue;
@@ -183,10 +225,10 @@ function render(layout: LayoutPane[]): void {
     header.style.left = `${headerLeft}px`;
     header.style.width = `${headerWidth}px`;
     header.style.height = `${BTN}px`;
-    const content = pane.inner_rect;
-    const centre = mode === "strip" ? y(rect.y + 0.5) : y(content.y) + 2 + BTN / 2;
+    const inner = pane.inner_rect;
+    const centre = mode === "strip" ? y(rect.y + 0.5) : y(inner.y) + 2 + BTN / 2;
     header.style.top = `${centre - BTN / 2}px`;
-    if (mode === "strip" ? rect.y === 0 : content.y === 0) touchesTop = true;
+    if (mode === "strip" ? rect.y === 0 : inner.y === 0) touchesTop = true;
 
     if (mode === "strip" && title) {
       const titleEl = document.createElement("span");
@@ -238,4 +280,5 @@ function render(layout: LayoutPane[]): void {
   const findBarTop = touchesTop ? Math.max(BTN, ch) + 4 : 0;
   terminalWrapEl.style.setProperty("--pane-chrome-top", `${findBarTop}px`);
   applyHover();
+  publishBoxes(boxes);
 }

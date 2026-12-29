@@ -45,6 +45,7 @@ function fakeContext(): MenuBarContext {
     sourceControlOpen: false,
     onToggleSourceControl: noop,
     onToggleKanban: noop,
+    onToggleChat: noop,
     themes: [{ id: "dark-modern", label: "Dark Modern", kind: "dark", colors: DARK_MODERN_COLORS }],
     currentThemeId: "dark-modern",
     onSelectTheme: noop,

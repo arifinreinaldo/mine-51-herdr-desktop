@@ -214,7 +214,11 @@ fn list_transcripts(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
 
 /// Calls `on_line` for each complete line after `offset` and moves `offset`
 /// past it. A last line without `\n` (a live session still writes it) stays.
-fn read_new_lines(path: &Path, offset: &mut u64, mut on_line: impl FnMut(&[u8])) -> io::Result<()> {
+pub(crate) fn read_new_lines(
+    path: &Path,
+    offset: &mut u64,
+    mut on_line: impl FnMut(&[u8]),
+) -> io::Result<()> {
     let mut reader = io::BufReader::new(std::fs::File::open(path)?);
     reader.seek(SeekFrom::Start(*offset))?;
     let mut line = Vec::new();
@@ -231,7 +235,7 @@ fn read_new_lines(path: &Path, offset: &mut u64, mut on_line: impl FnMut(&[u8]))
 
 /// Whether `offset` is the start of the file or follows a newline. A read
 /// error counts as yes, so an unreadable file is not rewound.
-fn at_line_start(path: &Path, offset: u64) -> bool {
+pub(crate) fn at_line_start(path: &Path, offset: u64) -> bool {
     let Some(previous) = offset.checked_sub(1) else {
         return true;
     };

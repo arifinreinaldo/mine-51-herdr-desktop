@@ -12,12 +12,20 @@ import {
   activeTabIndex,
   applyCurrentTheme,
   focusedPaneId,
+  focusedPaneShowsChat,
   focusedWorkspaceTabs,
   neighbourWorkspaceId,
 } from "./appLookups";
-import { applySidebarVisibility, wireSidebarToggle } from "./appSidebarResize";
+import {
+  applySidebarVisibility,
+  isSidebarNarrow,
+  openSidebarDrawer,
+  toggleSidebarDrawer,
+  wireSidebarToggle,
+} from "./appSidebarResize";
 import { applySourceControlVisibility } from "./appSourceControl";
 import { findInFileViewer } from "./appFiles";
+import { applyChatZoom, toggleChat } from "./appChat";
 import { toggleKanban } from "./appKanban";
 import { triggerRunAction } from "./appFlutterRun";
 import { focusSidebarForKeyboard } from "./appSidebarPanel";
@@ -183,6 +191,7 @@ export const menuBarContext: MenuBarContext = {
   },
   sidebarVisible: appState.settings.sidebarVisible,
   onToggleSidebar: () => {
+    if (toggleSidebarDrawer()) return;
     appState.settings.sidebarVisible = !appState.settings.sidebarVisible;
     menuBarContext.sidebarVisible = appState.settings.sidebarVisible;
     applySidebarVisibility();
@@ -193,15 +202,17 @@ export const menuBarContext: MenuBarContext = {
     appState.settings.sourceControlOpen = !appState.settings.sourceControlOpen;
     menuBarContext.sourceControlOpen = appState.settings.sourceControlOpen;
     // The section lives in the sidebar: opening it while hidden would show nothing.
-    if (appState.settings.sourceControlOpen && !appState.settings.sidebarVisible) {
+    if (appState.settings.sourceControlOpen && !appState.settings.sidebarVisible && !isSidebarNarrow()) {
       appState.settings.sidebarVisible = true;
       menuBarContext.sidebarVisible = true;
       applySidebarVisibility();
     }
     applySourceControlVisibility();
+    if (appState.settings.sourceControlOpen) openSidebarDrawer();
     persistSettings();
   },
   onToggleKanban: toggleKanban,
+  onToggleChat: toggleChat,
   themes: BUILT_IN_THEMES,
   currentThemeId: appState.settings.theme,
   onSelectTheme: (id: string) => {
@@ -214,16 +225,19 @@ export const menuBarContext: MenuBarContext = {
   onZoomIn: () => {
     appState.renderer?.setFontSize(appState.renderer.getFontSizePx() + 1);
     appState.settings.fontSize = appState.renderer?.getFontSizePx() ?? appState.settings.fontSize;
+    applyChatZoom();
     persistSettings();
   },
   onZoomOut: () => {
     appState.renderer?.setFontSize(appState.renderer.getFontSizePx() - 1);
     appState.settings.fontSize = appState.renderer?.getFontSizePx() ?? appState.settings.fontSize;
+    applyChatZoom();
     persistSettings();
   },
   onZoomReset: () => {
     appState.renderer?.setFontSize(DEFAULT_FONT_SIZE_PX);
     appState.settings.fontSize = DEFAULT_FONT_SIZE_PX;
+    applyChatZoom();
     persistSettings();
   },
   get fontSize() {
@@ -448,6 +462,7 @@ const SHORTCUT_HANDLERS: Readonly<Record<string, () => void>> = {
   "view.toggleSidebar": () => menuBarContext.onToggleSidebar(),
   "view.sourceControl": () => menuBarContext.onToggleSourceControl(),
   "view.kanban": () => menuBarContext.onToggleKanban(),
+  "view.chat": () => menuBarContext.onToggleChat(),
   "view.zoomIn": () => menuBarContext.onZoomIn(),
   "view.zoomOut": () => menuBarContext.onZoomOut(),
   "view.zoomReset": () => menuBarContext.onZoomReset(),
@@ -459,10 +474,13 @@ const SHORTCUT_HANDLERS: Readonly<Record<string, () => void>> = {
   "pane.paste": onPasteOverride, // P0 #4 "Shift+Insert", same as Ctrl+Shift+V
   "pane.find": () => {
     if (findInFileViewer()) return; // the viewer shows: search the file, not the terminal it covers
+    if (focusedPaneShowsChat()) return; // it would search the terminal under Chat
     openFindBar();
   }, // P1 #7
   "pane.clear": clearFocusedPane, // P1 #12
-  "pane.copyMode": enterCopyMode, // P1 #8
+  "pane.copyMode": () => {
+    if (!focusedPaneShowsChat()) enterCopyMode();
+  }, // P1 #8
   "pane.scrollPageUp": () => void scrollFocusedPaneByPage("up"), // P1 #10
   "pane.scrollPageDown": () => void scrollFocusedPaneByPage("down"),
   "pane.scrollToTop": () => void scrollFocusedPaneToEdge("top"),

@@ -218,6 +218,7 @@ describe("renderAgentCounts (UX pass 1 spec §4)", () => {
     renderAgentCounts(el, { working: 1, blocked: 2, done: 3, idle: 4 }, vi.fn());
     const items = Array.from(el.querySelectorAll(".status-item"));
     expect(items.map((i) => i.textContent)).toEqual(["2 blocked", "3 done", "1 working", "4 idle"]);
+    expect(items.map((i) => (i as HTMLElement).title)).toEqual(["2 blocked", "3 done", "1 working", "4 idle"]);
     expect(items.map((i) => i.classList.contains("is-warning"))).toEqual([true, false, false, false]);
   });
 

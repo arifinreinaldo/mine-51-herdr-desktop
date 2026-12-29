@@ -24,6 +24,23 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 - macOS uses native decorations: `"decorations": true` and `titleBarStyle` Overlay (`src-tauri/tauri.macos.conf.json:12,15-16`).
 - `main.ts` adds the CSS class `mac` on macOS (`src/main.ts:57`).
 
+## Window width
+The minimum window width is 480 px. Only the window width selects the form, in `@media` rules at the end of `src/style.css` and in `isSidebarNarrow` (`src/appSidebarResize.ts`).
+
+| Window width | Sidebar | Toggle |
+|---|---|---|
+| under 600 px | hidden | opens the drawer |
+| 600 to 839 px | 52 px rail, or none if the user hid the sidebar | opens the drawer |
+| 840 px and up | full width | shows or hides it, and saves that |
+
+- The rail shows the status, the color and the first character of each workspace (`data-initial`).
+- The drawer is the full sidebar over the editor: class `sidebar-open` on `#main`. It changes no setting and sends no `resize`.
+- These close the drawer: the toggle, Esc, a press on the scrim (`#main::before`), a workspace pick, and a change to 840 px or more.
+- A view that opens from the drawer also closes it: a diff, a file, kanban or Chat. One `focusin` listener on `#terminal-wrap` does that.
+- While the drawer is open, focus on the terminal goes to a sidebar row, in a microtask. The views under the drawer react to the same focus event, and they run later.
+- Under 840 px the status bar hides the 5 h meter and the 7 d figure. Under 600 px it also hides the status words and the context figure. The title bar hides the logo and the title.
+- `fitLeft` (`src/ui/menu.ts`) moves a menu left until it fits the window.
+
 ## Edges
 - `renderSidebarNow` sets `hasClaude` when a snapshot agent of the workspace has `agent === "claude"`, in any status. `renderSidebar` then draws the `.ws-claude` mark after the name.
 - A render guard defers tab and sidebar redraws during an inline rename or tab drag (`src/ui/renderGuard.ts:1-7`, `src/main.ts:140-141`). The release callbacks call `renderTabsNow(true)` and `renderSidebarNow(true)`.

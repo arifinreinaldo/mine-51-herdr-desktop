@@ -88,3 +88,8 @@ export function activeTabIndex(): number {
 export function focusedPaneId(): string | undefined {
   return appState.snapshot?.focused_pane_id ?? undefined;
 }
+
+/** True while Chat covers the focused pane: typed input and terminal commands must not reach the terminal under it. */
+export function focusedPaneShowsChat(): boolean {
+  return appState.chatPanes.has(appState.snapshot?.focused_pane_id ?? "");
+}

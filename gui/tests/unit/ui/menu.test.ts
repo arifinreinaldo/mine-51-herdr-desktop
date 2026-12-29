@@ -345,3 +345,24 @@ describe("openMenu: ARIA roles and states", () => {
     dispose();
   });
 });
+
+describe("openMenu: narrow window", () => {
+  const items: MenuItemSpec[] = [{ id: "a", label: "A", onSelect: () => {} }];
+  const leftOf = (left: number): string => {
+    const close = openMenu(root, { left, top: 0 }, items);
+    const { left: got } = itemMenus()[0].style;
+    close();
+    return got;
+  };
+
+  it("moves a menu left until it fits, and never past the left edge", () => {
+    expect(leftOf(900)).toBe("900px"); // no layout: no change
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+    Object.defineProperty(root, "clientWidth", { configurable: true, value: 480 });
+    expect(leftOf(100)).toBe("100px");
+    expect(leftOf(400)).toBe("272px");
+    width.mockReturnValue(600);
+    expect(leftOf(400)).toBe("8px");
+    width.mockRestore();
+  });
+});

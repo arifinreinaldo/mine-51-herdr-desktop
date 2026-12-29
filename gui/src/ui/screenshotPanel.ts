@@ -37,7 +37,7 @@ function icon(name: string): HTMLElement {
 }
 
 /** `img-src` in the CSP allows `data:` but not `blob:`. */
-function toDataUrl(buffer: ArrayBuffer): Promise<string> {
+export function toDataUrl(buffer: ArrayBuffer): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

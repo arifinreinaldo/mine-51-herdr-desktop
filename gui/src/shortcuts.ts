@@ -204,6 +204,13 @@ const NAMED_SHORTCUTS: readonly ShortcutAction[] = [
     combo: combo(false, true, true, "KeyK"),
   },
   {
+    id: "view.chat",
+    menu: "View",
+    label: "Chat",
+    display: "Ctrl+Shift+L",
+    combo: combo(true, true, false, "KeyL"),
+  },
+  {
     id: "view.zoomIn",
     menu: "View",
     label: "Zoom In",
@@ -500,6 +507,7 @@ const MAC_ENTRIES: Readonly<Record<string, MacEntry>> = {
   "view.toggleSidebar": { combo: cmd("KeyB") },
   "view.sourceControl": { combo: cmd("KeyG", { shift: true }) },
   "view.kanban": { combo: cmd("KeyK", { shift: true }) },
+  "view.chat": { combo: cmd("KeyL", { shift: true }) },
   "view.focusSidebar": { combo: cmd("KeyE", { shift: true }) },
   "view.zoomIn": { combo: cmd("Equal"), altCombos: [cmd("Equal", { shift: true })] }, // Cmd+= and Cmd++
   "view.zoomOut": { combo: cmd("Minus") },

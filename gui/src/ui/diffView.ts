@@ -26,6 +26,20 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** The rows of a unified diff, with old and new line numbers. */
+export function diffLinesElement(text: string): HTMLElement {
+  const lines = el("div", "diff-view__lines");
+  for (const line of parseUnifiedDiff(text)) {
+    const row = el("div", `diff-row diff-row--${line.kind}`);
+    const hasNumbers = line.kind !== "hunk" && line.kind !== "meta";
+    row.appendChild(el("span", "diff-row__no", hasNumbers && line.oldNo !== null ? String(line.oldNo) : ""));
+    row.appendChild(el("span", "diff-row__no", hasNumbers && line.newNo !== null ? String(line.newNo) : ""));
+    row.appendChild(el("span", "diff-row__text", line.text));
+    lines.appendChild(row);
+  }
+  return lines;
+}
+
 export function renderDiffView(rootEl: HTMLElement, model: DiffViewModel, fontSizePx: number, onClose: () => void): void {
   rootEl.textContent = "";
 
@@ -51,16 +65,7 @@ export function renderDiffView(rootEl: HTMLElement, model: DiffViewModel, fontSi
   } else if (diff.binary) {
     body.appendChild(el("div", "diff-view__note", "Binary file, no text diff"));
   } else {
-    const lines = el("div", "diff-view__lines");
-    for (const line of parseUnifiedDiff(diff.text)) {
-      const row = el("div", `diff-row diff-row--${line.kind}`);
-      const hasNumbers = line.kind !== "hunk" && line.kind !== "meta";
-      row.appendChild(el("span", "diff-row__no", hasNumbers && line.oldNo !== null ? String(line.oldNo) : ""));
-      row.appendChild(el("span", "diff-row__no", hasNumbers && line.newNo !== null ? String(line.newNo) : ""));
-      row.appendChild(el("span", "diff-row__text", line.text));
-      lines.appendChild(row);
-    }
-    body.appendChild(lines);
+    body.appendChild(diffLinesElement(diff.text));
     if (diff.truncated) body.appendChild(el("div", "diff-view__note", "Diff truncated at 2 MiB"));
   }
   rootEl.appendChild(body);
