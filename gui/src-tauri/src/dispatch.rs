@@ -19,7 +19,7 @@ use herdr_wire::{
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::Inner;
-use crate::conn::{ConnError, Connection};
+use crate::conn::{ConnError, Connection, SurfaceSize};
 use crate::mirror::Delta;
 use crate::surface_encode::{
     append_cursor_shape_trailer, append_rust_us_trailer, encode_full_frame, encode_row_patch,
@@ -36,7 +36,11 @@ const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 /// true`, `surface_reuse: false`, `surface_delta: false` per spec:
 /// full/patch `PaneSurface` frames only.
 pub(crate) fn initial_hello(inner: &Inner) -> EndpointClientHello {
-    let (cols, rows, cell_width_px, cell_height_px) = inner.last_size();
+    hello_with_size(inner.last_size())
+}
+
+fn hello_with_size(size: SurfaceSize) -> EndpointClientHello {
+    let (cols, rows, cell_width_px, cell_height_px) = size;
     EndpointClientHello {
         generation: 1,
         cell_width_px,
@@ -91,7 +95,9 @@ pub async fn run_reconnect_loop(app: AppHandle, inner: Arc<Inner>) {
         // applied") measures from here, not from process start (finding #5).
         inner.record_connect_start();
 
-        match Connection::connect(&socket_path, &initial_hello(&inner)).await {
+        // One read for both: the hello and the check after the connect must use the same size.
+        let hello_size = inner.last_size();
+        match Connection::connect(&socket_path, &hello_with_size(hello_size)).await {
             Ok(conn) => {
                 // Finding #1 "Stop Server auto-undone": a successful
                 // connection means herdr is up right now, whether or not
@@ -105,6 +111,17 @@ pub async fn run_reconnect_loop(app: AppHandle, inner: Arc<Inner>) {
                 inner.server_start_guard.try_claim();
                 let conn = Arc::new(conn);
                 *inner.connection.write().await = Some(conn.clone());
+                let (cols, rows, cell_w, cell_h) = hello_size;
+                tracing::info!(cols, rows, cell_w, cell_h, "connected with this hello size");
+                // A `resize` during the handshake stored its size and failed with
+                // `not_connected`, and the page does not send the same size twice. The
+                // connection is stored now, so a later `resize` sends for itself.
+                if let Err(err) = conn
+                    .resend_changed_size(hello_size, || inner.last_size())
+                    .await
+                {
+                    tracing::warn!("could not send the new window size: {err}");
+                }
                 emit_connection_status(
                     &app,
                     &inner,
@@ -310,15 +327,7 @@ fn handle_snapshot(app: &AppHandle, inner: &Arc<Inner>, data: &str) {
 /// `PaneSurface` (spec §1 "Resync on reject", finding #2).
 async fn resync(inner: &Inner, conn: &Connection) {
     tracing::info!("resyncing surface after a rejected patch/frame");
-    let (cols, rows, cell_width_px, cell_height_px) = inner.last_size();
-    let _ = conn
-        .send(&ClientMessage::ClientShellResize {
-            cell_width_px,
-            cell_height_px,
-            surface_size: ClientSurfaceSize { cols, rows },
-            pixel_mouse: false,
-        })
-        .await;
+    let _ = conn.send_size(inner.last_size()).await;
 }
 
 async fn handle_patch(

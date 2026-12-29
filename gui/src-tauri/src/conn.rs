@@ -27,8 +27,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use herdr_wire::{
-    ClientMessage, EndpointClientHello, EndpointServerWelcome, ServerMessage, ENDPOINT_HELLO_KIND,
-    ENDPOINT_WELCOME_KIND, MAX_FRAME_SIZE,
+    ClientMessage, ClientSurfaceSize, EndpointClientHello, EndpointServerWelcome, ServerMessage,
+    ENDPOINT_HELLO_KIND, ENDPOINT_WELCOME_KIND, MAX_FRAME_SIZE,
 };
 use interprocess::local_socket::tokio::prelude::*;
 use interprocess::local_socket::tokio::{RecvHalf, SendHalf};
@@ -37,6 +37,11 @@ use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// `resend_changed_size` stops after this many sends. A later `resize` command sends for itself.
+const MAX_SIZE_SENDS: usize = 5;
+
+/// `(cols, rows, cell_width_px, cell_height_px)`, as `commands::Inner::last_size` returns it.
+pub type SurfaceSize = (u16, u16, u32, u32);
 
 /// Connection lifecycle state, surfaced to the frontend as the connection
 /// banner (spec §6 "Connection banner").
@@ -358,6 +363,41 @@ impl Connection {
     /// Writes one `ClientMessage` frame.
     pub async fn send(&self, msg: &ClientMessage) -> Result<(), ConnError> {
         self.write_frame(msg).await
+    }
+
+    /// Tells the server the size of the shell surface (`ClientShellResize`).
+    pub async fn send_size(&self, size: SurfaceSize) -> Result<(), ConnError> {
+        let (cols, rows, cell_width_px, cell_height_px) = size;
+        self.send(&ClientMessage::ClientShellResize {
+            cell_width_px,
+            cell_height_px,
+            surface_size: ClientSurfaceSize { cols, rows },
+            pixel_mouse: false,
+        })
+        .await
+    }
+
+    /// Sends the size again while `last_size` differs from the size the server has.
+    /// `known` is the size in the hello. It sends nothing when the size did not change.
+    pub async fn resend_changed_size(
+        &self,
+        mut known: SurfaceSize,
+        last_size: impl Fn() -> SurfaceSize,
+    ) -> Result<(), ConnError> {
+        for _ in 0..MAX_SIZE_SENDS {
+            let size = last_size();
+            if size == known {
+                break;
+            }
+            tracing::info!(
+                ?known,
+                ?size,
+                "the window size changed during the connect; sending it"
+            );
+            self.send_size(size).await?;
+            known = size;
+        }
+        Ok(())
     }
 
     /// Aborts the reader task (spec phase1.5 §4 "Reconnect": "a new Rust

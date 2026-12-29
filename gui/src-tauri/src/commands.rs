@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use herdr_wire::{ClientMessage, ClientPaneInputEvent, ClientSurfaceSize, PaneSurfacePane};
+use herdr_wire::{ClientMessage, ClientPaneInputEvent, PaneSurfacePane};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager};
@@ -248,18 +248,19 @@ pub async fn resize(
     cell_h: u32,
 ) -> Result<(), ApiError> {
     state.inner.set_last_size(cols, rows, cell_w, cell_h);
+    tracing::info!(
+        cols,
+        rows,
+        cell_w,
+        cell_h,
+        "the page asks for this window size"
+    );
     let conn = current_connection(&state).await?;
     // Two quick resizes can interleave at the await above; sending the
     // latest stored size (not this call's arguments) keeps the newest size last.
-    let (cols, rows, cell_w, cell_h) = state.inner.last_size();
-    conn.send(&ClientMessage::ClientShellResize {
-        cell_width_px: cell_w,
-        cell_height_px: cell_h,
-        surface_size: ClientSurfaceSize { cols, rows },
-        pixel_mouse: false,
-    })
-    .await
-    .map_err(ApiError::from)
+    conn.send_size(state.inner.last_size())
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Invokes one endpoint API method

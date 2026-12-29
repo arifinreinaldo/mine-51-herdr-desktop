@@ -15,6 +15,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use herdr_wire::{
@@ -531,4 +532,93 @@ async fn endpoint_request_serializes_concurrent_calls() {
     })
     .await
     .expect("fake server test timed out (expected while conn.rs is stubbed)");
+}
+
+/// The welcome and the snapshot: the server's half of the handshake after the hello.
+async fn write_handshake_reply<S>(stream: &mut S)
+where
+    S: tokio::io::AsyncWrite + Unpin,
+{
+    let welcome = serde_json::json!({
+        "generation": 1,
+        "server_version": "0.9.1",
+        "snapshot_codec": "shell.snapshot.v1",
+        "surface_codec": "shell.surface.v1",
+        "input_codec": "shell.input.semantic.v1",
+        "blob_codec": "shell.blob.v1",
+        "methods": [],
+        "capabilities": [],
+    });
+    for (kind, data) in [
+        ("endpoint.welcome.v1", welcome.to_string()),
+        ("shell.snapshot.v1", minimal_snapshot_json()),
+    ] {
+        let kind = kind.into();
+        write_server_message(stream, &ServerMessage::EndpointControl { kind, data }).await;
+    }
+}
+
+/// Connects with an 80x24 hello and runs the step after the connect. `new_size` is stored while the
+/// server holds the welcome back. Returns the first message that the server gets after the hello.
+async fn first_message_after_connect(new_size: Option<(u16, u16, u32, u32)>) -> ClientMessage {
+    let socket_path = unique_socket_path();
+    let listener =
+        LocalSocketListener::from_options(ListenerOptions::new().name(listener_name(&socket_path)))
+            .expect("bind fake server");
+    let last_size = Arc::new(Mutex::new((80, 24, 8, 16)));
+
+    let page_size = last_size.clone();
+    let server = tokio::spawn(async move {
+        let mut stream = listener.accept().await.expect("accept client connection");
+        let _hello = read_client_message(&mut stream).await;
+        if let Some(size) = new_size {
+            *page_size.lock().unwrap() = size;
+        }
+        write_handshake_reply(&mut stream).await;
+        read_client_message(&mut stream).await
+    });
+
+    let hello_size = *last_size.lock().unwrap();
+    let conn = Connection::connect(&socket_path, &expected_hello())
+        .await
+        .expect("connect to fake server");
+    conn.resend_changed_size(hello_size, || *last_size.lock().unwrap())
+        .await
+        .expect("resend the size");
+    conn.send(&ClientMessage::ClientShellFocus { focused: true })
+        .await
+        .expect("send focus");
+    tokio::time::timeout(TEST_TIMEOUT, server)
+        .await
+        .expect("the server got no message")
+        .expect("server task")
+}
+
+#[tokio::test]
+async fn a_size_change_during_the_handshake_reaches_the_server() {
+    match first_message_after_connect(Some((142, 40, 9, 18))).await {
+        ClientMessage::ClientShellResize {
+            cell_width_px,
+            cell_height_px,
+            surface_size,
+            ..
+        } => {
+            let want = ClientSurfaceSize {
+                cols: 142,
+                rows: 40,
+            };
+            assert_eq!(surface_size, want);
+            assert_eq!((cell_width_px, cell_height_px), (9, 18));
+        }
+        other => panic!("expected ClientShellResize, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_unchanged_size_is_not_sent_again() {
+    let first = first_message_after_connect(None).await;
+    assert!(
+        matches!(first, ClientMessage::ClientShellFocus { focused: true }),
+        "expected the focus message first, got {first:?}"
+    );
 }
