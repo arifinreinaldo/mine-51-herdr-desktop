@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — live line in Chat
+
+- A line above the message box shows that Claude works: a moving mark, the step and the time. It replaces the text "Claude is working". New file `src/chat/live.ts`, which also hides secrets in the step. See [[chat]].
+
 ## 2026-12-29 — quiet rows in the sidebar
 
 - The workspace rows match the chat: rounded fill, neutral selection, one line for the branch, no left bar for a blocked row. The header says "Workspaces" and has no chevron. See [[workspace-ui]].

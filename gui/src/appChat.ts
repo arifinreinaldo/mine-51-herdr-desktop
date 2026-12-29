@@ -18,10 +18,11 @@ import { closeDiff } from "./appSourceControl";
 import { appState, seenDoneTabs, statusAge } from "./appState";
 import type { RawAgent, RawSnapshot } from "./appTypes";
 import { modelLabel } from "./claudeModels";
+import { liveState, type LiveState } from "./chat/live";
 import { fileMention, fileName, withoutSent } from "./chat/mentions";
 import { modelUse, toEffort, type ModelUse } from "./chat/model";
 import { createChatQueue, type ReadyWord } from "./chat/queue";
-import { parseTranscript, type TranscriptLine } from "./chat/transcript";
+import { parseTranscript, type ChatItem, type TranscriptLine } from "./chat/transcript";
 import { CANT_SEE, pendingRequests, turnFacts, type PendingRequest } from "./chat/turn";
 import { listAgents } from "./kanbanPlan";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
@@ -35,6 +36,8 @@ import { toDataUrl } from "./ui/screenshotPanel";
 
 const POLL_MS = 1500;
 const QUEUE_MS = 250;
+/** The times of the live line count in seconds. */
+const LIVE_MS = 1000;
 /** After a path in a message: `#L10-20`, `:12` or `'s`. */
 const LINE_SUFFIX = /(?:#L\d+(?:-L?\d+)?|:\d+(?:[:-]\d+)?|['’]s)$/;
 /** The wait after a failed session check. */
@@ -75,6 +78,14 @@ interface Chat {
   /** The answer of the last list call, while no session is known. */
   listed: "waiting" | "none" | "failed";
   lines: TranscriptLine[];
+  /** The items of `lines` at the last draw. */
+  items: ChatItem[];
+  /** When the status changed to `working`, or `null` when Chat did not see it. */
+  workingSince: number | null;
+  /** The live line on the screen. */
+  live: LiveState | null;
+  /** The live line has a time that runs. */
+  ticking: boolean;
   /** The last known model. Old lines (`newer`) do not change it. */
   use: ModelUse | null;
   /** The next `after`. `null` until the first answer. */
@@ -140,6 +151,7 @@ const checking = new Set<string>();
 const switches = new Map<string, ReturnType<typeof createTerminalSwitch>>();
 let boxes: readonly PaneBox[] = [];
 let timer: number | undefined;
+let liveTimer: number | undefined;
 let listing = false;
 let listAgain = false;
 let focusedPane: string | undefined;
@@ -192,6 +204,8 @@ function draw(chat: Chat): void {
   const { status, footer, newer, fresh } = chat;
   const live = isLive(status);
   const items = parseTranscript(chat.lines, live, status === "blocked");
+  chat.items = items;
+  drawLive(chat);
   chat.view.setItems(items, { older: chat.older, newer, live });
   chat.view.setStatus(statusOf(chat, items));
   if (!newer) chat.use = modelUse(chat.lines) ?? chat.use;
@@ -203,6 +217,42 @@ function draw(chat: Chat): void {
   chat.view.setFooter(footer ?? "normal", request);
   const ended = footer === "normal" && (status === "idle" || status === "done");
   chat.view.setFacts(ended && fresh && !newer ? turnFacts(items) : null);
+}
+
+function drawLive(chat: Chat): void {
+  const { paneId, status, items, lines } = chat;
+  const next = liveState({
+    connected: appState.lastConnectionStatus === "connected",
+    footer: chat.footer ?? "normal",
+    status,
+    items,
+    lines,
+    current: chat.fresh && !chat.newer && !chat.failed,
+    reading: !chat.fresh && !chat.newer && !chat.failed,
+    previous: chat.live,
+    busy: queue.busy(paneId),
+    ready: queue.isReady(paneId),
+    background: queue.background(paneId),
+    workingSince: chat.workingSince,
+    now: Date.now(),
+  });
+  chat.live = next;
+  chat.view.setLive(next, document.hidden);
+  chat.ticking = next !== null && ["tool", "working", "quiet", "background"].includes(next.kind);
+  syncLiveTimer();
+}
+
+/** It runs only while a Chat on the screen has a time that counts. */
+function syncLiveTimer(): void {
+  const runs = !document.hidden && Array.from(chats.values()).some((chat) => chat.visible && chat.ticking);
+  if (runs) {
+    liveTimer ??= window.setInterval(() => {
+      for (const chat of chats.values()) if (chat.visible) drawLive(chat);
+    }, LIVE_MS);
+  } else {
+    window.clearInterval(liveTimer);
+    liveTimer = undefined;
+  }
 }
 
 /** Why Claude can't change its model or effort now. Typed text is a message while Claude works. */
@@ -237,6 +287,14 @@ function expectRead(chat: Chat): void {
   }, REQUEST_MS);
 }
 
+/** A Chat that was not on the screen did not read, so its lines can be old. */
+function readAgain(chat: Chat): void {
+  if (chat.newer) return drawLive(chat);
+  expectRead(chat);
+  drawLive(chat);
+  void read(chat, "follow");
+}
+
 /** The header, the queue, and all the rest when the state of Claude changes. */
 function updateFrame(chat: Chat): void {
   const { paneId } = chat;
@@ -254,6 +312,9 @@ function updateFrame(chat: Chat): void {
     // From done to idle, the user only saw the pane.
     const isEnd = (value: AgentStatus): boolean => value === "idle" || value === "done";
     const same = footer === chat.footer && isEnd(status) && isEnd(chat.status);
+    // The first draw of a Chat does not see when the turn began.
+    if (status !== "working") chat.workingSince = null;
+    else if (chat.status !== "working" && chat.status !== "unknown") chat.workingSince = Date.now();
     Object.assign(chat, { status, footer });
     if (!same) expectRead(chat);
     draw(chat);
@@ -279,7 +340,10 @@ function drawQueue(paneId: string): void {
     editingId: queue.editingId(paneId),
     stopping: stopping.has(paneId),
   });
-  if (chat) drawModel(chat);
+  if (chat) {
+    drawModel(chat);
+    drawLive(chat);
+  }
 }
 
 function syncSwitches(): void {
@@ -317,6 +381,7 @@ function place(chat: Chat): boolean {
   if (box) appState.chatPanes.add(chat.paneId);
   else appState.chatPanes.delete(chat.paneId);
   chat.view.place(box);
+  syncLiveTimer();
   return changed;
 }
 
@@ -389,7 +454,7 @@ function store(chat: Chat, kind: ReadKind, chunk: TranscriptChunk): void {
 function useSession(chat: Chat, sessionId: string, cwd: string | null): void {
   chat.cwd = cwd ?? chat.cwd;
   if (sessionId === chat.sessionId) return;
-  Object.assign(chat, { sessionId, lines: [], use: null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
+  Object.assign(chat, { sessionId, lines: [], live: null, use: null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
   chat.next = null;
   draw(chat);
   void read(chat, "follow"); // behind a read of the old session, it waits in `next`
@@ -806,6 +871,10 @@ function openChat(paneId: string, focus = true): void {
     listedSeq: undefined,
     listed: "waiting",
     lines: [],
+    items: [],
+    workingSince: null,
+    live: null,
+    ticking: false,
     use: null,
     end: null,
     older: false,
@@ -847,6 +916,7 @@ function dropChat(chat: Chat): void {
   queue.endEdit(chat.paneId, null);
   window.clearTimeout(chat.lateTimer);
   chat.view.dispose();
+  syncLiveTimer();
   if (chats.size > 0) return;
   window.clearInterval(timer);
   timer = undefined;
@@ -934,7 +1004,7 @@ function onBoxes(next: readonly PaneBox[]): void {
   for (const chat of chats.values()) {
     if (!place(chat)) continue;
     changed = true;
-    if (chat.visible && !chat.newer) void read(chat, "follow");
+    if (chat.visible) readAgain(chat);
   }
   syncSwitches();
   if (changed) syncFocus();
@@ -947,6 +1017,13 @@ export function initChat(): void {
   keyboardCapture.addEventListener("focus", syncFocus);
   window.addEventListener("focus", () => {
     if (chats.size > 0) void listSessions();
+  });
+  // A hidden window stops the mark and the timer.
+  document.addEventListener("visibilitychange", () => {
+    for (const chat of chats.values()) {
+      if (!document.hidden && chat.visible) readAgain(chat);
+      else drawLive(chat);
+    }
   });
   onPaneBoxes(onBoxes);
   subscribeSnapshot(onSnapshot);

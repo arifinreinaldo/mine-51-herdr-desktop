@@ -4490,6 +4490,7 @@ div.kanban-card--movable:focus-visible {
   --chat-link: color-mix(in srgb, var(--focusBorder) 50%, var(--foreground));
   --chat-error: color-mix(in srgb, var(--errorForeground) 50%, var(--foreground));
   --chat-blocked: color-mix(in srgb, var(--herdr-status-blocked) 50%, var(--foreground));
+  --chat-done: color-mix(in srgb, var(--herdr-status-done) 50%, var(--foreground));
 }
 .chat[hidden], .kanban-btn[hidden] { display: none; }
 .chat:focus { outline: none; }
@@ -4697,10 +4698,81 @@ div.kanban-card--movable:focus-visible {
 
 /* The width of the messages: all, or the part beside an enlarged image. */
 .chat__composer,
+.chat__live,
 .chat__foot,
 .chat__footer {
   width: calc(var(--chat-width, 100%) - 32px);
   margin: 0 16px;
+}
+
+/* The live line. Only the mark moves, and the height is the same in each state. */
+.chat__live {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  height: calc(18px * var(--chat-zoom, 1) + 14px);
+  padding: 0 4px;
+  color: var(--chat-dim);
+  font-size: calc(13px * var(--chat-zoom, 1));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat__live-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font-weight: 700;
+}
+
+.chat__live-mark svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--herdr-status-working);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  animation: chat-live-mark 1.6s ease-in-out infinite;
+}
+
+.chat__live-mark i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--herdr-status-blocked);
+}
+
+.chat__live.is-finished .chat__live-mark { color: var(--chat-done); }
+.chat__live.is-still svg { animation: none; }
+.chat__live-label { flex: none; color: var(--foreground); font-weight: 600; }
+
+.chat__live-step {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat__live-step.is-new { animation: chat-live-step 150ms ease-out; }
+.chat__live-total { flex: none; margin-left: auto; }
+
+@keyframes chat-live-mark {
+  0% { transform: rotate(0) scale(0.72); opacity: 0.65; }
+  50% { transform: rotate(22.5deg) scale(1); opacity: 1; }
+  100% { transform: rotate(45deg) scale(0.72); opacity: 0.65; }
+}
+
+@keyframes chat-live-step {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat__live-mark svg,
+  .chat__live-step.is-new {
+    animation: none;
+  }
 }
 
 /* A tray sits on the top edge of the message box. */
@@ -4753,6 +4825,7 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat__facts[hidden],
+.chat__live[hidden],
 .chat__queue[hidden],
 .chat-fact[hidden],
 .chat__footer[hidden],
@@ -6006,6 +6079,7 @@ div.kanban-card--movable:focus-visible {
     padding: 14px 12px 20px;
   }
   .chat__composer,
+  .chat__live,
   .chat__foot,
   .chat__footer {
     width: calc(100% - 24px);
@@ -6031,6 +6105,11 @@ div.kanban-card--movable:focus-visible {
 
 /* A request needs almost all of a low pane. */
 @container chat (max-height: 360px) {
+  /* The card says the same as the line. */
+  .chat__live.is-waits {
+    display: none;
+  }
+
   .chat__footer.is-request:not([hidden]) ~ .chat__composer {
     gap: 4px;
     padding: 4px 8px 0;

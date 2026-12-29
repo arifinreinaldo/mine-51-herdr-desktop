@@ -5,6 +5,7 @@ vi.mock("../../../src/appApi", () => ({ invokeSafe: vi.fn() }));
 vi.mock("../../../src/paneActions", () => ({ writeToClipboard: vi.fn(async () => true) }));
 vi.mock("../../../src/keyboard/focusCapture", () => ({ focusKeyboardCapture: vi.fn() }));
 
+import type { LiveState } from "../../../src/chat/live";
 import type { ChatImage, ChatItem } from "../../../src/chat/transcript";
 import { writeToClipboard } from "../../../src/paneActions";
 import type { PaneBox } from "../../../src/paneChrome/paneChrome";
@@ -567,7 +568,7 @@ describe("send button and the line under the box", () => {
     view.setDraft("hi");
     expect([send(), line()]).toEqual([["Send", false, false], ["", SEND]]);
     queue("working");
-    expect([send(), line()]).toEqual([["Queue", false, true], ["Claude is working", "Return to queue"]]);
+    expect([send(), line()]).toEqual([["Queue", false, true], ["", "Return to queue"]]);
     queue("blocked");
     expect([send(), line()]).toEqual([["Queue", false, true], ["Messages wait until you answer", "Return to queue"]]);
     queue("idle", 1); // another message goes first
@@ -595,7 +596,7 @@ describe("send button and the line under the box", () => {
 
   it("has the queue, then the request, then the box, then the line", () => {
     const parts = Array.from(view.el.children, (n) => n.classList[0]);
-    expect(parts).toEqual(["chat__header", "chat__body", "chat__facts", "chat__queue", "chat__footer", "chat__composer", "chat__foot"]);
+    expect(parts).toEqual(["chat__header", "chat__body", "chat__facts", "chat__live", "chat__queue", "chat__footer", "chat__composer", "chat__foot", "shot-sr"]);
   });
 });
 
@@ -823,10 +824,10 @@ describe("stop", () => {
 describe("a queue that waits", () => {
   const messages = [{ id: 7, text: "one", failed: null }];
 
-  it("says that Claude waits for a background agent, and Send sends", () => {
+  it("sends while only a background agent runs", () => {
     view.setDraft("hi");
     setQueue({ status: "working", ready: true });
-    expect([one(".chat__foot span:first-child").textContent, one(".chat__send").title]).toEqual(["Claude waits for a background agent", "Send"]);
+    expect([one(".chat__foot span:first-child").textContent, one(".chat__send").title]).toEqual(["", "Send"]);
   });
 
   it("has Continue only when it stopped", () => {
@@ -1337,5 +1338,68 @@ describe("frame", () => {
     await flush();
     expect(drawImage).not.toHaveBeenCalled();
     expect(view.el.isConnected).toBe(false);
+  });
+});
+
+describe("live line", () => {
+  const state = (over: Partial<LiveState> = {}): LiveState => ({ kind: "tool", label: "Working", text: "Running ls · 0:01", total: "0:05", step: "1", ...over });
+  const parts = (): (string | null)[] => ["label", "step", "total"].map((p) => one(`.chat__live-${p}`).textContent);
+  const said = (): string => one(".chat__live-say").textContent ?? "";
+
+  it("draws each state with its mark, and keeps markup as text", () => {
+    view.setLive(state({ text: HTML }), false);
+    expect(parts()).toEqual(["Working", HTML, "0:05"]);
+    expect(all(".chat__live img, .chat__live b")).toEqual([]);
+    expect(all(".chat__live-mark svg")).toHaveLength(1);
+    view.setLive(state({ kind: "waits", label: "Waits for your answer", text: "", total: "" }), false);
+    expect(all(".chat__live-mark i")).toHaveLength(1);
+    view.setLive(state({ kind: "finished", label: "Finished" }), false);
+    expect(one(".chat__live-mark").textContent).toBe("✓");
+    view.setLive(state({ kind: "lost" }), false);
+    expect(one(".chat__live-mark").textContent).toBe("?");
+    view.setLive(null, false);
+    expect([one(".chat__live").hidden, said()]).toEqual([true, ""]);
+  });
+
+  it("says a new state once, not each second or step", () => {
+    view.setLive(state(), false);
+    expect(said()).toBe("Working");
+    const node = one(".chat__live-say").firstChild;
+    view.setLive(state({ text: "Running ls · 0:02" }), false);
+    view.setLive(state({ text: "Reading a.ts · 0:00", step: "2" }), false);
+    expect(one(".chat__live-say").firstChild).toBe(node);
+    view.setLive(state({ kind: "background", text: "Background agent running", step: "" }), false);
+    expect(said()).toBe("Background agent running");
+  });
+
+  it("gives only a new step a new node, and is still in a hidden window", () => {
+    view.setLive(state(), false);
+    const step = one(".chat__live-step");
+    view.setLive(state({ text: "Running ls · 0:02" }), false);
+    expect(one(".chat__live-step")).toBe(step);
+    view.setLive(state({ step: "2" }), true);
+    expect(one(".chat__live-step")).not.toBe(step);
+    expect(one(".chat__live").classList.contains("is-still")).toBe(true);
+    view.setLive(state({ step: "2" }), false);
+    expect(one(".chat__live").classList.contains("is-still")).toBe(false);
+  });
+});
+
+describe("live line mark", () => {
+  const state = (kind: LiveState["kind"], label = "Working"): LiveState => ({ kind, label, text: "", total: "", step: "" });
+
+  it("stays the same node while the same mark moves", () => {
+    view.setLive(state("tool"), false);
+    const mark = one(".chat__live-mark svg");
+    for (const kind of ["working", "quiet", "background", "tool"] as const) {
+      view.setLive(state(kind), false);
+      expect(one(".chat__live-mark svg")).toBe(mark);
+    }
+  });
+
+  it("says nothing new for a read", () => {
+    view.setLive(state("finished", "Finished"), false);
+    view.setLive(state("reading", ""), false);
+    expect([one(".chat__live").hidden, one(".chat__live-say").textContent]).toEqual([false, "Finished"]);
   });
 });

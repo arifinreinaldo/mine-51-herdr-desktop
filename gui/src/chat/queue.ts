@@ -46,6 +46,10 @@ interface PaneQueue {
   /** The time of the last answer "ready": herdr says `working`, but Claude ended its turn and only a background
    * agent runs. `null` after another answer. */
   readyAt: number | null;
+  /** The answers also show that a background agent is the reason. */
+  agent: boolean;
+  /** The time of the last answer `busy`. `null` after another answer. */
+  busyAt: number | null;
   /** The first and the last `free` of a row without another answer. */
   free: { since: number; last: number } | null;
   /** The user stopped Claude from Chat, and no turn started since. */
@@ -86,6 +90,8 @@ export function createChatQueue(now: () => number) {
         status: null,
         idleSince: null,
         readyAt: null,
+        agent: false,
+        busyAt: null,
         free: null,
         stopped: false,
         ask: null,
@@ -120,6 +126,8 @@ export function createChatQueue(now: () => number) {
     const { free, stopped } = pane;
     const row = free && now() - free.last < 2 * READY_MS ? free : null;
     pane.free = { since: row?.since ?? now(), last: now() };
+    // One `free` after a stop lets a message go, but it does not show an agent.
+    pane.agent = row !== null && ask.at - row.since >= FREE_MS;
     return stopped || (row !== null && (ask.isLast ? isReady(pane) : ask.at - row.since >= FREE_MS));
   }
 
@@ -152,6 +160,16 @@ export function createChatQueue(now: () => number) {
       const pane = panes.get(paneId);
       return pane !== undefined && isReady(pane);
     },
+    /** Claude shows its prompt, and only a background agent runs. */
+    background(paneId: string): boolean {
+      const pane = panes.get(paneId);
+      return pane !== undefined && pane.agent && isReady(pane);
+    },
+    /** A recent answer says that a turn of Claude runs. */
+    busy(paneId: string): boolean {
+      const pane = panes.get(paneId);
+      return pane?.status === "working" && pane.busyAt !== null && now() - pane.busyAt < 2 * READY_MS;
+    },
     /** Starts a question if a working Claude is ready, or gives `null` when nobody needs the answer now.
      * `queue`: for a message that can go by itself. `shown`: also for a Chat on the screen. `now`: directly before a send. */
     ask(paneId: string, reason: "queue" | "shown" | "now"): Ask | null {
@@ -171,6 +189,8 @@ export function createChatQueue(now: () => number) {
       const pane = panes.get(paneId);
       if (!pane || pane.ask !== ask) return false;
       ask.open = false;
+      if (word === "ready") pane.agent = true;
+      pane.busyAt = word === "busy" ? now() : null;
       const ready = word === "ready" || (word === "free" && isFree(pane, ask));
       if (word !== "free") pane.free = null;
       pane.readyAt = ready ? now() : null;
@@ -235,7 +255,7 @@ export function createChatQueue(now: () => number) {
       const pane = get(paneId);
       if (pane.sent && pane.sent.end !== null) pane.sent = null;
       // A question from before the end can still say `busy`.
-      Object.assign(pane, { stopped: pane.status === "working", free: null, readyAt: null, ask: null });
+      Object.assign(pane, { stopped: pane.status === "working", free: null, readyAt: null, busyAt: null, ask: null });
     },
     /** Claude is gone from the pane, and it is not suspended. True: the queue stops now. */
     claudeLeft(paneId: string): boolean {
@@ -263,7 +283,7 @@ export function createChatQueue(now: () => number) {
     setStatus(paneId: string, status: AgentStatus | null): void {
       const pane = get(paneId);
       pane.status = status;
-      if (status !== "working") Object.assign(pane, { readyAt: null, free: null, stopped: false, ask: null });
+      if (status !== "working") Object.assign(pane, { readyAt: null, busyAt: null, free: null, stopped: false, ask: null });
       if (status === null) pane.away = true;
       if (status !== "idle" && status !== "done") pane.idleSince = null;
       else pane.idleSince ??= now();
@@ -289,7 +309,7 @@ export function createChatQueue(now: () => number) {
       if (pane.away) Object.assign(pane, { session: null, away: false }); // the user chose this Claude
       pane.messages = pane.messages.map((m) => (m.id === id ? { ...m, failed: null } : m));
       pane.sent = { id, end: null, worked: false, busy: pane.status === "working", text: inTurn ? null : text };
-      Object.assign(pane, { readyAt: null, free: null, stopped: false, ask: null });
+      Object.assign(pane, { readyAt: null, busyAt: null, free: null, stopped: false, ask: null });
     },
     end(paneId: string, error: string | null): void {
       const pane = panes.get(paneId);

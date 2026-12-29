@@ -13,13 +13,14 @@ The user answers the questions and the permission prompts of Claude in the termi
   - `chat_reveal_file(root, path)` shows a file in Finder or Explorer. It never opens the file.
 - `src/chat/transcript.ts` - pure: `parseTranscript` makes `ChatItem`s from lines.
 - `src/chat/turn.ts` - pure: `pendingRequests` (what Claude waits for), `turnFacts`, `textRoles` (remark or answer), `rowMarks` (heads and day lines).
+- `src/chat/live.ts` - pure: `liveState` (the live line), `stepText`, `maskSecrets`.
 - `src/chat/queue.ts` - pure: `createChatQueue`, the messages that wait for Claude, by pane.
 - `src/chat/mentions.ts` - pure: `mentionParts` finds file mentions, `splitDraft` and `joinDraft` change a draft to quote, text and files and back.
 - `src/chat/reply.ts` - pure: the string form of a quote (`makeQuote`, `quoteForm`, `splitQuote`).
 - `src-tauri/src/agent_suspend.rs` - `herdr_cli` with `send_claude` (`message_text`, `prompt_state`), `claude_ready` (`ClaudeRules`) and `stop_claude` (`is_returned`). See [[agent-suspend]].
 - `src-tauri/src/folder_picker.rs` - `pick_files`, the file dialog of the add button.
 - `src/chat/markdown.ts` - `renderMarkdown`, `codeCard`, `shortened`, `imagePaths`.
-- `src/ui/chatView.ts` - `createChatView`: header, messages, facts line, queue, footer, message box, scroll place, image tiles.
+- `src/ui/chatView.ts` - `createChatView`: header, messages, facts line, live line, queue, footer, message box, scroll place, image tiles.
 - `src/chat/model.ts` - `modelUse` (the model and the effort from the transcript), `modelGroups`, `hasEffort`.
 - `src/ui/modelMenu.ts` - `createModelLabel`: the label next to Send and its menu.
 - `src/ui/zoomImage.ts` - `createZoomImage`: the enlarged image with its zoom.
@@ -58,6 +59,32 @@ The user answers the questions and the permission prompts of Claude in the termi
 - Diffs start closed. `setItems` keeps the open state of a row.
 - `textRoles` gives the classes `is-remark` (dim) and `is-answer` (larger). They are not in `sig`, so a change draws no node again. The last turn has an answer only when Claude stopped.
 - A rule that cannot decide shows the content.
+
+## Live line
+The line above the message box shows what Claude does (`docs/working-line-spec.md`). `drawLive` in `appChat.ts` gives the facts to `liveState`.
+
+| State | Comes from |
+|---|---|
+| Step | status `working`, and the newest tool call of the last turn has no result |
+| Thinking | the newest transcript line ends with a `thinking` block |
+| Still working | `working`, no open call, a `busy` answer of `claude_ready` in the last 6 s, and no new line for 3 min |
+| Background agent | `queue.background`: `claude_ready` says `ready`, or two `free` answers 2 s apart |
+| Waits | the footer is `blocked` |
+| Finished | `idle` or `done`, and the last turn has a reply and no stop note |
+| Status not known | `lastConnectionStatus` is not `connected` |
+
+- The total time starts at the last message of the user. "Worked for" ends at the last line of Claude. Without that message in memory, or after a task notification woke Claude, no time shows. A message that Claude reads during a turn starts the time again.
+- The number of background agents is not known, because `claude_ready` gives one word. The line shows no number.
+- Old lines (`newer`, a failed read, no read since a change) show "Working" without a step or a time.
+- A Chat that shows again reads before it names a step.
+- During the read after a turn, the line keeps its place without a text (`reading`). "Finished" stays.
+- A reply with `isApiErrorMessage` gives no line.
+- Only another kind of mark replaces the star, so its motion does not start again at each step.
+- `stepOf` masks each call once. A mask that reads a name starts at the start of a word only, else 2,000 characters take a second.
+- A `working` Claude that was just stopped shows no line.
+- The 1 s timer runs only while a Chat on the screen counts a time, and the window shows. `is-still` stops the mark.
+- `maskSecrets` hides header values, URL user names, key values, secret flags and known key forms in the step. It cannot know each form. The tool rows and the permission card show the full command.
+- A screen reader reads `.chat__live-say` once for each state.
 
 ## Message rows
 - Each user message has a head with the time. Claude has a head on its first row after a user message. A line shows the day before the first row of each day.
@@ -131,7 +158,7 @@ The user answers the questions and the permission prompts of Claude in the termi
 - The quote of a reply has the form `Replying to your message from 14:31:`, then lines with `> `, then an empty line. An empty quote line is `>`. A text is a quote only if `quoteForm` gives the same string again.
 - A quote has at most 1,000 characters. An `@` that can start a file mention becomes `(at)`, or Claude would attach the file again.
 - A click on the quote of a sent message goes to the quoted message if exactly one earlier message in memory has the text.
-- The line under the box tells the state of Claude and what Return does.
+- The line under the box tells what Return does, and that messages wait for an answer. The live line tells the state of Claude.
 - A mention is `@path`, or `@"path"` if the path has a space or another special character. A path with a quote or a new line cannot be a mention, so it goes in the text.
 - A paste with an image and no text saves the image. A paste with text stays a normal paste, but the names of the pasted image files do not count as text. Send waits for the save.
 - `chat_save_pasted_image` writes `pasted-<date>-<time>-<n>.<ext>` in `chat-images` of the app cache. The time is UTC. Only the user can read the file. Each paste deletes the files in this folder that are older than 30 days.

@@ -5,6 +5,7 @@
 import type { AgentStatus } from "../agents";
 import { copyOnClick, imagePaths, renderMarkdown, shortened } from "../chat/markdown";
 import { canMention, fileName, joinDraft, mentionParts, shortMentions, splitDraft, withoutSent, type Draft } from "../chat/mentions";
+import type { LiveState } from "../chat/live";
 import type { Effort } from "../chat/model";
 import type { ChatImage, ChatItem, ToolState } from "../chat/transcript";
 import type { QueuedMessage } from "../chat/queue";
@@ -74,6 +75,8 @@ export interface ChatView {
   setFooter(footer: ChatFooter, request?: PendingRequest): void;
   /** The line above the message box. `null` hides it. */
   setFacts(facts: TurnFacts | null): void;
+  /** The line above the message box. `still`: the window is hidden, so nothing moves. */
+  setLive(state: LiveState | null, still: boolean): void;
   setQueue(queue: QueueState): void;
   /** The model label next to Send. */
   setModel(state: ModelLabelState): void;
@@ -382,6 +385,17 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   const factsEl = el("div", "chat__facts");
   factsEl.hidden = true;
+  const liveEl = el("div", "chat__live");
+  liveEl.hidden = true;
+  const liveMark = el("span", "chat__live-mark");
+  liveMark.setAttribute("aria-hidden", "true");
+  const liveLabel = el("span", "chat__live-label");
+  let liveStep = el("span", "chat__live-step");
+  const liveTotal = el("span", "chat__live-total");
+  liveEl.append(liveMark, liveLabel, liveStep, liveTotal);
+  // Out of the line: a screen reader must not miss the first state of a hidden line.
+  const liveSay = el("span", "shot-sr chat__live-say");
+  liveSay.setAttribute("role", "status");
   const queueEl = el("div", "chat__queue");
   queueEl.setAttribute("role", "group");
   queueEl.setAttribute("aria-label", "Queued messages");
@@ -448,7 +462,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const stateHint = el("span");
   const keyHint = el("span", "chat__keys");
   foot.append(stateHint, keyHint);
-  root.append(header, body, factsEl, queueEl, footer, composer, foot);
+  root.append(header, body, factsEl, liveEl, queueEl, footer, composer, foot, liveSay);
 
   // The view has the focus, not the log, so the scroll keys need help.
   root.addEventListener("keydown", (event) => {
@@ -1202,9 +1216,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     const inTurn = agent === "working" && !isBetweenTurns;
     waits = inTurn || agent === "blocked" || messages.length > 0;
     updateSend();
-    let hint = agent === "blocked" ? "Messages wait until you answer" : "";
-    if (agent === "working") hint = inTurn ? "Claude is working" : "Claude waits for a background agent";
-    setText(stateHint, hint);
+    setText(stateHint, agent === "blocked" ? "Messages wait until you answer" : "");
     stopButton.hidden = !inTurn && !stopping;
     stopButton.disabled = stopping;
     stopButton.title = stopping ? "Stopping" : `Stop (${STOP_DISPLAY})`;
@@ -1384,6 +1396,36 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     updateFacts();
   }
 
+  let liveKind: LiveState["kind"] | null = null;
+  /** A new mark starts its motion again, so only another mark replaces it. */
+  let markKind = "";
+  /** The step on the screen. A new one fades in. */
+  let stepKey = "";
+  function setLive(next: LiveState | null, still: boolean): void {
+    liveEl.hidden = next === null;
+    liveEl.classList.toggle("is-still", still);
+    const kind = next?.kind ?? null;
+    if (kind !== liveKind) {
+      liveKind = kind;
+      liveEl.className = `chat__live is-${kind}${still ? " is-still" : ""}`;
+      const mark = kind === "waits" || kind === "finished" || kind === "lost" || kind === "reading" ? kind : "star";
+      if (mark !== markKind) liveMark.replaceChildren(liveMarkOf(kind));
+      markKind = mark;
+      // Said once for each state, not each second or step. A read is no state.
+      if (kind !== "reading") setText(liveSay, next ? (kind === "background" ? next.text : next.label) : "");
+    }
+    const key = next?.step ?? "";
+    if (key !== stepKey) {
+      stepKey = key;
+      const node = el("span", key === "" ? "chat__live-step" : "chat__live-step is-new");
+      liveStep.replaceWith(node);
+      liveStep = node;
+    }
+    setText(liveLabel, next?.label ?? "");
+    setText(liveStep, next?.text ?? "");
+    setText(liveTotal, next?.total ?? "");
+  }
+
   function setHeader(next: AgentStatus, title: string, age: string): void {
     if (next !== dotStatus) {
       const newDot = createStatusDotOrSlot(next);
@@ -1406,6 +1448,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     setHeader,
     setFooter,
     setFacts,
+    setLive,
     setQueue,
     setModel: modelLabel.set,
     setStatus,
@@ -1500,6 +1543,19 @@ function stateText(state: ToolState, item: { command: boolean; exitCode: number 
     case "none":
       return "";
   }
+}
+
+/** The mark of the live line. A star moves while Claude works. */
+function liveMarkOf(kind: LiveState["kind"] | null): Node {
+  if (kind === "waits") return el("i");
+  if (kind === "reading") return document.createTextNode("");
+  if (kind === "finished" || kind === "lost") return document.createTextNode(kind === "finished" ? "✓" : "?");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2");
+  svg.append(path);
+  return svg;
 }
 
 function detailsOf(node: HTMLElement): HTMLDetailsElement | null {

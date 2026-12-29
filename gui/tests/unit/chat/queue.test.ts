@@ -434,3 +434,41 @@ describe("stop", () => {
     expect(queue.holds("q")).toBe(false);
   });
 });
+
+describe("background", () => {
+  const answer = (word: ReadyWord): boolean => queue.answer("p", queue.ask("p", "now")!, word);
+
+  it("needs the rule of the agent, or two free answers", () => {
+    answer("ready");
+    expect(queue.background("p")).toBe(true);
+    answer("busy");
+    expect(queue.background("p")).toBe(false);
+    answer("free");
+    expect(queue.background("p")).toBe(false);
+    now += 3000;
+    queue.answer("p", queue.ask("p", "shown")!, "free");
+    expect(queue.background("p")).toBe(true);
+  });
+
+  it("is not shown by the first free after a stop", () => {
+    queue.endTurn("p");
+    expect(answer("free")).toBe(true);
+    expect(queue.background("p")).toBe(false);
+  });
+});
+
+describe("busy", () => {
+  const answer = (word: ReadyWord | null): boolean => queue.answer("p", queue.ask("p", "now")!, word);
+
+  it("holds only for a recent answer busy", () => {
+    expect(queue.busy("p")).toBe(false);
+    answer("busy");
+    expect(queue.busy("p")).toBe(true);
+    now += 6000;
+    expect(queue.busy("p")).toBe(false);
+    answer("busy");
+    answer("ready");
+    answer(null); // one failed question during a background agent
+    expect(queue.busy("p")).toBe(false);
+  });
+});

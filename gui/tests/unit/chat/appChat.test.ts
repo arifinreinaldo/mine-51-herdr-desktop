@@ -50,7 +50,7 @@ vi.mock("../../../src/kanbanPlan", () => ({ listAgents: mocks.listAgents }));
 vi.mock("../../../src/appAgentSuspend", () => ({ claimPane: mocks.claimPane, requestResume: mocks.requestResume }));
 vi.mock("../../../src/appTerminalMouse", () => ({ clearSelectionOnInput: vi.fn() }));
 vi.mock("../../../src/appState", () => ({
-  appState: { snapshot: null, settings: { suspendedAgents: {}, fontSize: 14 }, chatPanes: new Set<string>(), renderer: null },
+  appState: { snapshot: null, lastConnectionStatus: "connected", settings: { suspendedAgents: {}, fontSize: 14 }, chatPanes: new Set<string>(), renderer: null },
   seenDoneTabs: { effectiveStatus: (_: string, status: string) => status },
   statusAge: { ageMs: () => 180_000 },
 }));
@@ -73,6 +73,7 @@ vi.mock("../../../src/ui/chatView", async (original) => ({
       setHeader: vi.fn(),
       setFooter: vi.fn(),
       setFacts: vi.fn(),
+      setLive: vi.fn(),
       setQueue: vi.fn(),
       setModel: vi.fn(),
       setStatus: vi.fn(),
@@ -1649,5 +1650,117 @@ describe("header and footer", () => {
     applyChatZoom();
     expect(chatLayerEl.style.getPropertyValue("--chat-zoom")).toBe("1.5");
     appState.settings.fontSize = 14;
+  });
+});
+
+describe("live line", () => {
+  const shown = (): { kind: string; text: string; total: string } | null => view().setLive.mock.lastCall?.[0] ?? null;
+  const still = (): unknown => view().setLive.mock.lastCall?.[1];
+  const status = (value: string): void => publish({ agents: { p1: { status: value, seq: 2 } } });
+  const stamp = (): string => new Date(Date.now()).toISOString();
+  const working = (): object => ({
+    ...chunk([0]),
+    lines: [
+      { offset: 0, entry: { type: "user", timestamp: stamp(), message: { role: "user", content: "go" } } },
+      { offset: 1, entry: { type: "assistant", timestamp: stamp(), message: { content: [{ type: "tool_use", id: "t", name: "Bash", input: { command: "npm test" } }] } } },
+    ],
+  });
+  const calls = (): number => view().setLive.mock.calls.length;
+  const start = async (): Promise<void> => {
+    status("working");
+    mocks.invoke.mockResolvedValueOnce(working());
+    await open();
+  };
+  afterEach(() => {
+    appState.lastConnectionStatus = "connected";
+  });
+
+  it("counts each second while the step runs", async () => {
+    await start();
+    expect(shown()).toMatchObject({ kind: "tool", text: "Running npm test · 0:00", total: "0:00" });
+    mocks.invoke.mockImplementation(async () => chunk([], { end: 1 }));
+    await settle(1000);
+    expect(shown()).toMatchObject({ text: "Running npm test · 0:01", total: "0:01" });
+    await settle(1000);
+    expect(shown()?.text).toBe("Running npm test · 0:02");
+  });
+
+  it("has no running timer in a hidden pane or a hidden window", async () => {
+    await start();
+    await settle(); // jsdom starts a 0 ms timer on each focus call
+    const timers = vi.getTimerCount();
+    boxesOf();
+    await settle();
+    expect(vi.getTimerCount()).toBe(timers - 1); // the live timer
+    let count = calls();
+    await settle(6000);
+    expect(calls()).toBe(count);
+    boxesOf("p1");
+    await settle();
+    setHidden(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(still()).toBe(true);
+    count = calls();
+    await settle(6000);
+    expect(calls()).toBe(count);
+    setHidden(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(still()).toBe(false);
+    await settle(1000);
+    expect(calls()).toBeGreaterThan(count + 1);
+  });
+
+  it("shows no step from old lines after a hidden time", async () => {
+    await start();
+    boxesOf();
+    const slow = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(slow.promise);
+    boxesOf("p1");
+    expect(shown()).toMatchObject({ kind: "working", text: "" });
+    slow.resolve(chunk([], { end: 1 }));
+    await settle();
+    expect(shown()?.kind).toBe("tool");
+  });
+
+  it("goes from working to waiting to working to finished", async () => {
+    await start();
+    status("blocked");
+    expect(shown()?.kind).toBe("waits");
+    status("working");
+    await settle();
+    status("done");
+    await settle();
+    expect(shown()).toBeNull(); // the call has no result, so nothing says that it finished
+    mocks.invoke.mockResolvedValueOnce(chunk([2], { lines: [{ offset: 2, entry: { type: "assistant", timestamp: stamp(), message: { content: "done" } } }] }));
+    await settle(1500);
+    expect(shown()?.kind).toBe("finished");
+  });
+
+  it("keeps the line while it reads after the turn and after a return", async () => {
+    await start();
+    const end = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(end.promise);
+    status("done");
+    expect(shown()?.kind).toBe("reading");
+    end.resolve(chunk([2], { lines: [{ offset: 2, entry: { type: "user", timestamp: stamp(), message: { content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } } }] }));
+    await settle();
+    expect(shown()?.kind).toBe("finished");
+    boxesOf();
+    const again = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(again.promise);
+    view().setLive.mockClear();
+    boxesOf("p1");
+    again.resolve(chunk([], { end: 2 }));
+    await settle();
+    expect(view().setLive.mock.calls.map(([line]) => line?.kind)).not.toContain(undefined);
+    expect(shown()?.kind).toBe("finished");
+  });
+
+  it("does not stay on Working when the connection to herdr is lost", async () => {
+    await start();
+    appState.lastConnectionStatus = "disconnected";
+    await settle(3000);
+    expect(shown()?.kind).toBe("lost");
+    expect(vi.getTimerCount()).toBe(1); // only the poll
   });
 });
