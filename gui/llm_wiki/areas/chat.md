@@ -10,8 +10,11 @@ The user answers the questions and the permission prompts of Claude in the termi
   - `transcript_image(sessionId, offset, index)` returns a data URL.
   - `chat_image_file(root, path)` returns the bytes of an image file.
 - `src/chat/transcript.ts` - pure: `parseTranscript` makes `ChatItem`s from lines.
+- `src/chat/turn.ts` - pure: `pendingRequests` (what Claude waits for), `turnFacts`, `textRoles` (remark or answer).
+- `src/chat/queue.ts` - pure: `createChatQueue`, the messages that wait for Claude, by pane.
 - `src/chat/markdown.ts` - `renderMarkdown`, `codeCard`, `shortened`, `imagePaths`.
-- `src/ui/chatView.ts` - `createChatView`: header, messages, message box, footer, scroll place, image tiles.
+- `src/ui/chatView.ts` - `createChatView`: header, messages, facts line, queue, footer, message box, scroll place, image tiles.
+- `src/ui/zoomImage.ts` - `createZoomImage`: the enlarged image with its zoom.
 - `src-tauri/src/agent_suspend.rs` - `HerdrCliOp::SendClaude`, `message_text`, `prompt_state`: the send.
 - `src/dragDropFiles.ts` - a file drop on a pane with Chat goes to `addFilesToChat`.
 - `src/appChat.ts` - the controller: `initChat`, `toggleChat`, `applyChatZoom`.
@@ -39,9 +42,44 @@ The user answers the questions and the permission prompts of Claude in the termi
 - Rust skips the line types in `BOOKKEEPING`. Another type without a `message` does not show. A bad line or an unknown message type shows as unknown content.
 - When Claude Code changes its format, start with `BOOKKEEPING` and `parseTranscript`.
 
+## Turns
+- A tool call without a result is `running` while Claude works, `waiting` while Claude is blocked, and `none` in other cases.
+- `refused`: the result is an error that starts with `REFUSED` (in `transcript.ts`). When a refused command shows as "Failed", start there.
+- A row shows the real command. The description of Claude is in the `title` and in the open row. A failed row also shows its last 3 output lines.
+- Diffs start closed. `setItems` keeps the open state of a row.
+- `textRoles` gives the classes `is-remark` (dim) and `is-answer` (larger). They are not in `sig`, so a change draws no node again. The last turn has an answer only when Claude stopped.
+- A rule that cannot decide shows the content.
+
+## Pending request
+- When Claude is blocked, the footer is a card with each `waiting` call after the last user message. The full command shows, and "Scroll to see all of it" shows while a part is out of view.
+- An input with an unknown shape shows as JSON.
+- Without a call, or with only an `Agent` or `Task` call, the card says "Chat can't see the request. Check the terminal." A subagent writes in its own transcript.
+- Each status change starts a read (`expectRead`). Only a read that started after the change makes `chat.fresh` true. Before that, the card says "Claude is waiting for your answer", and no facts show. After 3 s (`REQUEST_MS`) the card says "can't see".
+- With an `Agent` or `Task` call that has no result, the title says that the call only may be the request. A background subagent has a result at once, so Chat cannot know that it waits.
+- The card shows each other input key as JSON, so a new key of Claude Code is not hidden.
+- A Chat on old messages (`newer`) names no request and no facts, because the last turn is not in memory.
+
+## Facts line
+- It shows above the message box when Claude is idle or done: files edited, failures not fixed, start of the answer. Each one scrolls to its row.
+- "Edited here" counts the edit tools only, not the files that a command or a subagent changes.
+- A failure is fixed if the same command succeeds later. The description can differ.
+- A background command that fails later does not count as a failure: its result only says that it started.
+
+## Queue
+- While Claude works or is blocked, Enter adds the message to the queue of the pane. A message also waits behind another one, and for 5 s after a send if Claude did not start.
+- Cowbell holds the queue, because nothing outside Claude Code can remove one message from the queue of Claude.
+- `runQueues` runs on each snapshot and each 250 ms while a message waits, also without a Chat. It sends the first message when Claude is idle or done for 1 s (`IDLE_MS`).
+- After a send it waits until Claude worked and stopped, or 5 s if Claude does not start (`START_MS`).
+- "Send now" sends one message at once. Claude then reads it during the turn. A blocked, suspended or ended Claude has no such button.
+- A failed send keeps the message, shows the reason and stops the queue. Only "Send now" on the failed message or its X starts it again. After `send_unknown` or `prompt_not_sent`, look at the terminal first: a second send can double the message.
+- Another Claude also stops the queue: Claude left the pane without a suspend, or the session id changed (`/clear` too). "Send now" on any message starts it again.
+- The snapshot has no session ids. `sendDue` therefore lists the agents before each automatic send. An unknown id does not stop the queue. If the list fails, the message waits, a note says so, and Cowbell tries again after 2 seconds. If Claude was away (suspended, or not in a snapshot), its known session must show again. If the id is unknown then, the queue stops.
+- If no visible Chat can show the reason, a notice shows it.
+- The queue is in memory. It ends with its pane and with Cowbell. A snapshot without panes (a starting server) does not end it.
+
 ## Message box
-- The box shows while Claude is idle or works. A blocked, suspended or ended Claude shows the footer with its button instead. The text stays.
-- Enter sends. Shift+Enter makes a new line. While Claude works, Claude puts the message in its queue.
+- The box shows while Claude is idle, works or is blocked. A suspended or ended Claude shows the footer with its button instead. The text stays.
+- Enter sends, or adds to the queue. Shift+Enter makes a new line.
 - `sendMessage` calls `herdr_cli` with `send_claude`. `agent.prompt` is not open to the GUI connection, so the call uses the herdr CLI.
 - Rust reads the prompt of Claude first, with `agent read --source recent --format ansi`. It sends only into an empty prompt. `agent prompt` types after a draft, and its Enter sends both.
 - `prompt_state` looks for a `❯` line between two rules. Dim text is a hint of Claude, other text is a draft. A dialog, the shell mode or a new layout gives `Unknown`, and Rust refuses.
@@ -71,6 +109,8 @@ The user answers the questions and the permission prompts of Claude in the termi
 - An enlarged image opens in a dialog. With one pane in a window of 1500 px or more, it opens beside the messages (`.chat-preview`).
 - Images show as thumbnails of 160 px or less. A click on the thumbnail or `Open` enlarges the image.
 - An image that the user mentions with `@` is an `attachment` line of type `file` in the transcript. Rust gives it an image block, and `parseTranscript` adds it to the message.
+- The enlarged image zooms from "fit" to 8 times "fit": pinch, Ctrl and the wheel, a double click, the buttons, and the keys `+`, `-` and `0`. It scrolls in its own box, `.chat-zoom`.
+- WKWebView sends a pinch as `gesturestart` and `gesturechange`. Chromium sends `wheel` with `ctrlKey`. No other code in Cowbell handles a pinch.
 - `Close`, another image, another session and the end of the Chat free the full-size image.
 
 ## Security

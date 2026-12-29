@@ -5,11 +5,14 @@
 import type { AgentStatus } from "../agents";
 import { imagePaths, renderMarkdown, shortened } from "../chat/markdown";
 import type { ChatImage, ChatItem, ToolState } from "../chat/transcript";
+import type { QueuedMessage } from "../chat/queue";
+import { textRoles, type PendingRequest, type RequestPart, type TurnFacts } from "../chat/turn";
 import { debounce } from "../debounce";
 import type { PaneBox } from "../paneChrome/paneChrome";
 import { diffLinesElement } from "./diffView";
 import { openModal } from "./modal";
 import { createStatusDotOrSlot, statusWord } from "./statusDot";
+import { createZoomImage } from "./zoomImage";
 
 export type ChatStatus = "empty" | "loading" | "unreadable" | "ready";
 export type ChatFooter = "normal" | "blocked" | "suspended" | "ended";
@@ -21,18 +24,35 @@ export interface ChatCallbacks {
   onNewest(): void;
   /** Call `setSending` and then `sent` or `setNote`. */
   onSend(text: string): void;
+  /** Both take the id of a message in the queue. */
+  onSendNow(id: number): void;
+  onUnqueue(id: number): void;
   /** Both give a data URL. A failure rejects with the `ApiError` of the command. */
   loadImage(image: ChatImage): Promise<string>;
   loadImageFile(path: string): Promise<string>;
 }
 
+export interface QueueState {
+  messages: readonly QueuedMessage[];
+  sendingId: number | null;
+  /** Why the queue stopped. */
+  error: string | null;
+  /** `null`: no Claude, or a suspended one. */
+  status: AgentStatus | null;
+}
+
 export interface ChatView {
   el: HTMLElement;
   setHeader(status: AgentStatus, title: string, age: string): void;
-  setFooter(footer: ChatFooter): void;
+  /** `request`: what a blocked Claude waits for, when it is known. */
+  setFooter(footer: ChatFooter, request?: PendingRequest): void;
+  /** The line above the message box. `null` hides it. */
+  setFacts(facts: TurnFacts | null): void;
+  setQueue(queue: QueueState): void;
   setStatus(status: ChatStatus): void;
-  /** `older`: the file has lines before these items. `newer`: the items do not reach the end of the file. */
-  setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean }): void;
+  /** `older`: the file has lines before these items. `newer`: the items do not reach the end of the file.
+   * `live`: Claude did not end the last turn. */
+  setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean; live?: boolean }): void;
   /** `null` hides the view. */
   place(box: PaneBox | null): void;
   /** Focuses the message box, or the view when the box does not show. */
@@ -50,8 +70,11 @@ export interface ChatView {
 
 const BOTTOM_PX = 24;
 const LINE_SCROLL_PX = 40;
+/** The space above a row that a fact goes to. */
+const ROW_MARGIN_PX = 12;
 const VIEW_MARGIN_PX = 800;
 const MAX_TILES = 20;
+const ERROR_LINES = 3;
 const RESIZE_MS = 200;
 /** A tile that grows past this factor draws again. A smaller one only scales in CSS. */
 const REDRAW_FACTOR = 1.25;
@@ -59,7 +82,7 @@ const REDRAW_FACTOR = 1.25;
 const PREVIEW_BESIDE = "(min-width: 1500px)";
 const CANT_SHOW = "Can't show this image";
 
-/** `normal` shows the message box in place of the footer. */
+/** `normal` shows no footer. The message box shows with `normal` and `blocked`: a message can wait in the queue. */
 const FOOTERS: Record<Exclude<ChatFooter, "normal">, { icon: string; text: string; button: string }> = {
   blocked: { icon: "question", text: "Claude is waiting for your answer", button: "Answer in Terminal" },
   suspended: {
@@ -131,7 +154,6 @@ interface Tile {
 
 interface Held {
   sig: string;
-  kind: ChatItem["kind"];
   node: HTMLElement;
 }
 
@@ -212,6 +234,13 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   preview.setAttribute("aria-label", "Image preview");
   body.append(log, stateEl, pill, preview);
 
+  const factsEl = el("div", "chat__facts");
+  factsEl.hidden = true;
+  const queueEl = el("div", "chat__queue");
+  queueEl.setAttribute("role", "group");
+  queueEl.setAttribute("aria-label", "Queued messages");
+  queueEl.hidden = true;
+
   const footer = el("div", "chat__footer");
   footer.setAttribute("role", "status");
 
@@ -233,7 +262,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const actions = el("div", "chat__actions");
   actions.append(note, terminalButton, sendButton);
   composer.append(input, actions);
-  root.append(header, body, footer, composer);
+  root.append(header, body, factsEl, queueEl, footer, composer);
 
   // The view has the focus, not the log, so the scroll keys need help.
   root.addEventListener("keydown", (event) => {
@@ -255,6 +284,9 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     event.preventDefault();
     log.scrollTop += steps[event.key];
   });
+
+  /** Tells that the request in the footer goes on below. */
+  let updateMore = (): void => {};
 
   // --- Scroll place ---
 
@@ -280,12 +312,18 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   function restorePlace(): void {
     if (log.clientHeight === 0) return; // hidden
-    if (atBottom) {
-      log.scrollTop = log.scrollHeight;
-      return;
-    }
     const node = anchor && nodes.get(anchor.key)?.node;
-    if (anchor && node) log.scrollTop += topOf(node) - anchor.top;
+    if (atBottom) log.scrollTop = log.scrollHeight;
+    else if (anchor && node) log.scrollTop += topOf(node) - anchor.top;
+    updateFacts();
+  }
+
+  function goToRow(key: string | null): void {
+    const node = key === null ? undefined : nodes.get(key)?.node;
+    if (!node) return;
+    log.scrollTop += topOf(node) - ROW_MARGIN_PX;
+    holdPlace();
+    updateFacts();
   }
 
   function updatePill(): void {
@@ -302,7 +340,36 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     } else {
       holdPlace();
     }
+    updateFacts();
   });
+
+  // --- Facts ---
+
+  let facts: TurnFacts | null = null;
+  const factsLabel = el("span", "", "Since your last message:");
+  const filesFact = button("chat-fact", "", () => goToRow(facts?.firstEdit ?? null));
+  const failuresFact = button("chat-fact is-failed", "", () => goToRow(facts?.lastFailure ?? null));
+  const answerFact = button("chat-fact", "Start of answer ↑", () => goToRow(facts?.answer ?? null));
+  factsEl.append(factsLabel, filesFact, failuresFact, answerFact);
+
+  /** The answer has a fact only while its start is above the visible part. */
+  function updateFacts(): void {
+    const height = log.clientHeight;
+    const { atLeast = false, files = 0, failures = 0, answer = null } = facts ?? {};
+    const count = (n: number, noun: string, rest: string): string =>
+      `${atLeast ? "At least " : ""}${n} ${noun}${n === 1 ? "" : "s"} ${rest}`;
+    setText(filesFact, count(files, "file", "edited here"));
+    setText(failuresFact, count(failures, "failure", "not fixed"));
+    const node = answer === null ? undefined : nodes.get(answer)?.node;
+    filesFact.hidden = files === 0;
+    failuresFact.hidden = failures === 0;
+    answerFact.hidden = !node || topOf(node) >= 0;
+    const hadFocus = factsEl.contains(document.activeElement);
+    factsEl.hidden = filesFact.hidden && failuresFact.hidden && answerFact.hidden;
+    if (hadFocus && (document.activeElement as HTMLElement).closest("[hidden]")) focus();
+    // At once: a scroll event before the size observer would read the lower log as a scroll by the user.
+    if (atBottom && log.clientHeight !== height) log.scrollTop = log.scrollHeight;
+  }
 
   // --- Images ---
 
@@ -394,6 +461,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const sizeObserver = new ResizeObserver(() => {
     restorePlace();
     redrawTiles();
+    updateMore();
   });
   sizeObserver.observe(log);
   sizeObserver.observe(column);
@@ -412,31 +480,6 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     return tile;
   }
 
-  /** The full size. `drop` frees it, also while it loads. */
-  function fullImage(name: string, load: () => Promise<string>): { nodes: HTMLElement[]; drop: () => void } {
-    const image = el("img");
-    image.alt = name;
-    image.hidden = true;
-    const note = el("p", "chat-image-modal__note", `Loading ${name}`);
-    let dropped = false;
-    load().then(
-      (url) => {
-        if (dropped) return;
-        image.src = url;
-        image.hidden = false;
-        note.remove();
-      },
-      () => setText(note, CANT_SHOW),
-    );
-    return {
-      nodes: [note, image],
-      drop: () => {
-        dropped = true;
-        image.removeAttribute("src");
-      },
-    };
-  }
-
   let dropPreview: (() => void) | null = null;
   function closePreview(): void {
     dropPreview?.();
@@ -448,8 +491,9 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   function enlarge(name: string, load: () => Promise<string>): void {
     if (root.classList.contains("is-single") && window.matchMedia?.(PREVIEW_BESIDE).matches) {
       closePreview();
-      const { nodes: parts, drop } = fullImage(name, load);
-      dropPreview = drop;
+      const zoom = createZoomImage(name, load);
+      dropPreview = zoom.drop;
+      preview.onkeydown = zoom.onKeydown;
       const title = el("span", "chat-preview__name", name);
       title.title = name;
       const bar = el("div", "chat-preview__header");
@@ -457,22 +501,25 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
         closePreview();
         root.focus();
       });
-      bar.append(title, close);
-      const content = el("div", "chat-preview__body");
-      content.append(...parts);
-      preview.append(bar, content);
+      bar.append(title, zoom.tools, close);
+      preview.append(bar, zoom.stage);
       root.classList.add("has-preview");
       return;
     }
-    const { nodes: parts, drop } = fullImage(name, load);
+    const zoom = createZoomImage(name, load);
     const close = openModal(
       name,
-      (modalBody) => modalBody.append(...parts, button("btn", "Close", () => close())),
+      (modalBody) => {
+        const bar = el("div", "chat-image-modal__bar");
+        bar.append(zoom.tools, button("btn", "Close", () => close()));
+        modalBody.append(zoom.stage, bar);
+      },
       {
         className: "chat-image-modal",
-        onClose: drop,
+        onClose: zoom.drop,
       },
     );
+    zoom.stage.closest<HTMLElement>(".modal")?.addEventListener("keydown", zoom.onKeydown);
   }
 
   function gallery(images: readonly ChatImage[]): HTMLElement {
@@ -552,11 +599,14 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   function toolRow(item: Extract<ChatItem, { kind: "tool" }>): HTMLElement {
     const node = el("details", "chat-tool");
     const state = el("span", `chat-tool__state is-${item.state}`, stateText(item.state, item));
-    node.append(summary(el("span", "chat-verb", item.verb), detail(item.detail), state));
+    const label = detail(item.detail);
+    if (item.description) label.title = `${item.description}\n${item.detail}`;
+    node.append(summary(el("span", "chat-verb", item.verb), label, state));
     // Most rows stay closed, so the body waits for the first opening.
     node.addEventListener("toggle", () => {
       if (!node.open || node.childElementCount > 1) return;
       const content = el("div", "chat-tool__body");
+      if (item.description) content.append(el("div", "chat-tool__description", item.description));
       for (const text of [item.input, item.output]) {
         if (text === "") continue;
         const lines = text.replace(/\n$/, "").split("\n");
@@ -564,12 +614,18 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       }
       node.append(content);
     });
-    return node;
+    const lines = item.state === "failed" ? lastLines(item.output) : [];
+    if (lines.length === 0) return node;
+    // Not in the `details`: these lines show also while the row is closed.
+    const row = el("div", "chat-failed");
+    const error = el("div", "chat-error");
+    error.append(...lines.map((line) => el("div", "", line)));
+    row.append(node, error);
+    return row;
   }
 
   function diffCard(item: Extract<ChatItem, { kind: "diff" }>): HTMLElement {
     const node = el("details", "chat-diff");
-    node.open = true;
     node.append(
       summary(
         el("span", "chat-verb", item.verb),
@@ -633,7 +689,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     for (const tile of Array.from(tiles.values())) if (node.contains(tile.button)) dropTile(tile);
   }
 
-  function setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean }): void {
+  function setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean; live?: boolean }): void {
     if (disposed) return;
     let lastKnown = -1;
     items.forEach((item, i) => {
@@ -664,16 +720,20 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       }
       const node = safeBuild(item);
       if (held) {
-        // The row of a running edit becomes a diff card. That one starts open.
-        const keepOpen =
-          held.kind === item.kind && held.node instanceof HTMLDetailsElement && node instanceof HTMLDetailsElement;
-        if (keepOpen) (node as HTMLDetailsElement).open = (held.node as HTMLDetailsElement).open;
+        const before = detailsOf(held.node);
+        const after = detailsOf(node);
+        if (before && after) after.open = before.open;
         if (held.node === cursor) cursor = cursor.nextElementSibling;
         release(held.node);
         held.node.remove();
       }
       column.insertBefore(node, cursor);
-      nodes.set(item.key, { sig: item.sig, kind: item.kind, node });
+      nodes.set(item.key, { sig: item.sig, node });
+    }
+    const roles = textRoles(items, options.live ?? false);
+    for (const [key, { node }] of nodes) {
+      node.classList.toggle("is-remark", roles.get(key) === "remark");
+      node.classList.toggle("is-answer", roles.get(key) === "answer");
     }
     olderButton.hidden = !options.older;
     newer = options.newer;
@@ -724,6 +784,76 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     if (!event.repeat) send();
   });
 
+  // --- Queue ---
+
+  let queueSig = "";
+  /** The place of the message that the user removes now. */
+  let removedAt: number | null = null;
+
+  function setQueue({ messages, sendingId, error, status: agent }: QueueState): void {
+    const sig = JSON.stringify([messages, sendingId, error, agent]);
+    if (sig === queueSig) return;
+    queueSig = sig;
+    const active = document.activeElement;
+    const hadFocus = queueEl.contains(active);
+    const focusedKey = hadFocus ? (active as HTMLElement).dataset.key : undefined;
+    const { scrollTop } = queueEl;
+    const canSend = agent !== null && agent !== "blocked";
+    const state = error !== null || agent === null ? "Stopped" : canSend ? "Sends one by one" : "Waits for your answer";
+    const title = el("div", "chat__queue-title");
+    title.append(el("span", "", `Queue: ${messages.length}`), el("span", "", state));
+    const removers: (HTMLButtonElement | null)[] = [];
+    const rows = messages.map(({ id, text, failed }, i) => {
+      const row = el("div", failed === null ? "chat__queue-row" : "chat__queue-row is-failed");
+      const label = el("span", "chat__queue-text", text);
+      label.title = text;
+      row.append(label);
+      if (id === sendingId) {
+        row.append(el("span", "chat__queue-sending", "Sending"));
+        removers.push(null);
+        return row;
+      }
+      if (canSend) {
+        const now = button("chat-link", "Send now", () => callbacks.onSendNow(id));
+        now.disabled = sendingId !== null;
+        now.dataset.key = `${id}:send`;
+        row.append(now);
+      }
+      const remove = button("icon-btn", "", () => {
+        removedAt = i;
+        callbacks.onUnqueue(id);
+        removedAt = null;
+      });
+      remove.dataset.key = `${id}:remove`;
+      remove.title = "Remove from queue";
+      remove.setAttribute("aria-label", `Remove from queue: ${text.slice(0, 40)}`);
+      remove.append(icon("close"));
+      removers.push(remove);
+      row.append(remove);
+      return row;
+    });
+    const parts = [title, ...rows];
+    if (error !== null) {
+      const reason = el("div", "chat__queue-error", error);
+      reason.setAttribute("role", "alert");
+      parts.push(reason);
+    }
+    queueEl.replaceChildren(...parts);
+    queueEl.hidden = messages.length === 0;
+    queueEl.scrollTop = scrollTop;
+    restorePlace();
+    if (removedAt !== null) {
+      const next = removers.slice(removedAt).find((node) => node !== null);
+      if (next) next.focus();
+      else focus();
+    } else if (hadFocus) {
+      // Not to the X of another message: a key press can be on its way.
+      const same = Array.from(queueEl.querySelectorAll("button")).find((b) => b.dataset.key === focusedKey && !b.disabled);
+      if (same) same.focus();
+      else focus();
+    }
+  }
+
   // --- Status, header, footer ---
 
   let status: ChatStatus | null = null;
@@ -744,33 +874,75 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     }
   }
 
-  let footerState: ChatFooter | null = null;
-  function setFooter(next: ChatFooter): void {
-    if (next === footerState) return;
-    footerState = next;
+  /** The state and the request of the footer on the screen. */
+  let footerSig = "";
+  function setFooter(next: ChatFooter, request?: PendingRequest): void {
+    const sig = JSON.stringify([next, request]);
+    if (sig === footerSig) return;
+    footerSig = sig;
     const withFocus = document.activeElement;
-    if (next === "normal") {
-      footer.hidden = true;
-      composer.hidden = false;
-      fitInput();
-      if (footer.contains(withFocus) || (boxHadFocus && withFocus === root)) focus();
-      boxHadFocus = false;
-      return;
-    }
-    composer.hidden = true;
-    footer.hidden = false;
+    const boxShows = next === "normal" || next === "blocked";
+    footer.hidden = next === "normal";
+    const inFooter = footer.contains(withFocus);
+    composer.hidden = !boxShows;
+    if (boxShows) fitInput();
     // A hidden element loses the focus, and the keys must stay in Chat.
-    if (composer.contains(withFocus)) {
-      boxHadFocus = true;
-      focus();
+    else if (composer.contains(withFocus)) boxHadFocus = true;
+    footer.replaceChildren();
+    updateMore = () => {};
+    if (next !== "normal") {
+      const { icon: name, text, button: label } = FOOTERS[next];
+      const action = button("btn btn--primary", label, () => (next === "suspended" ? callbacks.onResume() : callbacks.onTerminal()));
+      footer.className = `chat__footer is-${next}`;
+      const hasCalls = request !== undefined && request.calls.length > 0;
+      if (hasCalls) footer.append(...requestCard(request, action));
+      else footer.append(icon(name), el("span", "chat__footer-text", request?.title ?? text), action);
+      footer.classList.toggle("is-request", hasCalls);
+      updateMore();
     }
-    const { icon: name, text, button: label } = FOOTERS[next];
-    footer.className = `chat__footer is-${next}`;
-    footer.replaceChildren(
-      icon(name),
-      el("span", "chat__footer-text", text),
-      button("btn btn--primary", label, () => (next === "suspended" ? callbacks.onResume() : callbacks.onTerminal())),
-    );
+    restorePlace();
+    if (inFooter || (boxHadFocus && (!boxShows || withFocus === root))) focus();
+    if (boxShows) boxHadFocus = false;
+  }
+
+  /** The title and the content. Every command and text shows in full, and the content scrolls. */
+  function requestCard({ title: cardTitle, calls }: PendingRequest, action: HTMLElement): HTMLElement[] {
+    const content = el("div", "chat-request");
+    content.tabIndex = 0; // for the scroll keys
+    content.setAttribute("role", "group");
+    content.setAttribute("aria-label", "Request");
+    for (const { title, parts } of calls) {
+      if (title !== cardTitle) content.append(el("div", "chat-request__title", title));
+      content.append(...parts.map(requestPart));
+    }
+    const more = el("span", "chat-request__more");
+    // The scroll bar of macOS is hidden, so a cut command would look complete.
+    updateMore = () => {
+      const cut = content.scrollHeight - content.scrollTop - content.clientHeight > 2;
+      setText(more, cut ? "Scroll to see all of it ↓" : "");
+    };
+    content.addEventListener("scroll", () => updateMore());
+    const bar = el("div", "chat-request__bar");
+    bar.append(more, action);
+    return [el("strong", "chat__footer-title", cardTitle), content, bar];
+  }
+
+  function requestPart({ kind, text, label }: RequestPart): HTMLElement {
+    if (kind === "plan") {
+      const node = el("div", "chat-text");
+      node.append(renderMarkdown(text));
+      return node;
+    }
+    if (kind !== "code") return el("div", `chat-request__${kind}`, text);
+    const node = el("div", "chat-request__block");
+    if (label) node.append(el("div", "chat-request__label", label));
+    node.append(el("pre", "chat-request__code", text));
+    return node;
+  }
+
+  function setFacts(next: TurnFacts | null): void {
+    facts = next;
+    updateFacts();
   }
 
   function setHeader(next: AgentStatus, title: string, age: string): void {
@@ -794,6 +966,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     el: root,
     setHeader,
     setFooter,
+    setFacts,
+    setQueue,
     setStatus,
     setItems,
     focus,
@@ -848,14 +1022,30 @@ function stateText(state: ToolState, item: { command: boolean; exitCode: number 
   switch (state) {
     case "running":
       return "Running";
+    case "waiting":
+      return "Waiting";
+    case "refused":
+      return "You refused";
     case "stopped":
       return "Stopped";
     case "failed":
       return item.exitCode === null ? "Failed" : `Failed, exit code ${item.exitCode}`;
     case "ok":
       if (!item.command) return "";
-      return item.seconds === null ? "Passed" : `Passed in ${item.seconds} s`;
+      return item.seconds === null ? "Exit 0" : `Exit 0 in ${item.seconds} s`;
     case "none":
       return "";
   }
+}
+
+function detailsOf(node: HTMLElement): HTMLDetailsElement | null {
+  return node instanceof HTMLDetailsElement ? node : node.querySelector<HTMLDetailsElement>(":scope > details");
+}
+
+/** The end of the output tells why a step failed. The row already shows the exit code. */
+function lastLines(output: string): string[] {
+  return output
+    .split("\n")
+    .filter((line, i) => line.trim() !== "" && !(i === 0 && /^Exit code \d+$/.test(line.trim())))
+    .slice(-ERROR_LINES);
 }

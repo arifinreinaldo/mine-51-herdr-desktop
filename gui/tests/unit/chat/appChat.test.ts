@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneBox } from "../../../src/paneChrome/paneChrome";
-import type { ChatCallbacks, ChatView } from "../../../src/ui/chatView";
+import type { ChatCallbacks, ChatView, QueueState } from "../../../src/ui/chatView";
 
 type FakeView = { [K in keyof Omit<ChatView, "el">]: ReturnType<typeof vi.fn> } & { el: HTMLElement; callbacks: ChatCallbacks };
 
@@ -71,6 +71,8 @@ vi.mock("../../../src/ui/chatView", async (original) => ({
       callbacks,
       setHeader: vi.fn(),
       setFooter: vi.fn(),
+      setFacts: vi.fn(),
+      setQueue: vi.fn(),
       setStatus: vi.fn(),
       setItems: vi.fn(),
       // jsdom keeps the focus on a hidden element; a browser moves it to `body`.
@@ -200,7 +202,7 @@ afterEach(async () => {
   document.querySelectorAll(".modal-backdrop, input").forEach((el) => el.remove());
   for (const el of [diffViewEl, fileViewerEl, kanbanViewEl]) el.hidden = true;
   await settle();
-  publish({ panes: [], agents: {}, focused: null }); // every Chat goes with its pane
+  publish({ panes: ["last"], agents: {}, focused: "last" }); // every Chat goes with its pane
   await settle();
   vi.useRealTimers();
 });
@@ -215,7 +217,7 @@ describe("polling", () => {
     await open();
     expect(reads()).toEqual([{ sessionId: "s-p1", after: null, before: null }]);
     expect(drawn()).toEqual(["m0", "m10"]);
-    expect(flags()).toEqual({ older: true, newer: false });
+    expect(flags()).toMatchObject({ older: true, newer: false });
     expect(status()).toBe("ready");
 
     mocks.invoke.mockResolvedValueOnce(chunk([20]));
@@ -278,7 +280,7 @@ describe("polling", () => {
     await settle(1500);
     expect(drawn()).toHaveLength(400);
     expect([drawn()[0], drawn()[399]]).toEqual(["m1210", "m1609"]);
-    expect(flags()).toEqual({ older: true, newer: false });
+    expect(flags()).toMatchObject({ older: true, newer: false });
 
     for (const [from, before] of [[1010, 1210], [810, 1010]]) {
       mocks.invoke.mockResolvedValueOnce(chunk(range(from, from + 200), { more: true }));
@@ -288,7 +290,7 @@ describe("polling", () => {
     }
     expect(drawn()).toHaveLength(600);
     expect([drawn()[0], drawn()[599]]).toEqual(["m810", "m1409"]);
-    expect(flags()).toEqual({ older: true, newer: true });
+    expect(flags()).toMatchObject({ older: true, newer: true });
 
     const count = reads().length;
     await settle(6000);
@@ -297,7 +299,7 @@ describe("polling", () => {
     view().callbacks.onNewest();
     await settle();
     expect(drawn()).toEqual(["m1700"]);
-    expect(flags()).toEqual({ older: true, newer: false });
+    expect(flags()).toMatchObject({ older: true, newer: false });
     await settle(1500);
     expect(reads()[reads().length - 1]).toMatchObject({ after: 1701 });
   });
@@ -628,16 +630,6 @@ describe("message box", () => {
     expect(view().sent).toHaveBeenCalledWith('@"/a/My (1) [x].jpg” see “this” @“/b c.txt”');
   });
 
-  it("says that a message waits while Claude works", async () => {
-    publish({ agents: { p1: { status: "working" } } });
-    await open();
-    view().callbacks.onSend("next");
-    await settle();
-    expect(view().setNote).toHaveBeenLastCalledWith("Queued. Claude reads it next.");
-    publish({ agents: { p1: { status: "idle", seq: 2 } } });
-    expect(view().setNote).toHaveBeenLastCalledWith("");
-  });
-
   it("keeps the text when the send fails", async () => {
     await open();
     for (const [code, note] of [
@@ -652,25 +644,6 @@ describe("message box", () => {
       expect(view().setNote).toHaveBeenLastCalledWith(expect.stringMatching(note));
     }
     expect(view().sent).not.toHaveBeenCalled();
-  });
-
-  it("keeps the reason of a failed send when Claude stops, and adds no late queue note", async () => {
-    publish({ agents: { p1: { status: "working" } } });
-    await open();
-    answer(() => Promise.reject({ code: "prompt_has_draft" }));
-    view().callbacks.onSend("hello");
-    await settle();
-    publish({ agents: { p1: { status: "idle", seq: 2 } } });
-    expect(view().setNote).toHaveBeenLastCalledWith(expect.stringMatching(/unsent text/));
-    publish({ agents: { p1: { status: "working", seq: 3 } } });
-    const done = deferred<null>();
-    answer(() => done.promise);
-    view().setNote.mockClear();
-    view().callbacks.onSend("hello");
-    publish({ agents: { p1: { status: "idle", seq: 4 } } });
-    done.resolve(null);
-    await settle();
-    expect(view().setNote).not.toHaveBeenCalled();
   });
 
   it("keeps an unsent message until the pane closes", async () => {
@@ -700,6 +673,7 @@ describe("message box", () => {
     expect(view(1).sent).toHaveBeenCalledTimes(1);
     done = deferred<null>();
     answer(() => done.promise.then(() => Promise.reject({ code: "agent_blocked" })));
+    await settle(5000); // Claude did not start a turn, so the next message does not wait
     view(1).callbacks.onSend("again");
     toggleChat();
     done.resolve(null);
@@ -714,6 +688,373 @@ describe("message box", () => {
     expect(view().insert).toHaveBeenCalledWith('@/a/b-1.txt @"/a/red box.png" @C:\\x\\y.md /a/"q".txt');
     view().insert.mockReturnValue(false);
     expect(addFilesToChat("p1", ["/a"])).toBe(false);
+  });
+});
+
+describe("queue", () => {
+  const texts = (): string[] =>
+    mocks.invoke.mock.calls.filter(([cmd]) => cmd === "herdr_cli").map(([, a]) => (a as { op: { text: string } }).op.text);
+  const status = (value: string, seq = 2): void => publish({ agents: { p1: { status: value, seq } } });
+  const shown = () => view(views().length - 1).setQueue.mock.lastCall?.[0] as QueueState;
+  const waiting = (): string[] => shown().messages.map((m) => m.text);
+  const type = (...values: string[]): void => values.forEach((value) => view(views().length - 1).callbacks.onSend(value));
+  let send: () => Promise<unknown>;
+  beforeEach(() => {
+    send = async () => null;
+    mocks.invoke.mockImplementation(async (cmd: string) => (cmd === "herdr_cli" ? send() : chunk([])));
+    status("working");
+  });
+
+  it("holds the messages while Claude works, removes one, and sends the rest one by one", async () => {
+    await open();
+    view().draft.mockReturnValue("create circle");
+    type("create circle", "create square", "create triangle");
+    expect(view().setDraft).toHaveBeenCalledWith(""); // out of the box
+    await settle(10_000);
+    expect(texts()).toEqual([]);
+    view().callbacks.onUnqueue(shown().messages[1].id);
+    expect(waiting()).toEqual(["create circle", "create triangle"]);
+    status("idle");
+    await settle(750);
+    expect(texts()).toEqual([]);
+    await settle(500);
+    expect(texts()).toEqual(["create circle"]);
+    expect(waiting()).toEqual(["create triangle"]);
+    status("working");
+    await settle(8000);
+    expect(texts()).toHaveLength(1);
+    status("done");
+    await settle(1250);
+    expect(texts()).toEqual(["create circle", "create triangle"]);
+    expect(waiting()).toEqual([]);
+  });
+
+  it("holds a message that comes before Claude starts", async () => {
+    status("idle");
+    await open();
+    type("one");
+    await settle();
+    type("two");
+    await settle(2000);
+    expect(texts()).toEqual(["one"]);
+    expect(waiting()).toEqual(["two"]);
+    status("working");
+    status("idle");
+    await settle(1250);
+    expect(texts()).toEqual(["one", "two"]);
+  });
+
+  it("sends with a closed Chat, and to a pane in another tab", async () => {
+    await open();
+    type("one", "two");
+    toggleChat();
+    boxesOf("p2");
+    status("idle");
+    await settle(1250);
+    expect(texts()).toEqual(["one"]);
+    await settle(5250); // no turn started
+    expect(texts()).toEqual(["one", "two"]);
+    await settle(5250);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("sends nothing to a blocked, ended or suspended Claude", async () => {
+    await open();
+    type("one");
+    status("blocked");
+    type("two");
+    expect(shown().status).toBe("blocked");
+    view().callbacks.onSendNow(shown().messages[0].id);
+    await settle(5000);
+    publish({ agents: {} });
+    await settle(5000);
+    suspend("p1");
+    publish();
+    await settle(5000);
+    expect(shown().status).toBeNull();
+    expect(texts()).toEqual([]);
+    expect(waiting()).toEqual(["one", "two"]);
+  });
+
+  it("gives a message to Claude during the turn with Send now", async () => {
+    await open();
+    type("one", "two");
+    const done = deferred<null>();
+    send = () => done.promise;
+    const [, two] = shown().messages;
+    view().callbacks.onSendNow(two.id);
+    view().callbacks.onSendNow(shown().messages[0].id); // one send at a time
+    expect(shown().sendingId).toBe(two.id);
+    view().callbacks.onUnqueue(two.id);
+    expect(waiting()).toEqual(["one", "two"]);
+    done.resolve(null);
+    await settle();
+    expect(texts()).toEqual(["two"]);
+    expect(waiting()).toEqual(["one"]);
+    expect(view().setNote).toHaveBeenLastCalledWith("Queued. Claude reads it next.");
+    status("idle");
+    expect(view().setNote).toHaveBeenLastCalledWith("");
+  });
+
+  it("stops after a failure, until Send now on the failed message", async () => {
+    await open();
+    type("one", "two");
+    send = () => Promise.reject({ code: "send_unknown" });
+    status("idle");
+    await settle(1250);
+    expect(texts()).toEqual(["one"]);
+    expect(shown().error).toMatch(/can't tell/);
+    expect(waiting()).toEqual(["one", "two"]);
+    expect(mocks.showInfoNotice).not.toHaveBeenCalled();
+    await settle(20_000);
+    expect(texts()).toHaveLength(1);
+    send = async () => null;
+    type("three");
+    await settle();
+    await settle(20_000);
+    expect(texts()).toEqual(["one"]); // Claude may have it
+    expect(waiting()).toEqual(["one", "two", "three"]);
+    view().callbacks.onSendNow(shown().messages[1].id);
+    await settle(20_000);
+    expect(texts()).toEqual(["one", "two"]);
+    view().callbacks.onSendNow(shown().messages[0].id);
+    await settle(5250);
+    expect(texts()).toEqual(["one", "two", "one", "three"]);
+  });
+
+  it("goes on after the X of the failed message, without a snapshot", async () => {
+    await open();
+    type("one", "two");
+    send = () => Promise.reject({ code: "send_unknown" });
+    status("idle");
+    await settle(1250);
+    send = async () => null;
+    view().callbacks.onUnqueue(shown().messages[0].id);
+    await settle(250);
+    expect(texts()).toEqual(["one", "two"]);
+  });
+
+  it("gives nothing to a new Claude in the pane", async () => {
+    await open();
+    type("one");
+    publish({ agents: {} });
+    expect(shown().error).toBe("Claude changed. Press Send now to continue.");
+    status("idle", 3);
+    await settle(20_000);
+    expect(texts()).toEqual([]);
+    view().callbacks.onSendNow(shown().messages[0].id);
+    await settle();
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("checks the session before a send, also with a closed Chat", async () => {
+    await open();
+    type("one");
+    toggleChat();
+    mocks.listAgents.mockResolvedValue([session("p1", "s-new")]);
+    status("idle");
+    await settle(20_000);
+    expect(texts()).toEqual([]);
+    expect(mocks.showInfoNotice.mock.calls).toEqual([[expect.stringMatching(/Claude changed/)]]);
+    await open();
+    expect(waiting()).toEqual(["one"]);
+  });
+
+  it("goes on when the session is unknown for a moment, or comes late", async () => {
+    mocks.listAgents.mockResolvedValue([{ ...session("p1"), agent_session: undefined }]);
+    await open();
+    type("one", "two");
+    status("idle", 3);
+    await settle(1250);
+    expect(texts()).toEqual(["one"]);
+    mocks.listAgents.mockResolvedValue([session("p1")]);
+    status("working", 4);
+    await settle();
+    status("idle", 5);
+    await settle(1250);
+    expect(texts()).toEqual(["one", "two"]);
+  });
+
+  it("waits while the session check fails, and then tries again", async () => {
+    await open();
+    type("one");
+    mocks.listAgents.mockRejectedValue(new Error("no cli"));
+    status("idle");
+    await settle(5000);
+    expect(texts()).toEqual([]);
+    expect(shown().error).toBeNull();
+    mocks.listAgents.mockResolvedValue([session("p1")]);
+    await settle(2000);
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("gives nothing to a Claude without a session id after Claude was away", async () => {
+    await open();
+    type("one");
+    publish({ panes: [], agents: {} });
+    publish({ agents: {} });
+    mocks.listAgents.mockResolvedValue([{ ...session("p1"), agent_session: undefined }]);
+    status("idle", 3);
+    await settle(20_000);
+    expect(texts()).toEqual([]);
+    await open(); // the empty snapshot closed the Chat
+    expect(shown().error).toMatch(/Claude changed/);
+    view().callbacks.onSendNow(shown().messages[0].id);
+    await settle();
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("goes on after an empty snapshot when the same session shows again", async () => {
+    await open();
+    type("one");
+    publish({ panes: [], agents: {} });
+    status("idle", 3);
+    await settle(1250);
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("goes on after a suspend and a resume of the same session", async () => {
+    await open();
+    type("one");
+    suspend("p1");
+    appState.settings.suspendedAgents.p1.sessionId = "s-p1";
+    publish({ agents: {} });
+    await settle(5000);
+    appState.settings.suspendedAgents = {};
+    publish({ agents: {} }); // the record can go before the agent shows
+    status("idle", 3);
+    await settle(1250);
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("keeps the queue and the drafts over an empty snapshot", async () => {
+    await open();
+    type("one");
+    view().draft.mockReturnValue("half");
+    toggleChat();
+    publish({ panes: [], agents: {}, focused: null });
+    await settle(5000);
+    publish({ panes: ["p1"], agents: { p1: { status: "working", seq: 3 } }, focused: "p1" });
+    await open();
+    expect(waiting()).toEqual(["one"]);
+    expect(shown().error).toBeNull();
+    expect(view(1).setDraft).toHaveBeenCalledWith("half");
+  });
+
+  it("tells about a failure of a closed Chat, but not of a closed pane", async () => {
+    await open();
+    type("one");
+    toggleChat();
+    send = () => Promise.reject({ code: "prompt_has_draft" });
+    status("idle");
+    await settle(1250);
+    expect(mocks.showInfoNotice).toHaveBeenCalledWith(expect.stringMatching(/stopped.*unsent text/));
+    mocks.showInfoNotice.mockClear();
+    await open();
+    const done = deferred<null>();
+    send = () => done.promise.then(() => Promise.reject({ code: "x" }));
+    view(1).callbacks.onSendNow(shown().messages[0].id);
+    publish({ panes: ["p2"], agents: { p2: {} }, focused: "p2" });
+    done.resolve(null);
+    await settle();
+    expect(mocks.showInfoNotice).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps a message that is too long in the box", async () => {
+    await open();
+    type("x".repeat(15_001));
+    expect(view().setNote).toHaveBeenLastCalledWith(expect.stringMatching(/longer than 15,000/));
+    expect(waiting()).toEqual([]);
+  });
+});
+
+describe("turn state", () => {
+  const lines = [
+    user(0),
+    { offset: 10, entry: { type: "assistant", message: { content: [{ type: "tool_use", id: "t", name: "Bash", input: { command: "rm -r build" } }] } } },
+  ];
+  const READING = "Claude is waiting for your answer";
+  const CANT = "Chat can't see the request. Check the terminal.";
+  const title = (): unknown => (view().setFooter.mock.lastCall?.[1] as { title: string } | undefined)?.title ?? READING;
+  const facts = (): unknown => view().setFacts.mock.lastCall?.[0];
+  const status = (value: string): void => publish({ agents: { p1: { status: value } } });
+
+  it("draws again and shows the request when Claude goes from working to blocked", async () => {
+    status("working");
+    mocks.invoke.mockResolvedValueOnce(chunk([0]));
+    await open();
+    mocks.invoke.mockResolvedValueOnce(chunk([], { lines: lines.slice(1), end: 11 }));
+    status("blocked");
+    expect(view().setFooter.mock.lastCall?.[0]).toBe("blocked");
+    expect(title()).toBe(READING);
+    await settle(); // no wait for the poll
+    expect(view().setItems.mock.lastCall?.[0][1]).toMatchObject({ kind: "tool", state: "waiting" });
+    expect(title()).toBe("Claude wants to run this command");
+    expect(facts()).toBeNull();
+    status("working");
+    expect(view().setItems.mock.lastCall?.[0][1]).toMatchObject({ state: "running" });
+  });
+
+  it("does not name a call from old lines, also when a read was already on its way", async () => {
+    status("working");
+    mocks.invoke.mockResolvedValueOnce(chunk([], { lines, end: 11 }));
+    await open();
+    const old = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(old.promise);
+    await settle(1500);
+    const fresh = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(fresh.promise);
+    status("blocked");
+    expect(title()).toBe(READING);
+    old.resolve(chunk([], { end: 11 }));
+    await settle();
+    expect(title()).toBe(READING);
+    const done = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } };
+    fresh.resolve(chunk([], { lines: [{ offset: 20, entry: done }], end: 21 }));
+    await settle();
+    expect(title()).toBe(CANT);
+  });
+
+  it("says that it cannot see the request after 3 seconds without a good read", async () => {
+    status("working");
+    await open();
+    mocks.invoke.mockRejectedValue({ code: "io_error" });
+    status("blocked");
+    await settle(2900);
+    expect(title()).toBe(READING);
+    await settle(100);
+    expect(title()).toBe(CANT);
+    mocks.invoke.mockResolvedValue(chunk([], { lines, end: 11 }));
+    await settle(1500);
+    expect(title()).toBe("Claude wants to run this command");
+    status("working");
+    mocks.invoke.mockReturnValue(new Promise(() => {}));
+    status("blocked");
+    expect(title()).toBe(READING);
+    await settle(3000);
+    expect(title()).toBe(CANT);
+    status("working");
+    status("blocked");
+    toggleChat();
+    await settle();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reads when Claude stops, and shows no facts before that", async () => {
+    status("working");
+    mocks.invoke.mockResolvedValueOnce(chunk([], { lines, end: 11 }));
+    await open();
+    const last = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(last.promise);
+    status("done");
+    expect(facts()).toBeNull();
+    const failed = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "Exit code 1", is_error: true }] } };
+    last.resolve(chunk([], { lines: [{ offset: 20, entry: failed }], end: 21 }));
+    await settle();
+    expect(facts()).toMatchObject({ failures: 1, atLeast: false });
+    status("idle"); // the user saw it: the same facts, and no flash
+    expect(view().setFacts.mock.calls.slice(-2).every(([f]) => f !== null)).toBe(true);
   });
 });
 

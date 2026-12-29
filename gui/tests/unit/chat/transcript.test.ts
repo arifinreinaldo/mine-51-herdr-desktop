@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pendingRequests, textRoles, turnFacts } from "../../../src/chat/turn";
 import { parseTranscript, type ChatItem, type TranscriptLine } from "../../../src/chat/transcript";
 
 type Obj = Record<string, unknown>;
@@ -138,14 +139,14 @@ describe("parseTranscript", () => {
     };
     expect(label("Read", { file_path: "/a" })).toEqual(["Read", "/a"]);
     expect(label("Write", { file_path: "/a" })).toEqual(["Edited", "/a"]);
-    expect(label("Bash", { command: "ls", description: "List" })).toEqual(["Ran", "List"]);
+    expect(label("Bash", { command: "ls", description: "List" })).toEqual(["Ran", "ls"]);
     expect(label("Bash", { command: "ls" })).toEqual(["Ran", "ls"]);
     expect(label("Agent", { description: "Look" })).toEqual(["Agent", "Look"]);
     expect(label("Skill", { skill: "poo" })).toEqual(["Skill", "poo"]);
     expect(label("AskUserQuestion", { questions: [{ question: "Which?" }] })).toEqual(["Asked you", "Which?"]);
     expect(label("mcp__my_server__do_it", { url: "u" })).toEqual(["my_server: do_it", "u"]);
     expect(label("Grep", { pattern: "x" })).toEqual(["Grep", "x"]);
-    expect(tool(use("t", "Bash", { command: "ls" }))).toMatchObject({ command: true, input: "ls" });
+    expect(tool(use("t", "Bash", { command: "ls" }))).toMatchObject({ command: true, input: "ls", description: "" });
     expect(tool(use("t", "Read")).command).toBe(false);
   });
 
@@ -163,6 +164,19 @@ describe("parseTranscript", () => {
     const background = tool(bash, result("t1", "started", { toolUseResult: { backgroundTaskId: "b1" } }));
     expect(background).toMatchObject({ state: "none", seconds: null });
     expect(tool(bash, result("t1", "x", { timestamp: "odd" })).seconds).toBeNull();
+  });
+
+  it("tells a waiting call and a refused call", () => {
+    const bash = use("t1", "Bash", { command: "x", description: "Do it" });
+    const waiting = only(parseTranscript(at(bash), true, true), "tool");
+    expect(waiting).toMatchObject({ state: "waiting", verb: "Run", detail: "x", description: "Do it" });
+    expect(waiting.sig).not.toBe(only(parseTranscript(at(bash), true), "tool").sig);
+    expect(only(parseTranscript(at(bash, result("t1", "done")), true, true), "tool").state).toBe("ok");
+    const no = "The user doesn't want to proceed with this tool use. The tool use was rejected";
+    expect(tool(bash, result("t1", no, {}, { is_error: true }))).toMatchObject({ state: "refused", verb: "Run" });
+    expect(tool(use("t1", "Edit"), result("t1", no, {}, { is_error: true }))).toMatchObject({ state: "refused", verb: "Edit" });
+    expect(tool(bash, result("t1", no)).state).toBe("ok"); // a command can print it
+    expect(tool(bash, result("t1", `x ${no}`, {}, { is_error: true })).state).toBe("failed");
   });
 
   it("collects the images of a run of tool calls after the run", () => {
@@ -208,6 +222,9 @@ describe("parseTranscript", () => {
       }),
       result("t2", "x", { toolUseResult: { type: "create" } }),
       { type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", prompt: [text("a")] } },
+      use("t4", "Bash", { command: "x", description: "d", dangerouslyDisableSandbox: true }),
+      use("t5", "AskUserQuestion", { questions: [{ question: "q", options: [{ label: "a", description: "b" }] }] }),
+      use("t6", "ExitPlanMode", { plan: "p" }),
     ];
     const odd = [0, 7, null, true, "", "odd", [], [null], [[1]], {}, { type: 3 }];
     let count = 0;
@@ -219,7 +236,11 @@ describe("parseTranscript", () => {
         const old = parent[key];
         for (const value of odd) {
           parent[key] = value;
-          for (const item of parseTranscript(at(...all), true)) expect(typeof item.sig).toBe("string");
+          const items = parseTranscript(at(...all), true, true);
+          for (const item of items) expect(typeof item.sig).toBe("string");
+          expect(Array.isArray(pendingRequests(items).calls)).toBe(true);
+          expect(turnFacts(items).files).toBeGreaterThanOrEqual(0);
+          textRoles(items, false);
           count++;
         }
         parent[key] = old;

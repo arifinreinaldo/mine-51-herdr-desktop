@@ -1,10 +1,11 @@
 // The Chat view of Claude panes: which panes have one, the transcript polling, and the focus.
 // The transcript is only read. Everything here is in memory. It goes when the Chat closes, but an
-// unsent message stays until its pane closes.
+// unsent message and the queue stay until their pane closes.
 // Open: the pane has an entry in `chats`. Visible: the pane also has a box now. `appState.chatPanes`
 // holds the visible ones, and the input guard reads it (`focusedPaneShowsChat`).
 
 import { invoke } from "@tauri-apps/api/core";
+import type { AgentStatus } from "./agents";
 import { visibleSuspendedPaneIds, type CliAgent, type SuspendedAgent } from "./agentSuspend";
 import { agentTaskTitle } from "./agentText";
 import { requestResume } from "./appAgentSuspend";
@@ -16,7 +17,9 @@ import { focusedPaneId } from "./appLookups";
 import { closeDiff } from "./appSourceControl";
 import { appState, seenDoneTabs, statusAge } from "./appState";
 import type { RawAgent, RawSnapshot } from "./appTypes";
+import { createChatQueue } from "./chat/queue";
 import { parseTranscript, type TranscriptLine } from "./chat/transcript";
+import { CANT_SEE, pendingRequests, turnFacts, type PendingRequest } from "./chat/turn";
 import { listAgents } from "./kanbanPlan";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import { formatAge } from "./notifications/statusAge";
@@ -29,6 +32,14 @@ import { closeFindBar } from "./ui/findBar";
 import { toDataUrl } from "./ui/screenshotPanel";
 
 const POLL_MS = 1500;
+const QUEUE_MS = 250;
+/** The wait after a failed session check. */
+const CHECK_MS = 2000;
+const NO_CHECK = "Cowbell can't check which Claude is in this pane. The queue waits and tries again.";
+/** A read after a change to blocked has this long. */
+const REQUEST_MS = 3000;
+/** `MAX_MESSAGE_CHARS` of `src-tauri/src/agent_suspend.rs`. */
+const MAX_MESSAGE = 15_000;
 /** The most lines in memory for one Chat. When it follows the end, it then keeps the newest `KEEP_LINES`. */
 const MAX_LINES = 600;
 const KEEP_LINES = 400;
@@ -63,8 +74,16 @@ interface Chat {
   /** The last read failed for another reason than `not_found`. */
   failed: boolean;
   answered: boolean;
-  /** Claude works, so a tool call without a result still runs. */
-  live: boolean;
+  status: AgentStatus;
+  /** `null` until the first draw. */
+  footer: ChatFooter | null;
+  /** The number of state changes. A read that started before the last one can miss its lines. */
+  changes: number;
+  /** A read that started after the last change has the end of the file in `lines`. */
+  fresh: boolean;
+  /** Claude is blocked, and no such read came in time. */
+  late: boolean;
+  lateTimer: number | undefined;
   reading: boolean;
   /** The note says that a message waits in Claude's queue. */
   queued: boolean;
@@ -72,7 +91,7 @@ interface Chat {
   next: ReadKind | null;
 }
 
-/** The code of a failed send. The message stays in the box. */
+/** The code of a failed send. The message stays in the box or in the queue. */
 const SEND_ERRORS = new Map(Object.entries({
   prompt_has_draft: "Not sent. The terminal prompt has unsent text. Send or clear it there first.",
   prompt_not_sent: "Claude's prompt still has text. Check the terminal before you send again.",
@@ -87,6 +106,10 @@ const chats = new Map<string, Chat>();
 const drafts = new Map<string, string>();
 /** The panes with a send that has no answer yet. */
 const sending = new Set<string>();
+const queue = createChatQueue(() => Date.now());
+let queueTimer: number | undefined;
+/** The panes whose session is checked now, before a send. */
+const checking = new Set<string>();
 /** The view switch over each Claude terminal that shows no Chat, by pane. */
 const switches = new Map<string, ReturnType<typeof createTerminalSwitch>>();
 let boxes: readonly PaneBox[] = [];
@@ -105,6 +128,17 @@ function suspendedIn(paneId: string): SuspendedAgent | undefined {
   const records = appState.settings.suspendedAgents;
   const visible = visibleSuspendedPaneIds(records, appState.snapshot?.agents ?? []);
   return visible.includes(paneId) ? records[paneId] : undefined;
+}
+
+/** `null`: the pane has no Claude that can take a message. */
+function statusIn(paneId: string): AgentStatus | null {
+  const agent = claudeIn(paneId);
+  if (!agent || suspendedIn(paneId)) return null;
+  return seenDoneTabs.effectiveStatus(agent.tab_id, agent.agent_status);
+}
+
+function isLive(status: AgentStatus | null): boolean {
+  return status === "working" || status === "blocked";
 }
 
 function canShowChat(paneId: string | undefined): paneId is string {
@@ -129,29 +163,69 @@ function statusOf(chat: Chat, items: ReturnType<typeof parseTranscript>): ChatSt
 }
 
 function draw(chat: Chat): void {
-  const items = parseTranscript(chat.lines, chat.live);
-  chat.view.setItems(items, { older: chat.older, newer: chat.newer });
+  const { status, footer, newer, fresh } = chat;
+  const live = isLive(status);
+  const items = parseTranscript(chat.lines, live, status === "blocked");
+  chat.view.setItems(items, { older: chat.older, newer, live });
   chat.view.setStatus(statusOf(chat, items));
+  // Old lines and old messages (`newer`) must not name a request or a fact.
+  let request: PendingRequest | undefined;
+  if (footer === "blocked" && (newer || chat.late)) request = { title: CANT_SEE, calls: [] };
+  if (footer === "blocked" && fresh && !newer) request = pendingRequests(items);
+  chat.view.setFooter(footer ?? "normal", request);
+  const ended = footer === "normal" && (status === "idle" || status === "done");
+  chat.view.setFacts(ended && fresh && !newer ? turnFacts(items) : null);
 }
 
-/** The header and the footer, and the tool rows when Claude starts or stops. */
+/** The lines in memory are too old now for a request or a fact. */
+function expectRead(chat: Chat): void {
+  chat.changes++;
+  chat.fresh = false;
+  chat.late = false;
+  window.clearTimeout(chat.lateTimer);
+  if (chat.footer !== "blocked") return;
+  chat.lateTimer = window.setTimeout(() => {
+    chat.late = true;
+    draw(chat);
+  }, REQUEST_MS);
+}
+
+/** The header, the queue, and all the rest when the state of Claude changes. */
 function updateFrame(chat: Chat): void {
-  const agent = claudeIn(chat.paneId);
-  const record = suspendedIn(chat.paneId);
+  const { paneId } = chat;
+  const agent = claudeIn(paneId);
+  const record = suspendedIn(paneId);
   const status = agent ? seenDoneTabs.effectiveStatus(agent.tab_id, agent.agent_status) : "idle";
-  const age = agent ? formatAge(statusAge.ageMs(chat.paneId, Date.now())) : "";
+  const age = agent ? formatAge(statusAge.ageMs(paneId, Date.now())) : "";
   chat.view.setHeader(status, agentTaskTitle(agent) ?? record?.title ?? "Claude", age);
   let footer: ChatFooter = "normal";
   if (record) footer = "suspended";
   else if (!agent) footer = "ended";
   else if (status === "blocked") footer = "blocked";
-  chat.view.setFooter(footer);
-  const live = status === "working" || status === "blocked";
-  if (live === chat.live) return;
-  chat.live = live;
-  if (!live && chat.queued) chat.view.setNote("");
-  chat.queued = false;
-  draw(chat);
+  if (status !== chat.status || footer !== chat.footer) {
+    if (isLive(status) !== isLive(chat.status)) {
+      if (chat.queued) chat.view.setNote("");
+      chat.queued = false;
+    }
+    // From done to idle, the user only saw the pane.
+    const isEnd = (value: AgentStatus): boolean => value === "idle" || value === "done";
+    const same = footer === chat.footer && isEnd(status) && isEnd(chat.status);
+    Object.assign(chat, { status, footer });
+    if (!same) expectRead(chat);
+    draw(chat);
+    // The last lines are new in the file, and the next poll can be more than a second away.
+    if (chat.visible && !chat.newer) void read(chat, "follow");
+  }
+  drawQueue(paneId);
+}
+
+function drawQueue(paneId: string): void {
+  chats.get(paneId)?.view.setQueue({
+    messages: queue.messages(paneId),
+    sendingId: queue.sendingId(paneId),
+    error: queue.error(paneId),
+    status: statusIn(paneId),
+  });
 }
 
 function updateButton(): void {
@@ -209,6 +283,7 @@ async function read(chat: Chat, kind: ReadKind): Promise<void> {
   }
   const after = kind === "follow" ? chat.end : null;
   const before = kind === "older" ? (lines[0]?.offset ?? null) : null;
+  const { changes } = chat;
   chat.reading = true;
   let chunk: TranscriptChunk | null = null;
   let code: unknown;
@@ -226,7 +301,10 @@ async function read(chat: Chat, kind: ReadKind): Promise<void> {
     chat.failed = chunk === null && code !== "not_found";
     if (chunk) store(chat, kind, chunk);
     const changed = chunk !== null && (kind !== "follow" || chunk.replace || chunk.lines.length > 0);
-    if (first || changed || wasFailed !== chat.failed) draw(chat);
+    // An older page does not have the end of the file.
+    const fresh = chunk !== null && kind !== "older" && changes === chat.changes && !chat.fresh;
+    if (fresh) chat.fresh = true;
+    if (first || changed || fresh || wasFailed !== chat.failed) draw(chat);
   }
   const { next } = chat;
   chat.next = null;
@@ -263,7 +341,7 @@ function store(chat: Chat, kind: ReadKind, chunk: TranscriptChunk): void {
 function useSession(chat: Chat, sessionId: string, cwd: string | null): void {
   chat.cwd = cwd ?? chat.cwd;
   if (sessionId === chat.sessionId) return;
-  Object.assign(chat, { sessionId, lines: [], end: null, older: false, newer: false, failed: false, answered: false });
+  Object.assign(chat, { sessionId, lines: [], end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
   chat.next = null;
   draw(chat);
   void read(chat, "follow"); // behind a read of the old session, it waits in `next`
@@ -291,6 +369,7 @@ async function listSessions(): Promise<void> {
     // Before the call: a change during the call lists again.
     for (const chat of chats.values()) chat.listedSeq = claudeIn(chat.paneId)?.state_change_seq;
     const agents = await listAgents().catch(() => null);
+    if (agents) noteSessions(agents);
     for (const chat of Array.from(chats.values())) {
       if (suspendedIn(chat.paneId)) continue; // the record has the session
       if (agents) useListed(chat, agents);
@@ -316,11 +395,11 @@ function checkSession(chat: Chat): boolean {
 
 // --- Messages to Claude ---
 
-async function sendMessage(paneId: string, text: string): Promise<void> {
-  if (sending.has(paneId)) return;
+/** Sends one message. The answer is the reason of a failure, or `null`. `id`: the message is in the queue. */
+async function deliver(paneId: string, id: number | null, text: string): Promise<string | null> {
   sending.add(paneId);
-  const live = chats.get(paneId)?.live;
-  chats.get(paneId)?.view.setSending(true);
+  queue.setStatus(paneId, statusIn(paneId));
+  queue.begin(paneId, id);
   let error: string | null = null;
   try {
     await invoke("herdr_cli", { op: { op: "send_claude", pane_id: paneId, text: fixMentions(text) } });
@@ -329,10 +408,20 @@ async function sendMessage(paneId: string, text: string): Promise<void> {
     error = SEND_ERRORS.get(code) ?? "Not sent. Check the terminal, then try again.";
   }
   sending.delete(paneId);
+  queue.end(paneId, error);
+  return error;
+}
+
+/** Enter in the message box. The message waits if Claude is busy or another message goes first. */
+async function sendMessage(paneId: string, text: string): Promise<void> {
+  // The text of a send that did not wait is still in the box.
+  if (sending.has(paneId) && queue.sendingId(paneId) === null) return;
+  if (isLive(statusIn(paneId)) || queue.holds(paneId)) return addToQueue(paneId, text);
+  chats.get(paneId)?.view.setSending(true);
+  const error = await deliver(paneId, null, text);
   // The Chat can be closed or new by now.
   const chat = chats.get(paneId);
   chat?.view.setSending(false);
-  if (chat) chat.queued = false;
   if (error !== null) {
     if (chat) chat.view.setNote(error);
     else showInfoNotice(error);
@@ -343,11 +432,94 @@ async function sendMessage(paneId: string, text: string): Promise<void> {
     return;
   }
   chat.view.sent(text);
-  if (live && chat.live) {
-    chat.queued = true;
-    chat.view.setNote("Queued. Claude reads it next.");
-  }
   if (!chat.newer) void read(chat, "follow");
+}
+
+function addToQueue(paneId: string, text: string): void {
+  const view = chats.get(paneId)?.view;
+  // Nobody can make a message shorter in the queue.
+  if (Array.from(text.trim()).length > MAX_MESSAGE) return view?.setNote(SEND_ERRORS.get("invalid_argument") ?? "");
+  queue.add(paneId, text, chats.get(paneId)?.sessionId ?? null);
+  view?.setDraft(withoutSent(view.draft(), text));
+  runQueues();
+  drawQueue(paneId);
+}
+
+/** Sends a message of the queue. While Claude works, Claude reads it during the turn. */
+async function sendQueued(paneId: string, id: number): Promise<void> {
+  const message = queue.messages(paneId).find((m) => m.id === id);
+  const status = statusIn(paneId);
+  if (!message || sending.has(paneId) || status === null || status === "blocked") return;
+  const answer = deliver(paneId, id, message.text);
+  drawQueue(paneId);
+  const error = await answer;
+  const chat = chats.get(paneId);
+  if (error === null && chat) {
+    if (status === "working" && isLive(chat.status)) {
+      chat.queued = true;
+      chat.view.setNote("Queued. Claude reads it next.");
+    }
+    if (!chat.newer) void read(chat, "follow");
+  }
+  if (error !== null) queueStopped(paneId);
+  runQueues();
+  drawQueue(paneId);
+}
+
+/** Shows why the queue stopped, also without a Chat. It has no error when the pane closed during a send. */
+function queueStopped(paneId: string): void {
+  const error = queue.error(paneId);
+  if (error !== null && !chats.get(paneId)?.visible) showInfoNotice(`The queue of a Chat stopped. ${error}`);
+  drawQueue(paneId);
+}
+
+/** Another session in a pane stops its queue. */
+function noteSessions(agents: readonly CliAgent[]): void {
+  for (const paneId of queue.panes()) {
+    const session = agents.find((a) => a.pane_id === paneId)?.agent_session;
+    const id = session?.agent === "claude" && session.kind === "id" ? session.value : null;
+    if (queue.setSession(paneId, id)) queueStopped(paneId);
+  }
+}
+
+/** The snapshot has no session ids, and without a Chat nothing lists them. So this checks before each send. */
+async function sendDue(paneId: string, id: number): Promise<void> {
+  if (checking.has(paneId)) return;
+  checking.add(paneId);
+  let agents = await listAgents().catch(() => null);
+  while (!agents && queue.due(paneId)?.id === id) {
+    // It can be another Claude, so the message waits.
+    chats.get(paneId)?.view.setNote(NO_CHECK);
+    await new Promise((resolve) => window.setTimeout(resolve, CHECK_MS));
+    agents = await listAgents().catch(() => null);
+    if (agents) chats.get(paneId)?.view.setNote("");
+  }
+  checking.delete(paneId);
+  if (!agents) return;
+  noteSessions(agents);
+  if (queue.stopIfAway(paneId)) queueStopped(paneId);
+  if (queue.due(paneId)?.id === id) await sendQueued(paneId, id);
+}
+
+/** Sends what is due. It runs on each snapshot, and on a timer while a message waits, also without a Chat. */
+function runQueues(): void {
+  for (const paneId of queue.panes()) {
+    // Any record, also before the exit: a snapshot can come before the record says `exited`.
+    const record = appState.settings.suspendedAgents[paneId];
+    const isOpenPane = appState.snapshot?.panes.some((p) => p.pane_id === paneId);
+    const left = isOpenPane && !record && !claudeIn(paneId) && queue.claudeLeft(paneId);
+    const other = record && queue.setSession(paneId, record.sessionId);
+    // After `setSession`: a suspended Claude stays away until the agent list shows its session.
+    queue.setStatus(paneId, statusIn(paneId));
+    if (left || other) queueStopped(paneId);
+    const message = queue.due(paneId);
+    if (message) void sendDue(paneId, message.id);
+  }
+  if (queue.active()) queueTimer ??= window.setInterval(runQueues, QUEUE_MS);
+  else {
+    window.clearInterval(queueTimer);
+    queueTimer = undefined;
+  }
 }
 
 /** The path as Claude reads a file mention. */
@@ -387,6 +559,12 @@ function openChat(paneId: string): void {
     onOlder: () => void read(chat, "older"),
     onNewest: () => void read(chat, "newest"),
     onSend: (text) => void sendMessage(paneId, text),
+    onSendNow: (id) => void sendQueued(paneId, id),
+    onUnqueue: (id) => {
+      queue.remove(paneId, id);
+      runQueues(); // the X of a failed message starts a stopped queue
+      drawQueue(paneId);
+    },
     loadImage: ({ offset, index }) => invoke<string>("transcript_image", { sessionId: chat.sessionId, offset, index }),
     loadImageFile: async (path) => toDataUrl(await invoke<ArrayBuffer>("chat_image_file", { root: chat.cwd ?? "", path })),
   });
@@ -404,7 +582,12 @@ function openChat(paneId: string): void {
     newer: false,
     failed: false,
     answered: false,
-    live: false,
+    status: "unknown",
+    footer: null,
+    changes: 0,
+    fresh: false,
+    late: false,
+    lateTimer: undefined,
     reading: false,
     queued: false,
     next: null,
@@ -417,7 +600,7 @@ function openChat(paneId: string): void {
   applyChatZoom();
   updateFrame(chat);
   view.setDraft(drafts.get(paneId) ?? "");
-  if (sending.has(paneId)) view.setSending(true);
+  if (sending.has(paneId) && queue.sendingId(paneId) === null) view.setSending(true);
   place(chat);
   if (chat.visible) view.focus();
   updateButton();
@@ -431,6 +614,7 @@ function dropChat(chat: Chat): void {
   chats.delete(chat.paneId);
   appState.chatPanes.delete(chat.paneId);
   drafts.set(chat.paneId, chat.view.draft());
+  window.clearTimeout(chat.lateTimer);
   chat.view.dispose();
   if (chats.size > 0) return;
   window.clearInterval(timer);
@@ -485,9 +669,14 @@ function onSnapshot(snapshot: RawSnapshot): void {
   const moved = focusedPane !== (snapshot.focused_pane_id ?? undefined);
   let dropped = false;
   focusedPane = snapshot.focused_pane_id ?? undefined;
+  const isOpenPane = (paneId: string): boolean => snapshot.panes.some((p) => p.pane_id === paneId);
+  // A starting server sends no panes: it must not drop the queues and the drafts.
+  const hasPanes = snapshot.panes.length > 0;
+  if (hasPanes) queue.keep(isOpenPane);
+  runQueues();
   let list = false;
   for (const chat of Array.from(chats.values())) {
-    if (!snapshot.panes.some((p) => p.pane_id === chat.paneId)) {
+    if (!isOpenPane(chat.paneId)) {
       dropChat(chat);
       dropped = true;
       continue;
@@ -496,7 +685,7 @@ function onSnapshot(snapshot: RawSnapshot): void {
     list = checkSession(chat) || list;
   }
   for (const paneId of Array.from(drafts.keys())) {
-    if (!snapshot.panes.some((p) => p.pane_id === paneId)) drafts.delete(paneId);
+    if (hasPanes && !isOpenPane(paneId)) drafts.delete(paneId);
   }
   if (list) void listSessions();
   updateButton();

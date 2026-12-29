@@ -4489,7 +4489,6 @@ div.kanban-card--movable:focus-visible {
 .chat__column {
   display: flex;
   flex-direction: column;
-  gap: 18px;
   padding: 20px 16px 28px;
   font-size: calc(14px * var(--chat-zoom, 1));
   line-height: 1.6;
@@ -4499,6 +4498,20 @@ div.kanban-card--movable:focus-visible {
   min-width: 0;
   max-width: 100%;
 }
+
+/* The space tells what belongs together: steps are tight, an answer and a new turn stand apart. */
+.chat__column > * + * { margin-top: 18px; }
+.chat__column > * + .is-remark { margin-top: 12px; }
+.chat__column > * + .is-answer { margin-top: 24px; }
+.chat__column > .is-answer + .is-answer { margin-top: 18px; }
+.chat__column > .is-remark + :is(.chat-tool, .chat-diff, .chat-failed) { margin-top: 4px; }
+.chat__column > :is(.chat-tool, .chat-diff, .chat-failed) + :is(.chat-tool, .chat-diff, .chat-failed) { margin-top: 2px; }
+.chat__column > * + .chat-user { margin-top: 32px; }
+.chat__column > .chat__older[hidden] + * { margin-top: 0; }
+
+.chat-text.is-remark { color: var(--descriptionForeground); font-size: calc(13px * var(--chat-zoom, 1)); }
+.chat-text.is-answer,
+.chat-text.is-answer :is(h3, h4, h5, h6) { font-size: calc(15px * var(--chat-zoom, 1)); }
 
 .chat__older {
   align-self: center;
@@ -4570,6 +4583,9 @@ div.kanban-card--movable:focus-visible {
   border-color: var(--focusBorder);
 }
 
+.chat__facts[hidden],
+.chat__queue[hidden],
+.chat-fact[hidden],
 .chat__footer[hidden],
 .chat__composer[hidden] {
   display: none;
@@ -4625,11 +4641,180 @@ div.kanban-card--movable:focus-visible {
   font-size: calc(13px * var(--chat-zoom, 1));
 }
 
+/* The request of a blocked Claude: the content scrolls, the title and the button always show. */
+.chat__footer.is-request {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  max-height: 40%;
+  padding: 12px 14px;
+}
+
+.chat-request__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.chat-request__more {
+  color: var(--herdr-status-blocked);
+}
+
+.chat__footer-title {
+  flex-shrink: 0;
+  color: var(--herdr-status-blocked);
+}
+
+.chat-request {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.chat-request > * {
+  flex-shrink: 0;
+}
+
+.chat-request__title {
+  font-weight: 600;
+}
+
+.chat-request__title:not(:first-child) {
+  margin-top: 8px;
+}
+
+.chat-request__label,
+.chat-request__text {
+  color: var(--descriptionForeground);
+}
+
+.chat-request__option {
+  padding-left: 12px;
+}
+
+.chat-request__option::before {
+  content: "• ";
+}
+
+.chat-request__warning {
+  color: var(--herdr-status-blocked);
+}
+
+.chat-request__code {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--sideBar-background);
+  font-family: "SF Mono", Menlo, "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  font-size: calc(12.5px * var(--chat-zoom, 1));
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+/* What happened since the last message of the user */
+
+.chat__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  flex-shrink: 0;
+  padding: 7px 16px;
+  border-top: 1px solid var(--sideBar-border);
+  color: var(--descriptionForeground);
+  font-size: calc(13px * var(--chat-zoom, 1));
+}
+
+.chat-fact {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.chat-fact.is-failed {
+  color: var(--errorForeground);
+}
+
+/* Messages that wait for Claude */
+
+.chat__queue {
+  flex-shrink: 0;
+  width: calc(100% - 32px);
+  max-height: 35%;
+  margin: 0 auto 8px;
+  overflow-y: auto;
+  border: 1px solid var(--sideBar-border);
+  border-radius: 8px;
+  font-size: calc(13px * var(--chat-zoom, 1));
+}
+
+.chat__queue-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  color: var(--descriptionForeground);
+}
+
+.chat__queue-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 5px 6px 5px 12px;
+  border-top: 1px solid var(--sideBar-border);
+}
+
+/* Only this row can start a stopped queue again. */
+.chat__queue-row.is-failed .chat__queue-text {
+  color: var(--errorForeground);
+}
+
+.chat__queue-row .icon-btn {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+}
+
+.chat__queue-row .chat-link {
+  flex-shrink: 0;
+}
+
+.chat__queue-row .chat-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.chat__queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat__queue-sending {
+  flex-shrink: 0;
+  padding-right: 6px;
+  color: var(--descriptionForeground);
+}
+
+.chat__queue-error {
+  padding: 6px 12px;
+  border-top: 1px solid var(--sideBar-border);
+  color: var(--errorForeground);
+}
+
 .chat__footer.is-blocked {
   border-color: var(--herdr-status-blocked);
 }
 
-.chat__footer.is-blocked .codicon {
+.chat__footer.is-blocked > .codicon {
   color: var(--herdr-status-blocked);
 }
 
@@ -4646,7 +4831,8 @@ div.kanban-card--movable:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 10px 14px 10px 11px;
+  border-left: 3px solid var(--button-background, var(--focusBorder));
   border-radius: 8px;
   background: var(--list-hoverBackground);
   line-height: 1.55;
@@ -4752,8 +4938,7 @@ div.kanban-card--movable:focus-visible {
 
 /* Code, tool rows, diffs */
 
-.chat-code,
-.chat-diff {
+.chat-code {
   border: 1px solid var(--sideBar-border);
   border-radius: 6px;
   background: var(--sideBar-background);
@@ -4824,11 +5009,6 @@ div.kanban-card--movable:focus-visible {
   -webkit-user-select: none;
 }
 
-.chat-diff summary {
-  min-height: 34px;
-  padding: 0 12px;
-}
-
 .chat-tool summary::-webkit-details-marker,
 .chat-diff summary::-webkit-details-marker {
   display: none;
@@ -4853,7 +5033,6 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat-detail {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4868,6 +5047,33 @@ div.kanban-card--movable:focus-visible {
 
 .chat-tool__state.is-failed {
   color: var(--errorForeground);
+}
+
+.chat-tool__state.is-waiting {
+  color: var(--herdr-status-blocked);
+}
+
+.chat-tool__description {
+  color: var(--descriptionForeground);
+  font-size: calc(12px * var(--chat-zoom, 1));
+}
+
+/* The end of the output of a failed step */
+.chat-error {
+  margin: 0 0 6px 20px;
+  padding: 4px 10px;
+  border-left: 2px solid var(--errorForeground);
+  font-family: "SF Mono", Menlo, "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  font-size: calc(12px * var(--chat-zoom, 1));
+}
+
+.chat-error > div {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .chat-tool__body {
@@ -4887,6 +5093,10 @@ div.kanban-card--movable:focus-visible {
   padding-left: 0;
 }
 
+.chat-diff .chat-short__more {
+  padding: 0 0 8px 20px;
+}
+
 .chat-diff__added {
   color: var(--herdr-status-done);
 }
@@ -4896,8 +5106,11 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat-diff__body {
+  margin: 2px 0 8px 20px;
   overflow-x: auto;
-  border-top: 1px solid var(--sideBar-border);
+  border: 1px solid var(--sideBar-border);
+  border-radius: 6px;
+  background: var(--sideBar-background);
   font-size: calc(12px * var(--chat-zoom, 1));
   line-height: 1.8333;
 }
@@ -4995,18 +5208,57 @@ div.kanban-card--movable:focus-visible {
   max-height: 92vh;
 }
 
-.chat-image-modal img {
-  display: block;
+.chat-image-modal .chat-zoom {
+  width: 84vw;
   max-width: 100%;
-  max-height: 72vh;
+  height: min(72vh, calc(92vh - 120px)); /* the title and the buttons stay in view */
 }
 
-.chat-image-modal img[hidden] {
-  display: none;
-}
-
-.chat-image-modal .btn {
+.chat-image-modal__bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
   margin-top: 12px;
+}
+
+/* An enlarged image (`ui/zoomImage.ts`). The image scrolls in its own box. */
+.chat-zoom {
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.chat-zoom img {
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto; /* `align-items: center` would cut the start of a large image */
+}
+
+.chat-zoom img[hidden] { display: none; }
+.chat-zoom.is-zoomed img { max-width: none; max-height: none; cursor: grab; }
+.chat-zoom.is-zoomed img:active { cursor: grabbing; }
+.chat-zoom__note { margin: auto; }
+
+.chat-zoom__tools {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.chat-zoom__level {
+  min-width: 48px;
+  min-height: 22px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-zoom__level:hover {
+  background: var(--list-hoverBackground);
 }
 
 .chat-note,
@@ -5030,9 +5282,20 @@ div.kanban-card--movable:focus-visible {
     padding: 14px 12px 20px;
   }
   .chat__footer,
+  .chat__queue,
   .chat__composer {
     width: calc(100% - 24px);
+  }
+  .chat__footer,
+  .chat__composer {
     margin-bottom: 12px;
+  }
+  .chat__facts {
+    padding: 7px 12px;
+  }
+  .chat-text.is-answer,
+  .chat-text.is-answer :is(h3, h4, h5, h6) {
+    font-size: calc(14px * var(--chat-zoom, 1));
   }
   .chat__age {
     display: none;
@@ -5104,6 +5367,8 @@ div.kanban-card--movable:focus-visible {
   }
   /* The pill, the footer and the message box stay under the log. */
   .chat.is-single.has-preview .chat__pill { left: 29%; }
+  .chat.is-single.has-preview .chat__facts { margin-right: 42%; }
+  .chat.is-single.has-preview .chat__queue,
   .chat.is-single.has-preview .chat__footer,
   .chat.is-single.has-preview .chat__composer {
     width: calc(58% - 32px);
@@ -5128,12 +5393,8 @@ div.kanban-card--movable:focus-visible {
   white-space: nowrap;
 }
 
-.chat-preview__body {
+.chat-preview .chat-zoom {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 24px;
+  margin: 24px;
 }
-
-.chat-preview__body img { display: block; max-width: min(820px, 100%); }
-.chat-preview__body img[hidden] { display: none; }

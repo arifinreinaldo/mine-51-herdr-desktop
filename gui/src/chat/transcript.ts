@@ -15,7 +15,14 @@ export interface ChatImage {
   name: string;
 }
 
-export type ToolState = "running" | "ok" | "failed" | "stopped" | "none";
+/** waiting: Claude is blocked and the call has no result. refused: the user said no. */
+export type ToolState = "running" | "waiting" | "ok" | "failed" | "refused" | "stopped" | "none";
+
+/** The call as Claude wrote it. The input can have any shape. */
+export interface ToolCall {
+  name: string;
+  input: unknown;
+}
 
 /** `key` is the place in the file. `sig` changes when the drawn content can change. */
 export type ChatItem = { key: string; sig: string } & ChatContent;
@@ -25,8 +32,11 @@ type ChatContent =
   | { kind: "text"; markdown: string }
   | {
       kind: "tool";
+      call: ToolCall;
       verb: string;
       detail: string;
+      /** What Claude says that a command does. */
+      description: string;
       input: string;
       output: string;
       state: ToolState;
@@ -34,12 +44,12 @@ type ChatContent =
       seconds: number | null;
       command: boolean;
     }
-  | { kind: "diff"; verb: string; path: string; diff: string; added: number; removed: number }
+  | { kind: "diff"; call: ToolCall; verb: string; path: string; diff: string; added: number; removed: number }
   | { kind: "images"; images: ChatImage[] }
   | { kind: "note"; note: "stopped" | "compacted" }
   | { kind: "unknown" };
 
-type Obj = Record<string, unknown>;
+export type Obj = Record<string, unknown>;
 
 interface ToolResult {
   offset: number;
@@ -49,21 +59,22 @@ interface ToolResult {
   extra: Obj;
 }
 
+const REFUSED = "The user doesn't want to proceed with this tool use";
 const EXIT_CODE = /^(?:<tool_use_error>)?Exit code (\d+)/;
 
-function isObj(value: unknown): value is Obj {
+export function isObj(value: unknown): value is Obj {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function obj(value: unknown): Obj {
+export function obj(value: unknown): Obj {
   return isObj(value) ? value : {};
 }
 
-function str(value: unknown): string {
+export function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
@@ -104,7 +115,7 @@ function toolLabel(name: string, input: Obj): { verb: string; detail: string } {
     case "Write":
       return { verb: "Edited", detail: file };
     case "Bash":
-      return { verb: "Ran", detail: str(input.description) || str(input.command) };
+      return { verb: "Ran", detail: str(input.command) || str(input.description) };
     case "Agent":
       return { verb: "Agent", detail: str(input.description) };
     case "Skill":
@@ -167,30 +178,38 @@ function diffOf(name: string, input: Obj, result: ToolResult): ChatContent | nul
   }
   if (lines.length === 0) return null;
   const path = str(result.extra.filePath) || str(input.file_path);
-  return { kind: "diff", verb: created ? "Created" : "Edited", path, diff: lines.join("\n"), added, removed };
+  return { kind: "diff", call: { name, input }, verb: created ? "Created" : "Edited", path, diff: lines.join("\n"), added, removed };
 }
 
 function toolContent(
   name: string,
-  input: Obj,
+  raw: unknown,
   startedAt: unknown,
   result: ToolResult | undefined,
   live: boolean,
+  blocked: boolean,
 ): ChatContent {
+  const input = obj(raw);
   const diff = result && diffOf(name, input, result);
   if (diff) return diff;
   const output = result ? outputText(result.block.content) : "";
   // The result of a background command only says that the command started.
   const background = typeof result?.extra.backgroundTaskId === "string";
   let state: ToolState = "ok";
-  if (!result) state = live ? "running" : "none";
+  if (!result) state = blocked ? "waiting" : live ? "running" : "none";
+  else if (result.block.is_error === true && output.startsWith(REFUSED)) state = "refused";
   else if (result.extra.interrupted === true) state = "stopped";
   else if (result.block.is_error === true) state = "failed";
   else if (background) state = "none";
   const exit = state === "failed" ? EXIT_CODE.exec(output) : null;
+  const label = toolLabel(name, input);
+  // Nothing ran.
+  if (state === "waiting" || state === "refused") label.verb = { Ran: "Run", Edited: "Edit" }[label.verb] ?? label.verb;
   return {
     kind: "tool",
-    ...toolLabel(name, input),
+    call: { name, input: raw },
+    ...label,
+    description: name === "Bash" ? str(input.description) : "",
     input: inputText(name, input),
     output,
     state,
@@ -213,8 +232,11 @@ function userText(text: string): string | null | { stopped: true } {
   return text;
 }
 
-/** `live`: Claude works now, so a tool call without a result still runs. */
-export function parseTranscript(lines: readonly TranscriptLine[], live: boolean): ChatItem[] {
+/**
+ * `live`: Claude works now, so a tool call without a result still runs. `blocked`: Claude waits for
+ * the user, so such a call can be the one that waits.
+ */
+export function parseTranscript(lines: readonly TranscriptLine[], live: boolean, blocked = false): ChatItem[] {
   const results = collectResults(lines);
   const items: ChatItem[] = [];
   /** The images of the current run of tool calls. */
@@ -274,7 +296,7 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean)
         return;
       }
       const result = results.get(id);
-      const tool = toolContent(name, obj(input), entry.timestamp, result, live);
+      const tool = toolContent(name, input, entry.timestamp, result, live, blocked);
       add(key, tool, `${stamp}|${result?.offset}|${tool.kind === "tool" ? tool.state : ""}`);
       if (!result) return;
       const imageName = fileName(str(obj(input).file_path)) || "Image";

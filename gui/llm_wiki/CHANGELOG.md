@@ -2,6 +2,13 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — readable turns, requests and a queue in Chat
+
+- A blocked Claude shows its request in Chat: the full command, the edit, the question or the plan. The answer still goes in the terminal.
+- A line above the message box tells the files edited, the failures not fixed and the start of the answer. Steps are tight, diffs start closed, and rows show the real command. New states: "Waiting" and "You refused".
+- Messages that the user sends while Claude works wait in a queue of Cowbell. The user can remove one or send it now. A failed send or another Claude in the pane stops the queue. New files: `src/chat/queue.ts`, `src/chat/turn.ts`.
+- An enlarged image zooms. New file: `src/ui/zoomImage.ts`. Page: `areas/chat.md`.
+
 ## 2026-12-29 — message box in Chat
 
 - Chat has a message box that sends to Claude and takes dropped files. New op: `send_claude` of `herdr_cli`. It refuses if the terminal prompt has a draft. Page: `areas/chat.md`.

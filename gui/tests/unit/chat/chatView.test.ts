@@ -31,7 +31,7 @@ const text = (key: string, markdown = key): ChatItem => item(key, { kind: "text"
 const tool = (key: string, over: Partial<Extract<ChatItem, { kind: "tool" }>> = {}, sig = key): ChatItem =>
   item(
     key,
-    { kind: "tool", verb: "Ran", detail: "ls", input: "ls", output: "a\n", state: "ok", exitCode: null, seconds: 6, command: true, ...over },
+    { kind: "tool", call: { name: "Bash", input: { command: "ls" } }, verb: "Ran", detail: "ls", description: "", input: "ls", output: "a\n", state: "ok", exitCode: null, seconds: 6, command: true, ...over },
     sig,
   );
 const image = (index: number): ChatImage => ({ offset: 0, index, name: `shot${index}.png` });
@@ -95,6 +95,8 @@ beforeEach(() => {
     onOlder: vi.fn(),
     onNewest: vi.fn(),
     onSend: vi.fn(),
+    onSendNow: vi.fn(),
+    onUnqueue: vi.fn(),
     loadImage: vi.fn((i: ChatImage) => Promise.resolve(`data:${i.name}`)),
     loadImageFile: vi.fn((path: string) => Promise.resolve(`data:${path}`)),
   };
@@ -125,7 +127,7 @@ describe("items", () => {
     expect(all(".chat-text")).toEqual([c]);
   });
 
-  it("keeps an open tool row open after a change, and opens a new diff", async () => {
+  it("keeps the open state of a row, and starts a diff closed", async () => {
     show(tool("t", { state: "running" }), text("x"));
     const row = one("details") as HTMLDetailsElement;
     expect(row.open).toBe(false);
@@ -134,11 +136,14 @@ describe("items", () => {
     const next = one("details") as HTMLDetailsElement;
     expect(next).not.toBe(row);
     expect(next.open).toBe(true);
-    expect(view.el.querySelector(".chat__column")?.lastElementChild?.className).toBe("chat-text");
-    const diff: Content = { kind: "diff", verb: "Edited", path: "/a.ts", diff: "@@ -1,1 +1,1 @@\n-a\n+b", added: 1, removed: 1 };
-    next.open = false;
-    show(item("t", diff, "t3"), text("x"));
+    expect(view.el.querySelector(".chat__column")?.lastElementChild?.textContent).toBe("x");
+    const diff: Content = { kind: "diff", call: { name: "Edit", input: {} }, verb: "Edited", path: "/a.ts", diff: "@@ -1,1 +1,1 @@\n-a\n+b", added: 1, removed: 1 };
+    show(tool("t", { state: "failed", output: "boom" }, "t3"), text("x"));
+    expect((one(".chat-failed > details") as HTMLDetailsElement).open).toBe(true);
+    show(item("t", diff, "t4"), text("x"));
     expect((one("details") as HTMLDetailsElement).open).toBe(true);
+    show(item("d", diff));
+    expect((one("details") as HTMLDetailsElement).open).toBe(false);
     expect(all(".diff-row")).toHaveLength(3);
   });
 
@@ -159,12 +164,14 @@ describe("items", () => {
       show(tool("t", over, JSON.stringify(over)));
       return one(".chat-tool__state").textContent ?? "";
     };
-    expect(state({})).toBe("Passed in 6 s");
-    expect(state({ seconds: null })).toBe("Passed");
+    expect(state({})).toBe("Exit 0 in 6 s");
+    expect(state({ seconds: null })).toBe("Exit 0");
     expect(state({ state: "failed", exitCode: 2 })).toBe("Failed, exit code 2");
     expect(state({ state: "failed" })).toBe("Failed");
     expect(state({ state: "running" })).toBe("Running");
     expect(state({ state: "stopped" })).toBe("Stopped");
+    expect(state({ state: "waiting" })).toBe("Waiting");
+    expect(state({ state: "refused" })).toBe("You refused");
     expect(state({ state: "none" })).toBe("");
     expect(state({ command: false })).toBe("");
   });
@@ -196,7 +203,7 @@ describe("items", () => {
       item("u", { kind: "user", text: HTML, images: [{ ...image(0), name: HTML }] }),
       text("m", HTML),
       tool("t", { verb: HTML, detail: HTML, input: HTML, output: HTML }),
-      item("d", { kind: "diff", verb: HTML, path: HTML, diff: `@@ -1,1 +1,1 @@\n+${HTML}`, added: 1, removed: 0 }),
+      item("d", { kind: "diff", call: { name: "Edit", input: {} }, verb: HTML, path: HTML, diff: `@@ -1,1 +1,1 @@\n+${HTML}`, added: 1, removed: 0 }),
     );
     all("details").forEach((d) => d.dispatchEvent(new Event("toggle")));
     (all("details")[0] as HTMLDetailsElement).open = true;
@@ -204,6 +211,148 @@ describe("items", () => {
     expect(all("img, b")).toEqual([]);
     expect(one(".chat-user__text").textContent).toBe(HTML);
     expect(all(".chat-tool__body pre").map((n) => n.textContent)).toEqual([HTML, HTML]);
+    show(tool("f", { state: "failed", output: HTML, description: HTML, detail: HTML }));
+    const kinds = ["code", "text", "option", "warning", "plan"] as const;
+    view.setFooter("blocked", { title: HTML, calls: [{ title: HTML, parts: kinds.map((kind) => ({ kind, text: HTML, label: HTML })) }] });
+    view.setQueue({ messages: [{ id: 1, text: HTML, failed: HTML }], sendingId: null, error: HTML, status: "idle" });
+    expect(all("img, b")).toEqual([]);
+    expect(one(".chat-request__code").textContent).toBe(HTML);
+    expect(one(".chat__queue-text").textContent).toBe(HTML);
+  });
+});
+
+describe("readable rows", () => {
+  const shows = (selector: string): string[] => all(selector).map((n) => n.textContent ?? "");
+
+  it("shows the command in the row, and the description in the title and the open row", () => {
+    show(tool("t", { detail: "npm test", description: "Run tests" }));
+    expect(one(".chat-detail").textContent).toBe("npm test");
+    expect(one(".chat-detail").title).toBe("Run tests\nnpm test");
+    expect(one("summary").lastElementChild).toBe(one(".chat-tool__state"));
+    one("details").dispatchEvent(new Event("toggle"));
+    (one("details") as HTMLDetailsElement).open = true;
+    one("details").dispatchEvent(new Event("toggle"));
+    expect(one(".chat-tool__description").textContent).toBe("Run tests");
+  });
+
+  it("shows the last 3 lines of a failure outside the closed row", () => {
+    show(tool("t", { state: "failed", output: "Exit code 1\na\nb\n\nc\n  \nd\n" }));
+    expect(shows(".chat-error > div")).toEqual(["b", "c", "d"]);
+    expect(one(".chat-error").closest("details")).toBeNull();
+    show(tool("t", { state: "failed", output: "Exit code 1\n" }, "t2"));
+    expect(all(".chat-error")).toEqual([]);
+    show(tool("t", { state: "refused", output: "no" }, "t3"));
+    expect(all(".chat-error")).toEqual([]);
+  });
+
+  it("marks remarks and the answer without a new node", () => {
+    const items = [text("r"), tool("t"), text("a")];
+    view.setItems(items, { older: false, newer: false, live: true });
+    const nodes = all(".chat-text");
+    expect(nodes.map((n) => n.className)).toEqual(["chat-text is-remark", "chat-text"]);
+    show(...items);
+    expect(all(".chat-text")).toEqual(nodes);
+    expect(nodes[1].className).toBe("chat-text is-answer");
+    view.setItems([...items, tool("t2")], { older: false, newer: false, live: true });
+    expect(nodes[1].className).toBe("chat-text is-remark");
+  });
+});
+
+describe("request", () => {
+  const code = (value: string) => ({ kind: "code" as const, text: value });
+  it("shows one request with its title, and keeps the node on the same request", () => {
+    const long = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
+    const title = "Claude wants to run this command";
+    const request = { title, calls: [{ title, parts: [code(long)] }] };
+    view.setFooter("blocked", { title: "Not seen", calls: [] });
+    expect(one(".chat__footer-text").textContent).toBe("Not seen");
+    view.setFooter("blocked", request);
+    expect(all(".chat-request__title")).toEqual([]); // not two times
+    expect(one(".chat__footer-title").textContent).toBe(request.title);
+    expect(one(".chat-request__code").textContent).toBe(long); // never cut
+    const node = one(".chat-request");
+    view.setFooter("blocked", { ...request });
+    expect(one(".chat-request")).toBe(node);
+    Object.defineProperty(one(".chat-request"), "scrollHeight", { value: 500 });
+    resize();
+    expect(one(".chat-request__more").textContent).toBe("Scroll to see all of it ↓");
+    one(".chat__footer .btn").click();
+    expect(callbacks.onTerminal).toHaveBeenCalledTimes(1);
+    view.setFooter("normal");
+    expect(one(".chat__footer").hidden).toBe(true);
+  });
+
+  it("names each of two requests", () => {
+    const calls = [
+      { title: "A", parts: [code("a")] },
+      { title: "B", parts: [{ ...code("b"), label: "Old text" }] },
+    ];
+    view.setFooter("blocked", { title: "One of", calls });
+    expect(one(".chat__footer-title").textContent).toBe("One of");
+    expect(all(".chat-request__title").map((n) => n.textContent)).toEqual(["A", "B"]);
+    expect(one(".chat-request__label").textContent).toBe("Old text");
+  });
+});
+
+describe("queue", () => {
+  const messages = ["create circle", "create square", "create triangle"].map((value, id) => ({ id, text: value, failed: null as string | null }));
+  const queue = (over: Partial<Parameters<ChatView["setQueue"]>[0]> = {}): void =>
+    view.setQueue({ messages, sendingId: null, error: null, status: "working", ...over });
+  const removers = (): HTMLElement[] => all(".chat__queue .icon-btn");
+  const title = (): string[] => all(".chat__queue-title span").map((n) => n.textContent ?? "");
+  const rows = (): string[] => all(".chat__queue-row").map((n) => n.textContent ?? "");
+
+  it("removes the middle one and moves the focus to the next X, then to the box", () => {
+    queue();
+    expect(title()).toEqual(["Queue: 3", "Sends one by one"]);
+    expect(removers()[1].getAttribute("aria-label")).toBe("Remove from queue: create square");
+    let left = messages;
+    callbacks.onUnqueue.mockImplementation((id: number) => queue({ messages: (left = left.filter((m) => m.id !== id)) }));
+    removers()[1].click();
+    expect(all(".chat__queue-text").map((n) => n.textContent)).toEqual(["create circle", "create triangle"]);
+    expect(document.activeElement).toBe(removers()[1]);
+    removers()[1].click();
+    expect(document.activeElement).toBe(one(".chat__composer textarea"));
+    removers()[0].click();
+    expect(one(".chat__queue").hidden).toBe(true);
+  });
+
+  it("shows each state", () => {
+    queue({ sendingId: 0, status: "idle" });
+    expect(rows()[0]).toBe("create circleSending");
+    expect(removers()).toHaveLength(2);
+    expect((all(".chat__queue .chat-link") as HTMLButtonElement[]).every((b) => b.disabled)).toBe(true);
+    queue({ status: "blocked" });
+    expect(title()[1]).toBe("Waits for your answer");
+    expect([all(".chat__queue .chat-link").length, removers().length]).toEqual([0, 3]);
+    queue({ status: null });
+    expect(title()[1]).toBe("Stopped");
+    expect([all(".chat__queue .chat-link").length, removers().length]).toEqual([0, 3]);
+    queue({ status: "idle", error: "Not sent." });
+    expect(title()[1]).toBe("Stopped");
+    expect(one(".chat__queue").lastElementChild?.textContent).toBe("Not sent.");
+    queue({ status: "idle", error: "Not sent.", messages: messages.map((m, i) => ({ ...m, failed: i === 1 ? "Not sent." : null })) });
+    expect(one(".chat__queue-row.is-failed").textContent).toContain("create square"); // the X of this one starts the queue
+    all(".chat__queue .chat-link")[1].click();
+    expect(callbacks.onSendNow).toHaveBeenCalledWith(1);
+  });
+
+  it("does not move the focus to the X of another message when one goes", () => {
+    queue();
+    removers()[0].focus();
+    queue({ sendingId: 0 });
+    expect(document.activeElement).toBe(one(".chat__composer textarea"));
+    removers()[1].focus();
+    queue({ messages: messages.slice(1) });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove from queue: create triangle");
+  });
+
+  it("keeps the draft", () => {
+    view.setDraft("half");
+    queue();
+    queue({ sendingId: 0 });
+    view.setFooter("blocked");
+    expect(view.draft()).toBe("half");
   });
 });
 
@@ -489,6 +638,38 @@ describe("scroll place", () => {
     expect(scrollTop).toBe(700);
   });
 
+  it("shows the facts, and goes to their rows", () => {
+    const facts = { atLeast: false, files: 1, firstEdit: "m0", failures: 2, lastFailure: "m2", answer: "m4" };
+    show(...range(0, 10));
+    const labels = (): string[] => all(".chat-fact").filter((n) => !n.hidden).map((n) => n.textContent ?? "");
+    expect(one(".chat__facts").hidden).toBe(true);
+    view.setFacts(facts);
+    expect(labels()).toEqual(["1 file edited here", "2 failures not fixed", "Start of answer ↑"]);
+    all(".chat-fact")[2].click();
+    expect(scrollTop).toBe(388);
+    expect(labels()).toHaveLength(2); // it is in view now
+    show(...range(0, 12));
+    expect(scrollTop).toBe(388);
+    all(".chat-fact")[1].click();
+    expect(scrollTop).toBe(188);
+    view.setFacts({ ...facts, atLeast: true });
+    expect(labels()[0]).toBe("At least 1 file edited here");
+    view.setFacts({ ...facts, files: 0, failures: 0 });
+    expect(one(".chat__facts").hidden).toBe(true);
+    scrollTo(700);
+    expect(one(".chat__facts").hidden).toBe(false);
+    view.setFacts(null);
+    expect(one(".chat__facts").hidden).toBe(true);
+  });
+
+  it("stays at the end when the facts line makes the log lower", () => {
+    show(...range(0, 10));
+    Object.defineProperty(one(".chat__log"), "clientHeight", { configurable: true, get: () => (one(".chat__facts").hidden ? 300 : 260) });
+    scrollTop = 660; // the end was 40 px higher
+    view.setFacts({ atLeast: false, files: 1, firstEdit: "m0", failures: 0, lastFailure: null, answer: null });
+    expect(scrollTop).toBe(700);
+  });
+
   it("scrolls with the keys while the view has the focus", () => {
     show(...range(0, 10));
     view.el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
@@ -571,7 +752,10 @@ describe("frame", () => {
     const box = one(".chat__composer textarea") as HTMLTextAreaElement;
     expect(document.activeElement).toBe(box);
     view.setDraft("half");
-    view.setFooter("blocked");
+    view.setFooter("blocked"); // a message can wait in the queue
+    expect([one(".chat__composer").hidden, one(".chat__footer").hidden]).toEqual([false, false]);
+    expect(document.activeElement).toBe(box);
+    view.setFooter("suspended");
     expect([one(".chat__composer").hidden, one(".chat__footer").hidden]).toEqual([true, false]);
     expect(document.activeElement).toBe(view.el);
     expect(view.insert("@/a")).toBe(false);
