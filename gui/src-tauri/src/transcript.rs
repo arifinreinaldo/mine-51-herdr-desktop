@@ -326,13 +326,14 @@ fn slim(mut entry: Value) -> Value {
             "timestamp",
             "origin",
             "isApiErrorMessage",
+            "effort",
             "message",
             "attachment",
             "toolUseResult",
         ],
     );
     let nested: [(&str, &[&str]); 3] = [
-        ("message", &["role", "content"]),
+        ("message", &["role", "model", "content"]),
         (
             "attachment",
             &[
@@ -789,6 +790,24 @@ mod tests {
             |kind: &str| json!({ "type": "attachment", "attachment": { "type": kind } });
         assert!(class(attachment("queued_command")) == Class::Show);
         assert!(class(attachment("other")) == Class::Skip);
+    }
+
+    /// The label in the message box has no other source.
+    #[test]
+    fn slim_keeps_the_model_and_the_effort() {
+        let out = slim(json!({
+            "type": "assistant",
+            "effort": "medium",
+            "message": { "role": "assistant", "model": "claude-opus-5-6", "id": "x", "content": [] },
+        }));
+        assert_eq!(
+            out,
+            json!({
+                "type": "assistant",
+                "effort": "medium",
+                "message": { "role": "assistant", "model": "claude-opus-5-6", "content": [] },
+            })
+        );
     }
 
     #[test]

@@ -220,6 +220,7 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 
 ## Model and effort
 - The label shows `message.model` and `effort` of the last reply. The answers of `/model` and `/effort` in the transcript change it before the next reply. Before the first reply, it uses the status line data (`usagePayload`), if there is any. Else it hides.
+- `slim` in `transcript.rs` keeps only the listed fields. Add a field there when the page starts to read it, and test with the real `transcript_read`.
 - After a change of the model, the effort is not known until the next reply. Then the label has no bars.
 - A choice runs the op `set_claude` of `herdr_cli`. It types `/model <id>` or `/effort <level>` in an empty prompt of a Claude that does no turn. It waits up to 6 seconds for the answer below that command.
 - Claude can ask "Switch model?", because the next reply reads the whole chat again. `set_claude` presses Enter only if "Yes" is selected. During this, Chat shows no permission card (`changing`), and no message goes out.

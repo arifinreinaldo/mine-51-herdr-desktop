@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — the model label shows
+
+- Fixed: `slim` in `transcript.rs` removed `effort` and `message.model`, so the label next to Send never showed in the app. See [[chat]].
+
 ## 2026-12-29 — live line in Chat
 
 - A line above the message box shows that Claude works: a moving mark, the step and the time. It replaces the text "Claude is working". New file `src/chat/live.ts`, which also hides secrets in the step. See [[chat]].
