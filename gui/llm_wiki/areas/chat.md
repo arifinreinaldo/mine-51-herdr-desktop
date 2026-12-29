@@ -13,6 +13,10 @@ The user answers the questions and the permission prompts of Claude in the termi
   - `chat_reveal_file(root, path)` shows a file in Finder or Explorer. It never opens the file.
 - `src/chat/transcript.ts` - pure: `parseTranscript` makes `ChatItem`s from lines.
 - `src/chat/turn.ts` - pure: `pendingRequests` (what Claude waits for), `turnFacts`, `textRoles` (remark or answer), `rowMarks` (heads and day lines).
+- `src/chat/commands.ts` - pure: the built-in commands of the "/" menu, `menuGroups`, `waitsForClaude`.
+- `src/chat/screenWatch.ts` - pure: `createScreenWatch`, the check after a "/" command.
+- `src/ui/slashMenu.ts` - `createSlashMenu`: the "/" menu and its keys.
+- `src-tauri/src/slash_menu.rs` - `chat_slash_commands(cwd)` returns `[{ name, description }]` of skills and own commands.
 - `src/chat/live.ts` - pure: `liveState` (the live line), `stepText`, `maskSecrets`.
 - `src/chat/queue.ts` - pure: `createChatQueue`, the messages that wait for Claude, by pane.
 - `src/chat/mentions.ts` - pure: `mentionParts` finds file mentions, `splitDraft` and `joinDraft` change a draft to quote, text and files and back.
@@ -187,6 +191,37 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 - WKWebView sends a pinch as `gesturestart` and `gesturechange`. Chromium sends `wheel` with `ctrlKey`. No other code in Cowbell handles a pinch.
 - `Close`, another image, another session and the end of the Chat free the full-size image.
 
+## "/" menu
+The spec is `docs/slash-menu-spec.md`.
+- The menu opens for one word that starts with "/". It does not open during the edit of a queued message.
+- The built-in commands are a fixed list. A built-in command wins over a skill with the same name.
+- Skills and own commands come from `~/.claude`, `<cwd>/.claude` and the plugins that are on. The first of a name wins. A folder below `commands` gives `folder:name`.
+- Rust reads the list when the menu opens. `skills` in `appChat.ts` keeps the last list of a pane. One read runs at a time for a pane.
+- One scan reads 5,000 folder entries at most, because links can make a tree without an end. The project folder comes last, so it cannot hide the others.
+- A skill name and description are untrusted. Use `textContent`, and do not log them or a path.
+- "Recent" is `settings.recentCommands`: 3 names or fewer.
+- A run takes the quote out of the sent text, or the "/" is not first. The quote stays in the box. An "Opens Terminal" command and `/clear` leave the files in the box too.
+- A queued message cannot be edited to such a command. The edit stays open.
+- An "Opens Terminal" command and `/clear` never go to the queue. Chat shows "Wait until Claude finishes." This is true for 5 s after a send that starts no turn too.
+
+## Screens of a command
+Claude Code opens its own screen for commands such as `/resume`. herdr can say `idle`, `blocked` or `working` then, so only the rules tell it.
+- After each sent text that starts with "/", `screens` asks `herdr_cli` with `claude_screen` once a second. The answer is `screen` (no turn and no `live_prompt_box`), `prompt` or `turn`.
+- A `turn` answer or 5 other answers without `screen` end the check.
+- On `screen`, the Chat of the pane closes and the terminal gets the focus. `terminals` does not change.
+- The check goes on until `prompt` or `turn`. Then the Chat opens again.
+- "Chat" or "Terminal" in the switch ends the check. So does a pane without Claude for more than 3 checks.
+- After 10 minutes, the pane stays in the terminal (`terminals`).
+- No queued message goes while the check runs.
+- A permission request that shows during the first 5 checks, with no turn before it, also opens the terminal.
+- After `/clear`, the session id changes while the status stays `idle`. `followClear` lists the sessions once a second for 5 s.
+
+## Lines without a turn
+Claude Code 2.1.358 writes these lines. `classify` in `transcript.rs` hides all other meta and system lines.
+- `/context`: a `system/local_command` line shows as the message of the user. A meta `user` line that starts with `## Context Usage` shows as an answer. The output line with the colored grid stays hidden.
+- An unknown command: a `system/informational` line that starts with `Unknown command: ` shows as a note.
+- These items have `local`. `lastTurn` skips them, so the facts and the live line do not change.
+
 ## Security
 - Transcript text is untrusted. Use `textContent` only, never `innerHTML`, and never put content in `href`.
 - A web link is a `span` with `role="link"` that calls `open_external_url`. It takes only `http` and `https`.
@@ -200,7 +235,7 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 - The transcript is untrusted: do not index a `Value` by key to change it (a wrong shape panics, and a release build aborts), and do not let a small text build many nodes.
 
 ## Limits
-- A message has at most 15,000 characters, with its quote. The box has no menu for `/` or `@`.
+- A message has at most 15,000 characters, with its quote. The box has no menu for `@`.
 - A user who types in the same pane from another herdr client during a send can mix the two texts.
 - Memory: at most 600 lines for each Chat. A Chat that follows the end then keeps the newest 400. The buttons load older messages and go back to the newest.
 - A text value over 256 KiB is cut, with a note.

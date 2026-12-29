@@ -94,6 +94,10 @@ pub enum HerdrCliOp {
     ClaudeReady {
         pane_id: String,
     },
+    /// Read only. What the screen of Claude shows after a command: `prompt`, `turn` or `screen` (`ClaudeRules::screen`).
+    ClaudeScreen {
+        pane_id: String,
+    },
     /// Changes the model or the effort of an idle Claude (`set_claude`).
     SetClaude {
         pane_id: String,
@@ -581,7 +585,9 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<Vec<String>>, String>
                 text,
             ]])
         }
-        HerdrCliOp::ClaudeReady { pane_id } => explain_args(pane_id).map(|args| vec![args]),
+        HerdrCliOp::ClaudeReady { pane_id } | HerdrCliOp::ClaudeScreen { pane_id } => {
+            explain_args(pane_id).map(|args| vec![args])
+        }
         HerdrCliOp::SetClaude {
             pane_id,
             setting,
@@ -650,6 +656,16 @@ impl ClaudeRules {
             (true, true) => "ready",
             (true, false) => "free",
             (false, _) => "busy",
+        }
+    }
+
+    /// `screen`: no turn runs and the prompt is gone, so a screen such as the one of `/resume` is open. The
+    /// `blocked` rules do not count: herdr can say `blocked` for such a screen.
+    pub fn screen(self) -> &'static str {
+        match (self.turn, self.prompt) {
+            (true, _) => "turn",
+            (false, true) => "prompt",
+            (false, false) => "screen",
         }
     }
 
@@ -925,6 +941,10 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         let rules = read_rules(calls.swap_remove(0)).await?;
         return Ok(Value::from(rules.word()));
     }
+    if let HerdrCliOp::ClaudeScreen { .. } = &op {
+        let rules = read_rules(calls.swap_remove(0)).await?;
+        return Ok(Value::from(rules.screen()));
+    }
     if let HerdrCliOp::SetClaude { pane_id, .. } = &op {
         let command = calls.swap_remove(1);
         return set_claude(pane_id, calls.swap_remove(0), command).await;
@@ -936,6 +956,7 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
     let timeout = match op {
         HerdrCliOp::SendClaude { .. }
         | HerdrCliOp::ClaudeReady { .. }
+        | HerdrCliOp::ClaudeScreen { .. }
         | HerdrCliOp::SetClaude { .. }
         | HerdrCliOp::StopClaude { .. }
         | HerdrCliOp::AgentList
@@ -1354,6 +1375,33 @@ mod tests {
             serde_json::from_str(json).unwrap(),
             HerdrCliOp::SendClaude { .. }
         ));
+    }
+
+    /// The exact JSON that the page reads (`ScreenWord` in `src/chat/screenWatch.ts`).
+    #[test]
+    fn a_screen_is_no_prompt_without_a_turn() {
+        use serde_json::json;
+        let word = |prompt: bool, turn: bool, form: bool| {
+            let rule = |id: &str, state: &str, matched: bool| json!({ "id": id, "state": state, "matched": matched });
+            let explain = json!({ "evaluated_rules": [
+                rule("live_turn_working", "working", turn),
+                rule("background_agents_working", "working", false),
+                rule("live_prompt_box", "idle", prompt),
+                rule("live_blocked_form", "blocked", form),
+            ]});
+            let rules = ClaudeRules::parse(explain.to_string().as_bytes()).unwrap();
+            serde_json::to_string(&Value::from(rules.screen())).unwrap()
+        };
+        assert_eq!(word(true, false, false), r#""prompt""#);
+        assert_eq!(word(false, true, false), r#""turn""#);
+        assert_eq!(word(false, false, false), r#""screen""#);
+        assert_eq!(word(false, false, true), r#""screen""#);
+        let op = r#"{"op":"claude_screen","pane_id":"w1:p2"}"#;
+        let op: HerdrCliOp = serde_json::from_str(op).unwrap();
+        assert_eq!(
+            cli_args(&op, "n").unwrap(),
+            [["agent", "explain", "w1:p2", "--json"]]
+        );
     }
 
     #[test]

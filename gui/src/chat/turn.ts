@@ -28,8 +28,8 @@ export const CANT_SEE = "Chat can't see the request. Check the terminal.";
 /** The items after the last message of the user. `start` is -1 when that message is not in memory. */
 export function lastTurn(items: readonly ChatItem[]): { start: number; turn: readonly ChatItem[] } {
   let start = items.length - 1;
-  while (start >= 0 && items[start].kind !== "user") start--;
-  return { start, turn: items.slice(start + 1) };
+  while (start >= 0 && (items[start].kind !== "user" || items[start].local)) start--;
+  return { start, turn: items.slice(start + 1).filter((item) => !item.local) };
 }
 
 function json(value: unknown): string {

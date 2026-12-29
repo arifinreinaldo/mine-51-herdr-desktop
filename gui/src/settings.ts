@@ -33,6 +33,8 @@ export interface Settings {
   syncTabNameToClaude: boolean;
   /** A transition into blocked alerts like a done: sound, card, and a "needs you" toast (`handleDoneTransitions`). */
   blockedAlerts: boolean;
+  /** The last commands from the "/" menu of Chat: names only, `RECENT_MAX` or fewer. */
+  recentCommands: string[];
 }
 
 export interface SettingsGetResponse {
@@ -57,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   suspendedAgents: {},
   syncTabNameToClaude: false,
   blockedAlerts: true,
+  recentCommands: [],
 };
 
 export async function loadSettings(): Promise<SettingsGetResponse> {

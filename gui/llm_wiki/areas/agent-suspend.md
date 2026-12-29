@@ -22,7 +22,8 @@ When the setting `syncTabNameToClaude` is on, a tab rename in Cowbell also types
 - The GUI client socket cannot call `agent.list`, `agent.start` or `pane.process_info`. herdr rejects them for a client socket.
 - `run_herdr` (`agent_suspend.rs:222`) runs the herdr binary instead. The binary path is found once and kept in `HERDR_PATH`.
 - The webview sends a typed operation: `{op:"agent_list"}`, `{op:"resume_claude", pane_id, session_id}` or `{op:"rename_claude", pane_id, name}`. It never sends a command line.
-- Chat uses three more ops. See [[chat]].
+- Chat uses four more ops. See [[chat]].
+  - `{op:"claude_screen", pane_id}` only reads. It gives `screen`, `prompt` or `turn`.
   - `{op:"send_claude", pane_id, text}` sends a message into an empty prompt.
   - `{op:"claude_ready", pane_id}` only reads. It gives `ready`, `free` or `busy` from the rules of `herdr agent explain`.
   - `{op:"stop_claude", pane_id, text}` sends one `esc` to a Claude that works on a turn. `text` is optional. It gives `{returned}`, or the error `not_working` or `stop_unknown`.

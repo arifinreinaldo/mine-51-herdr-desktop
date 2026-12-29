@@ -2,6 +2,14 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — "/context" and an unknown command show in Chat
+
+- Chat shows the report of `/context` and "Unknown command". The scan for skills has one limit for all folders. See [[chat]].
+
+## 2026-12-29 — "/" menu in Chat
+
+- "/" in the message box lists commands and skills. A command that opens a screen shows the terminal, and Chat comes back. New command `chat_slash_commands` and op `claude_screen`. See [[chat]].
+
 ## 2026-12-29 — the model label shows
 
 - Fixed: `slim` in `transcript.rs` removed `effort` and `message.model`, so the label next to Send never showed in the app. See [[chat]].

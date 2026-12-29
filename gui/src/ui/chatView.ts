@@ -3,6 +3,7 @@
 // The screen states and the measures are in `docs/chat-view-spec.md`, section "ui direction".
 
 import type { AgentStatus } from "../agents";
+import { allCommands, commandName, exactCommand, waitsForClaude, type Command, type Skill } from "../chat/commands";
 import { copyOnClick, imagePaths, renderMarkdown, shortened } from "../chat/markdown";
 import { canMention, fileName, joinDraft, mentionParts, shortMentions, splitDraft, withoutSent, type Draft } from "../chat/mentions";
 import type { LiveState } from "../chat/live";
@@ -17,6 +18,7 @@ import { isStopKey, STOP_DISPLAY } from "../shortcuts";
 import { diffLinesElement } from "./diffView";
 import { openModal } from "./modal";
 import { createModelLabel, type ModelLabelState } from "./modelMenu";
+import { createSlashMenu } from "./slashMenu";
 import { createStatusDotOrSlot, statusWord } from "./statusDot";
 import { createZoomImage } from "./zoomImage";
 
@@ -51,6 +53,11 @@ export interface ChatCallbacks {
   /** The user chose another model or effort. */
   onModel(id: string): void;
   onEffort(effort: Effort): void;
+  /** For the "/" menu: the recent names, the last skills of the pane, and a new read of them. */
+  recentCommands(): readonly string[];
+  skills(): readonly Skill[];
+  loadSkills(): Promise<unknown>;
+  onCommandUsed(name: string): void;
 }
 
 export interface QueueState {
@@ -223,9 +230,9 @@ function createSwitch(active: "Chat" | "Terminal", onChat: () => void, onTermina
 }
 
 /** The same switch over the terminal of a Claude pane, at the same place as in the Chat header. */
-export function createTerminalSwitch(onChat: () => void): { el: HTMLElement; place(box: PaneBox): void } {
+export function createTerminalSwitch(onChat: () => void, onStay: () => void): { el: HTMLElement; place(box: PaneBox): void } {
   const corner = el("div", "chat-corner");
-  const switcher = createSwitch("Terminal", onChat, () => {});
+  const switcher = createSwitch("Terminal", onChat, onStay);
   // The terminal keeps the focus, and gets no press for its selection.
   switcher.addEventListener("mousedown", (event) => event.preventDefault());
   switcher.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -463,6 +470,17 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const keyHint = el("span", "chat__keys");
   foot.append(stateHint, keyHint);
   root.append(header, body, factsEl, liveEl, queueEl, footer, composer, foot, liveSay);
+  const slash = createSlashMenu({
+    input,
+    root,
+    box: composer,
+    allowed: () => !beforeEdit && !composer.hidden,
+    busy: () => waits || stopping,
+    recent: callbacks.recentCommands,
+    skills: callbacks.skills,
+    load: callbacks.loadSkills,
+    run,
+  });
 
   // The view has the focus, not the log, so the scroll keys need help.
   root.addEventListener("keydown", (event) => {
@@ -666,6 +684,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const redrawTiles = debounce(() => tiles.forEach(queueDraw), RESIZE_MS);
   // The column too: the app zoom changes the text height, not the log.
   const sizeObserver = new ResizeObserver(() => {
+    slash.resize();
     restorePlace();
     redrawTiles();
     updateMore();
@@ -895,6 +914,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       case "images":
         return gallery(item.images);
       case "note":
+        if (item.note === "info") return el("div", "chat-note", item.text);
         return item.note === "compacted"
           ? el("div", "chat-divider", "Claude shortened the chat here")
           : el("div", "chat-note", "You stopped Claude here.");
@@ -1008,6 +1028,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   let pasteError = "";
   /** A new message waits in the queue. */
   let waits = false;
+  let stopping = false;
   /** The box at the last Send. */
   let atSend: Draft | null = null;
   /** The box had the focus when a footer replaced it. */
@@ -1051,6 +1072,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   }
 
   function updateSend(): void {
+    slash.refresh(); // the box, the lock or the state of Claude is new
     const isReady = ready();
     const name = beforeEdit ? "Save" : sending ? "Sending" : waits ? "Queue" : "Send";
     sendButton.disabled = !isReady;
@@ -1089,7 +1111,31 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   function send(): void {
     if (!ready()) return;
     if (beforeEdit) return callbacks.onEndEdit(joinDraft(content()));
+    const commands = allCommands(callbacks.skills());
+    const exact = exactCommand(input.value, commands);
+    if (exact) return run(exact);
+    const name = commandName(input.value);
+    if (commands.some((c) => c.name === name)) callbacks.onCommandUsed(name as string);
+    slash.dismiss();
     atSend = content();
+    callbacks.onSend(joinDraft(atSend));
+  }
+
+  /** A command from the menu, or a full name in the box. */
+  function run({ name, kind }: Command): void {
+    if (sending || locked || saving > 0) return;
+    callbacks.onCommandUsed(name);
+    if (kind === "menu") {
+      input.value = "";
+      onDraft();
+      if (modelLabel.open(name === "effort")) return;
+    }
+    const text = `/${name}`;
+    input.value = text;
+    slash.dismiss();
+    onDraft();
+    // The quote stays in the box: before the "/", it would make the command a text.
+    atSend = { quote: null, text, files: waitsForClaude(text) ? [] : box.files };
     callbacks.onSend(joinDraft(atSend));
   }
 
@@ -1186,12 +1232,14 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     void addImages(images);
   });
   input.addEventListener("keydown", (event) => {
+    // 229: WebKit sends the Enter that ends an IME composition after `compositionend`.
+    if (event.isComposing || event.keyCode === 229) return;
+    if (slash.onKeydown(event)) return;
     if (event.key === "Backspace" && input.value === "" && box.files.length > 0 && !event.repeat && !event.isComposing) {
       event.preventDefault();
       return setFiles(box.files.slice(0, -1));
     }
-    // 229: WebKit sends the Enter that ends an IME composition after `compositionend`.
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     if (!event.repeat) send();
   });
@@ -1209,12 +1257,13 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   let removedAt: number | null = null;
 
   function setQueue(next: QueueState): void {
-    const { messages, sendingId, error, status: agent, ready: isBetweenTurns, editingId, stopping } = next;
+    const { messages, sendingId, error, status: agent, ready: isBetweenTurns, editingId } = next;
     const sig = JSON.stringify(next);
     if (sig === queueSig) return;
     queueSig = sig;
     const inTurn = agent === "working" && !isBetweenTurns;
     waits = inTurn || agent === "blocked" || messages.length > 0;
+    stopping = next.stopping;
     updateSend();
     setText(stateHint, agent === "blocked" ? "Messages wait until you answer" : "");
     stopButton.hidden = !inTurn && !stopping;
@@ -1339,6 +1388,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     if (boxShows) fitInput();
     // A hidden element loses the focus, and the keys must stay in Chat.
     else if (composer.contains(withFocus)) boxHadFocus = true;
+    slash.refresh();
     footer.replaceChildren();
     updateMore = () => {};
     if (next !== "normal") {

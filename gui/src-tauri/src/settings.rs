@@ -78,6 +78,9 @@ pub struct Settings {
     /// A transition into blocked alerts like a done (`handleDoneTransitions`). On by default.
     #[serde(default = "default_true")]
     pub blocked_alerts: bool,
+    /// The last commands from the "/" menu of Chat: names only.
+    #[serde(default)]
+    pub recent_commands: Vec<String>,
 }
 
 fn default_theme() -> String {
@@ -115,6 +118,7 @@ impl Default for Settings {
             suspended_agents: HashMap::new(),
             sync_tab_name_to_claude: false,
             blocked_alerts: true,
+            recent_commands: Vec::new(),
         }
     }
 }
@@ -404,6 +408,14 @@ mod tests {
         assert!(!response.corrupted);
         assert!(response.settings.sync_tab_name_to_claude);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn recent_commands_keep_their_camel_case_wire_name() {
+        // The page writes and reads `recentCommands`: a rename on either side must fail here.
+        let settings: Settings = serde_json::from_str(r#"{"recentCommands":["clear"]}"#).unwrap();
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(json.contains(r#""recentCommands":["clear"]"#), "{json}");
     }
 
     #[test]

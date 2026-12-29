@@ -1764,3 +1764,189 @@ describe("live line", () => {
     expect(vi.getTimerCount()).toBe(1); // only the poll
   });
 });
+
+describe("a command that opens a screen", () => {
+  let screen: string;
+  const ops = (name: string): number => mocks.invoke.mock.calls.filter(([, a]) => (a as { op?: { op: string } })?.op?.op === name).length;
+  const terminalButton = (): HTMLElement => Array.from(chatLayerEl.querySelectorAll<HTMLElement>(".chat-corner button")).find((b) => b.textContent === "Terminal")!;
+  const send = async (text: string): Promise<void> => {
+    view().callbacks.onSend(text);
+    await settle();
+  };
+  const reopened = (): boolean => views().length === 2;
+  beforeEach(async () => {
+    screen = "prompt";
+    publish({ panes: ["p1"], agents: { p1: {} } });
+    mocks.invoke.mockImplementation(async (cmd: string, args: { op?: { op: string } }) => {
+      if (cmd !== "herdr_cli") return chunk([]);
+      return args.op?.op === "claude_screen" ? screen : args.op?.op === "claude_ready" ? "busy" : null;
+    });
+    boxesOf("p1");
+    if (views().length === 0) await open(); // an earlier test can leave the choice of the terminal
+    await settle();
+  });
+
+  // A watch must end: it would hold the pane in the next test.
+  afterEach(async () => {
+    publish({ panes: ["last"], agents: {}, focused: "last" });
+    await settle(5000);
+  });
+
+  it("goes to Terminal, and comes back when the prompt is there again", async () => {
+    screen = "screen";
+    await send("/resume");
+    expect(chatLayerEl.contains(view().el)).toBe(true);
+    await settle(1000);
+    expect(view().dispose).toHaveBeenCalled();
+    expect(document.activeElement).toBe(keyboardCapture);
+    publish({ agents: { p1: { status: "blocked", seq: 2 } } });
+    await settle(5000);
+    publish({ agents: { p1: { status: "idle", seq: 3 } } });
+    expect(reopened()).toBe(false);
+    screen = "prompt";
+    await settle(1000);
+    expect(reopened()).toBe(true);
+    const asked = ops("claude_screen");
+    await settle(10_000);
+    expect(ops("claude_screen")).toBe(asked);
+  });
+
+  it.each(["prompt", "turn"])("stops to check when no screen opens: %s", async (word) => {
+    screen = word;
+    await send("/context");
+    await settle(60_000);
+    expect(ops("claude_screen")).toBe(word === "turn" ? 1 : 5);
+    expect(view().dispose).not.toHaveBeenCalled();
+  });
+
+  it("does not check after a message", async () => {
+    await send("hello /resume");
+    await settle(10_000);
+    expect(ops("claude_screen")).toBe(0);
+  });
+
+  it("stays in Terminal when the user picks it during the screen", async () => {
+    screen = "screen";
+    await send("/config");
+    await settle(1000);
+    terminalButton().click();
+    screen = "prompt";
+    await settle(10_000);
+    publish();
+    expect(reopened()).toBe(false);
+    expect(ops("claude_screen")).toBe(1);
+  });
+
+  it("stops when the pane or Claude goes away", async () => {
+    screen = "screen";
+    await send("/config");
+    await settle(1000);
+    publish({ agents: {} });
+    await settle(10_000);
+    publish({ agents: { p1: { seq: 2 } } });
+    await settle(10_000);
+    expect(ops("claude_screen")).toBe(1);
+  });
+
+  it("leaves the focus in another text field", async () => {
+    screen = "screen";
+    await send("/config");
+    const search = document.body.appendChild(document.createElement("input"));
+    search.focus();
+    await settle(1000);
+    expect(view().dispose).toHaveBeenCalled();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("does not open Chat over the screen after one snapshot without Claude", async () => {
+    screen = "screen";
+    await send("/config");
+    await settle(1000);
+    publish({ agents: {} });
+    await settle(1000);
+    publish({ agents: { p1: { seq: 2 } } });
+    await settle(1000);
+    expect(reopened()).toBe(false);
+    screen = "prompt";
+    await settle(1000);
+    expect(reopened()).toBe(true);
+  });
+
+  it.each(["/clear", "/resume"])("keeps the edit of a queued message open for %s", async (text) => {
+    publish({ agents: { p1: { status: "working", seq: 2 } } });
+    await send("hello");
+    const queued = (): QueueState => view().setQueue.mock.lastCall?.[0] as QueueState;
+    view().callbacks.onEdit(queued().messages[0].id);
+    view().callbacks.onEndEdit(text);
+    await settle();
+    expect(queued().messages[0].text).toBe("hello");
+    expect(view().endEdit).not.toHaveBeenCalled();
+    expect(view().setNote).toHaveBeenLastCalledWith("Wait until Claude finishes.");
+  });
+
+  it("reads the skills one time while a read runs", async () => {
+    const answer = deferred<unknown[]>();
+    mocks.invoke.mockImplementation(async (cmd: string) => (cmd === "chat_slash_commands" ? answer.promise : chunk([])));
+    const first = view().callbacks.loadSkills();
+    const second = view().callbacks.loadSkills();
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "chat_slash_commands")).toHaveLength(1);
+    answer.resolve([]);
+    await Promise.all([first, second]);
+    void view().callbacks.loadSkills();
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "chat_slash_commands")).toHaveLength(2);
+  });
+
+  it("stops after 10 minutes and stays in Terminal", async () => {
+    screen = "screen";
+    await send("/config");
+    await settle(1000 + 10 * 60 * 1000);
+    const asked = ops("claude_screen");
+    screen = "prompt";
+    await settle(60_000);
+    publish();
+    expect(ops("claude_screen")).toBe(asked);
+    expect(reopened()).toBe(false);
+  });
+
+  it("shows the new session after /clear", async () => {
+    let id = "s-p1";
+    mocks.listAgents.mockImplementation(async () => [session("p1", id)]);
+    await send("/clear");
+    const lists = mocks.listAgents.mock.calls.length;
+    await settle(2000);
+    id = "s-new";
+    await settle(1000);
+    expect(reads().at(-1)).toMatchObject({ sessionId: "s-new" });
+    await settle(10_000);
+    expect(mocks.listAgents.mock.calls.length - lists).toBeLessThanOrEqual(3);
+  });
+
+  it("lists for 5 s after /clear, not longer", async () => {
+    const before = mocks.listAgents.mock.calls.length;
+    await send("/clear");
+    await settle(30_000);
+    expect(mocks.listAgents.mock.calls.length - before).toBe(6);
+  });
+
+  it.each(["/clear", "/resume", "/config now"])("never queues %s for a busy Claude", async (text) => {
+    publish({ agents: { p1: { status: "working", seq: 2 } } });
+    await send(text);
+    expect(view().setNote).toHaveBeenLastCalledWith("Wait until Claude finishes.");
+    expect((view().setQueue.mock.lastCall?.[0] as QueueState).messages).toHaveLength(0);
+    expect(ops("send_claude")).toBe(0);
+  });
+
+  it("queues another command for a busy Claude", async () => {
+    publish({ agents: { p1: { status: "working", seq: 2 } } });
+    await send("/compact");
+    expect((view().setQueue.mock.lastCall?.[0] as QueueState).messages).toHaveLength(1);
+  });
+
+  it("reads the skills of the folder of the pane", async () => {
+    mocks.invoke.mockImplementation(async (cmd: string) => (cmd === "chat_slash_commands" ? [{ name: "a", description: "b" }] : chunk([])));
+    expect(view().callbacks.skills()).toEqual([]);
+    await view().callbacks.loadSkills();
+    expect(mocks.invoke).toHaveBeenLastCalledWith("chat_slash_commands", { cwd: "/p" });
+    expect(view().callbacks.skills()).toEqual([{ name: "a", description: "b" }]);
+  });
+});

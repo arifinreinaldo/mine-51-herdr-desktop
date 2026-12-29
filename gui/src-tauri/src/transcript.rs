@@ -137,6 +137,16 @@ fn mentioned_image_as_block(entry: &mut Value) {
     }
 }
 
+/// Whether the string at `pointer` of the line starts with `start`.
+fn starts_with(line: &[u8], pointer: &str, start: &str) -> bool {
+    serde_json::from_slice::<Value>(line).is_ok_and(|entry| {
+        entry
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.starts_with(start))
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Class {
     Skip,
@@ -159,13 +169,30 @@ fn classify(line: &[u8]) -> Class {
             _ => Class::Unknown,
         };
     };
-    if [head.is_meta, head.is_sidechain, head.is_compact_summary].contains(&Some(true)) {
+    if [head.is_sidechain, head.is_compact_summary].contains(&Some(true)) {
         return Class::Skip;
     }
+    let kind = head.kind.as_deref().unwrap_or("");
+    if head.is_meta == Some(true) {
+        // All meta lines are hidden, but the report of `/context`.
+        return match kind == "user" && starts_with(line, "/message/content", "## Context Usage") {
+            true => Class::Show,
+            false => Class::Skip,
+        };
+    }
     let attachment = head.attachment.and_then(|a| a.kind);
-    match head.kind.as_deref().unwrap_or("") {
+    let subtype = head.subtype.as_deref().unwrap_or("");
+    let system = |start: &str| starts_with(line, "/content", start);
+    match kind {
         "user" | "assistant" => Class::Show,
-        "system" if head.subtype.as_deref() == Some("compact_boundary") => Class::Show,
+        "system" if subtype == "compact_boundary" => Class::Show,
+        // Its output line is not shown: it is a picture with colour codes.
+        "system"
+            if subtype == "local_command" && system("<command-name>/context</command-name>") =>
+        {
+            Class::Show
+        }
+        "system" if subtype == "informational" && system("Unknown command: ") => Class::Show,
         "attachment" if attachment.as_deref() == Some("queued_command") => Class::Show,
         "attachment" if attachment.as_deref() == Some("file") && is_mentioned_image(line) => {
             Class::Show
@@ -327,6 +354,8 @@ fn slim(mut entry: Value) -> Value {
             "origin",
             "isApiErrorMessage",
             "effort",
+            "isMeta",
+            "content",
             "message",
             "attachment",
             "toolUseResult",
@@ -790,6 +819,32 @@ mod tests {
             |kind: &str| json!({ "type": "attachment", "attachment": { "type": kind } });
         assert!(class(attachment("queued_command")) == Class::Show);
         assert!(class(attachment("other")) == Class::Skip);
+    }
+
+    /// The exact JSON that the page reads for `/context` and an unknown command (`parseTranscript`).
+    #[test]
+    fn the_page_gets_the_context_report_and_an_unknown_command() {
+        let command =
+            "<command-name>/context</command-name>\n   <command-message>context</command-message>";
+        let lines = [
+            json!({ "type": "system", "subtype": "local_command", "content": command, "uuid": "u" }),
+            json!({ "type": "system", "subtype": "local_command", "content": "<local-command-stdout>\u{1b}[1mgrid</local-command-stdout>" }),
+            json!({ "type": "user", "isMeta": true, "message": { "role": "user", "content": "## Context Usage\n\n**Model:** x" } }),
+            json!({ "type": "user", "isMeta": true, "message": { "role": "user", "content": "Caveat: ## Context Usage" } }),
+            json!({ "type": "system", "subtype": "informational", "content": "Unknown command: /nosuch", "level": "warning" }),
+            json!({ "type": "system", "subtype": "informational", "content": "Other news" }),
+        ];
+        let text: String = lines.iter().map(|line| line.to_string() + "\n").collect();
+        let chunk = read_window(&write("context", &text), None, None).unwrap();
+        let entries: Vec<Value> = chunk.lines.into_iter().map(|l| l.entry.unwrap()).collect();
+        assert_eq!(
+            entries,
+            [
+                json!({ "type": "system", "subtype": "local_command", "content": command }),
+                json!({ "type": "user", "isMeta": true, "message": { "role": "user", "content": "## Context Usage\n\n**Model:** x" } }),
+                json!({ "type": "system", "subtype": "informational", "content": "Unknown command: /nosuch" }),
+            ]
+        );
     }
 
     /// The label in the message box has no other source.

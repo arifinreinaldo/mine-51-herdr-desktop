@@ -24,8 +24,9 @@ export interface ToolCall {
   input: unknown;
 }
 
-/** `key` is the place in the file. `sig` changes when the drawn content can change. `time` is the timestamp of the line, or "". */
-export type ChatItem = { key: string; sig: string; time: string } & ChatContent;
+/** `key` is the place in the file. `sig` changes when the drawn content can change. `time` is the timestamp of the line, or "".
+ * `local`: Claude Code made it without a turn, such as the report of `/context`. It is not a part of a turn. */
+export type ChatItem = { key: string; sig: string; time: string; local?: true } & ChatContent;
 
 type ChatContent =
   | { kind: "user"; text: string; images: ChatImage[] }
@@ -47,6 +48,7 @@ type ChatContent =
   | { kind: "diff"; call: ToolCall; verb: string; path: string; diff: string; added: number; removed: number }
   | { kind: "images"; images: ChatImage[] }
   | { kind: "note"; note: "stopped" | "compacted" }
+  | { kind: "note"; note: "info"; text: string }
   | { kind: "unknown" };
 
 export type Obj = Record<string, unknown>;
@@ -310,10 +312,22 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
     });
   };
 
+  /** Marks the items from `from` as not a part of a turn. */
+  const setLocal = (from: number): void => {
+    for (const item of items.slice(from)) item.local = true;
+  };
+
   for (const { offset, entry } of lines) {
     const stamp = str(entry?.timestamp);
     time = stamp;
-    if (entry?.type === "user") {
+    if (entry?.type === "user" && entry.isMeta === true) {
+      // Rust lets one meta line through: the report of `/context`.
+      const markdown = str(obj(entry.message).content);
+      if (!markdown.startsWith("## Context Usage")) continue;
+      endRun();
+      add(`${offset}:0`, { kind: "text", markdown }, stamp);
+      setLocal(items.length - 1);
+    } else if (entry?.type === "user") {
       if (isHuman(entry.origin)) addUser(offset, stamp, obj(entry.message).content);
     } else if (entry?.type === "assistant") {
       addAssistant(offset, stamp, entry);
@@ -333,6 +347,14 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
       }
       const typed = queued.commandMode === "prompt" && queued.isMeta !== true;
       if (typed && isHuman(queued.origin) && isHuman(entry.origin)) addUser(offset, stamp, queued.prompt);
+    } else if (entry?.type === "system" && entry.subtype === "local_command") {
+      endRun();
+      const from = items.length;
+      addUser(offset, stamp, entry.content);
+      setLocal(from);
+    } else if (entry?.type === "system" && entry.subtype === "informational") {
+      addOther(`${offset}:0`, { kind: "note", note: "info", text: str(entry.content) });
+      setLocal(items.length - 1);
     } else if (entry?.type === "system") {
       addOther(`${offset}:0`, { kind: "note", note: "compacted" });
     } else {

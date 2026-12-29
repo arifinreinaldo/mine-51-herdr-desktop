@@ -5,8 +5,10 @@ vi.mock("../../../src/appApi", () => ({ invokeSafe: vi.fn() }));
 vi.mock("../../../src/paneActions", () => ({ writeToClipboard: vi.fn(async () => true) }));
 vi.mock("../../../src/keyboard/focusCapture", () => ({ focusKeyboardCapture: vi.fn() }));
 
-import type { LiveState } from "../../../src/chat/live";
-import type { ChatImage, ChatItem } from "../../../src/chat/transcript";
+import { liveState, type LiveState } from "../../../src/chat/live";
+import { modelUse } from "../../../src/chat/model";
+import { turnFacts } from "../../../src/chat/turn";
+import { parseTranscript, type ChatImage, type ChatItem } from "../../../src/chat/transcript";
 import { writeToClipboard } from "../../../src/paneActions";
 import type { PaneBox } from "../../../src/paneChrome/paneChrome";
 import { createChatView, type ChatCallbacks, type ChatView, type QueueState } from "../../../src/ui/chatView";
@@ -114,6 +116,10 @@ beforeEach(() => {
     onPickFiles: vi.fn(async () => {}),
     onModel: vi.fn(),
     onEffort: vi.fn(),
+    recentCommands: vi.fn(() => []),
+    skills: vi.fn(() => []),
+    loadSkills: vi.fn(async () => {}),
+    onCommandUsed: vi.fn(),
   };
   view = createChatView(callbacks);
   document.body.append(view.el);
@@ -596,7 +602,7 @@ describe("send button and the line under the box", () => {
 
   it("has the queue, then the request, then the box, then the line", () => {
     const parts = Array.from(view.el.children, (n) => n.classList[0]);
-    expect(parts).toEqual(["chat__header", "chat__body", "chat__facts", "chat__live", "chat__queue", "chat__footer", "chat__composer", "chat__foot", "shot-sr"]);
+    expect(parts).toEqual(["chat__header", "chat__body", "chat__facts", "chat__live", "chat__queue", "chat__footer", "chat__composer", "chat__foot", "shot-sr", "chat-slash"]);
   });
 });
 
@@ -1401,5 +1407,236 @@ describe("live line mark", () => {
     view.setLive(state("finished", "Finished"), false);
     view.setLive(state("reading", ""), false);
     expect([one(".chat__live").hidden, one(".chat__live-say").textContent]).toEqual([false, "Finished"]);
+  });
+});
+
+describe("the / menu", () => {
+  const skills = [
+    { name: "release-notes", description: "Write the notes" },
+    { name: "evil", description: HTML },
+  ];
+  const menu = (): HTMLElement => one(".chat-slash");
+  const names = (): string[] => all(".chat-slash__name").map((n) => n.textContent ?? "");
+  const markedName = (): string | null | undefined => menu().querySelector('[aria-selected="true"] .chat-slash__name')?.textContent;
+  const type = (value: string): void => {
+    field().focus();
+    field().value = value;
+    field().setSelectionRange(value.length, value.length);
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  beforeEach(() => {
+    callbacks.skills.mockImplementation(() => skills);
+    view.place(BOX);
+  });
+
+  it("opens only for one word that starts with /, with the caret in it", () => {
+    expect(menu().hidden).toBe(true);
+    type("/");
+    expect(menu().hidden).toBe(false);
+    expect(field().getAttribute("role")).toBe("combobox");
+    expect(field().getAttribute("aria-expanded")).toBe("true");
+    expect(menu().getAttribute("role")).toBe("listbox");
+    for (const value of ["", "a /", "/re ", "/re\n", " /re"]) {
+      type(value);
+      expect(menu().hidden, JSON.stringify(value)).toBe(true);
+      type("/");
+    }
+    field().setSelectionRange(0, 0);
+    field().dispatchEvent(new Event("keyup"));
+    expect(menu().hidden).toBe(true);
+    expect(field().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("loads once for each open, and shows the new list", async () => {
+    let list: typeof skills = [];
+    callbacks.skills.mockImplementation(() => list);
+    callbacks.loadSkills.mockImplementation(async () => {
+      await Promise.resolve();
+      list = skills;
+    });
+    type("/");
+    expect(names()).not.toContain("/release-notes");
+    type("/r");
+    await flush();
+    expect(callbacks.loadSkills).toHaveBeenCalledTimes(1);
+    expect(names()).toContain("/release-notes");
+  });
+
+  it("moves with the arrows, joins the ends, and names the marked row", () => {
+    type("/re");
+    expect(markedName()).toBe("/resume");
+    press(field(), "ArrowUp");
+    expect(markedName()).toBe("/release-notes");
+    press(field(), "ArrowDown");
+    expect(markedName()).toBe("/resume");
+    expect(document.getElementById(field().getAttribute("aria-activedescendant") ?? "")?.textContent).toContain("/resume");
+  });
+
+  it("fills in the name with Tab, and runs the marked row with Enter", () => {
+    type("/rel");
+    press(field(), "Tab");
+    expect(field().value).toBe("/release-notes ");
+    expect(menu().hidden).toBe(true);
+    expect(callbacks.onSend).not.toHaveBeenCalled();
+    type("/comp");
+    press(field(), "Enter");
+    expect(callbacks.onSend).toHaveBeenCalledExactlyOnceWith("/compact");
+    expect(callbacks.onCommandUsed).toHaveBeenCalledWith("compact");
+    expect(menu().hidden).toBe(true);
+  });
+
+  it("runs a row with a click, and keeps the focus in the box", () => {
+    type("/");
+    const row = all(".chat-slash__row")[0];
+    expect(row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+    row.click();
+    expect(callbacks.onSend).toHaveBeenCalledExactlyOnceWith("/clear");
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("closes with Esc until the text changes, and does not stop Claude", () => {
+    type("/re");
+    const outside = vi.fn();
+    view.el.addEventListener("keydown", outside);
+    press(field(), "Escape");
+    expect(menu().hidden).toBe(true);
+    expect(outside).not.toHaveBeenCalled();
+    expect(callbacks.onStop).not.toHaveBeenCalled();
+    field().dispatchEvent(new Event("keyup"));
+    expect(menu().hidden).toBe(true);
+    type("/res");
+    expect(menu().hidden).toBe(false);
+  });
+
+  it("runs a full name with Enter while the menu is closed", () => {
+    type("/resume");
+    press(field(), "Escape");
+    press(field(), "Enter");
+    expect(callbacks.onSend).toHaveBeenCalledExactlyOnceWith("/resume");
+  });
+
+  it("sends the text as today with no match", () => {
+    type("/xyz");
+    expect(menu().textContent).toBe("No command found");
+    press(field(), "Enter");
+    expect(callbacks.onSend).toHaveBeenCalledExactlyOnceWith("/xyz");
+    expect(callbacks.onCommandUsed).not.toHaveBeenCalled();
+  });
+
+  it("does nothing with a key of an IME input", () => {
+    type("/re");
+    for (const over of [{ isComposing: true }, { keyCode: 229 }]) {
+      for (const key of ["ArrowDown", "Tab", "Enter", "Escape"]) press(field(), key, over);
+    }
+    expect(menu().hidden).toBe(false);
+    expect(markedName()).toBe("/resume");
+    expect(field().value).toBe("/re");
+    expect(callbacks.onSend).not.toHaveBeenCalled();
+  });
+
+  it("keeps the quote in the box, and sends files only with a command that can take them", () => {
+    view.setDraft("Replying to your message from 14:31:\n> hi\n\n/review @/a/b.txt");
+    type("/review");
+    press(field(), "Enter");
+    expect(callbacks.onSend).toHaveBeenLastCalledWith("/review @/a/b.txt");
+    type("/resume");
+    press(field(), "Enter");
+    expect(callbacks.onSend).toHaveBeenLastCalledWith("/resume");
+    view.sent("/resume");
+    expect(view.draft()).toContain("> hi");
+    expect(view.draft()).toContain("@/a/b.txt");
+  });
+
+  it("opens the model menu for /model and /effort, and sends nothing", () => {
+    view.setModel({ use: { model: "Opus 5.6", effort: "medium" }, blocked: null, changing: false });
+    type("/model");
+    press(field(), "Enter");
+    expect(document.querySelector(".chat-models")).not.toBeNull();
+    expect(field().value).toBe("");
+    type("/effort");
+    press(field(), "Enter");
+    expect(document.activeElement?.textContent).toBe("Medium");
+    expect(callbacks.onSend).not.toHaveBeenCalled();
+    view.setModel({ use: null, blocked: null, changing: false });
+  });
+
+  it("says to wait on the rows that do not go to a busy Claude", () => {
+    setQueue({ status: "working" });
+    type("/");
+    const tag = (name: string): string | undefined =>
+      all(".chat-slash__row").find((r) => r.querySelector(".chat-slash__name")?.textContent === name)?.querySelector(".chat-slash__tag")?.textContent ?? undefined;
+    expect(tag("/clear")).toBe("Wait until Claude finishes");
+    expect(tag("/resume")).toBe("Wait until Claude finishes");
+    expect(tag("/compact")).toBeUndefined();
+    expect(tag("/model")).toBe("Menu");
+    setQueue();
+    expect(tag("/clear")).toBeUndefined();
+    expect(tag("/resume")).toBe("Opens Terminal");
+  });
+
+  it("marks the full name when the list comes, unless the user moved", async () => {
+    let list: typeof skills = [];
+    callbacks.skills.mockImplementation(() => list);
+    callbacks.loadSkills.mockImplementation(async () => {
+      await Promise.resolve();
+      list = [{ name: "plug", description: "" }];
+    });
+    type("/plug");
+    expect(markedName()).toBe("/plugin");
+    await flush();
+    expect(markedName()).toBe("/plug");
+    press(field(), "ArrowDown");
+    setQueue({ status: "working" });
+    expect(markedName()).toBe("/plugin");
+  });
+
+  it("does not open during the edit of a queued message", () => {
+    view.startEdit("/re");
+    type("/re");
+    expect(menu().hidden).toBe(true);
+    view.endEdit();
+  });
+
+  it("shows a skill as text only", () => {
+    type("/evil");
+    expect(menu().querySelector("img, b")).toBeNull();
+    expect(menu().textContent).toContain(HTML);
+  });
+});
+
+describe("lines of Claude Code without a turn", () => {
+  // The shape after `slim`: `the_page_gets_the_context_report_and_an_unknown_command` in `transcript.rs`.
+  const command = "<command-name>/context</command-name>\n   <command-message>context</command-message>";
+  const report = "## Context Usage\n\n| Category | Tokens |\n|---|---|\n| Free | 1 |";
+  const at = (s: number): string => new Date(Date.UTC(2026, 0, 1, 10, 0, s)).toISOString();
+  const entries = [
+    { type: "user", timestamp: at(0), message: { role: "user", content: "fix it" } },
+    { type: "assistant", timestamp: at(30), effort: "high", message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "text", text: "done" }] } },
+    // The turn ends with a step and no text, so the report must not count as its answer.
+    { type: "assistant", timestamp: at(30), effort: "high", message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } },
+    { type: "user", timestamp: at(30), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a" }] } },
+    { type: "system", timestamp: at(90), subtype: "local_command", content: command },
+    { type: "user", timestamp: at(90), isMeta: true, message: { role: "user", content: report } },
+    { type: "system", timestamp: at(95), subtype: "informational", content: "Unknown command: /nosuch" },
+  ];
+  const lines = entries.map((entry, offset) => ({ offset, entry }));
+
+  it("shows the command, the report and the note", () => {
+    const items = parseTranscript(lines, false);
+    show(...items);
+    expect(all(".chat-user__text").map((n) => n.textContent)).toEqual(["fix it", "/context"]);
+    expect(view.el.querySelector(".chat-text table")).not.toBeNull();
+    expect(all(".chat-note").map((n) => n.textContent)).toEqual(["Unknown command: /nosuch"]);
+  });
+
+  it("does not make a turn of them", () => {
+    const items = parseTranscript(lines, false);
+    const before = parseTranscript(lines.slice(0, 4), false);
+    expect(turnFacts(items)).toEqual(turnFacts(before));
+    expect(modelUse(lines)).toEqual({ model: "Opus 5.6", effort: "high" });
+    const live = (of: typeof items, n: number) =>
+      liveState({ connected: true, footer: "normal", status: "idle", items: of, lines: lines.slice(0, n), current: true, reading: false, previous: null, ready: false, background: false, busy: false, workingSince: null, now: 0 });
+    expect(live(items, lines.length)).toEqual(live(before, 4));
+    expect(live(items, lines.length)?.text).toBe("Worked for 0:30");
   });
 });

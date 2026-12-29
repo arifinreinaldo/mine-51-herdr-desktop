@@ -34,6 +34,7 @@ pub mod record;
 #[cfg(windows)]
 pub mod record_win32;
 pub mod settings;
+pub mod slash_menu;
 pub mod socket;
 pub mod statusline;
 pub mod surface_encode;
@@ -181,6 +182,7 @@ pub fn run(start: Instant) {
             transcript::chat_image_file,
             transcript::chat_save_pasted_image,
             transcript::chat_reveal_file,
+            slash_menu::chat_slash_commands,
             theme_import::import_vscode_theme,
             theme_import::list_imported_themes,
             notify::notify_agent_done,

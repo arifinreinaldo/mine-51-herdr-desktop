@@ -64,7 +64,8 @@ export function createModelLabel(callbacks: ModelLabelCallbacks) {
     button.setAttribute("aria-label", `${button.title}. Change`);
   }
 
-  function open(): void {
+  /** `effort`: the focus goes to the effort levels. */
+  function open(effort = false): void {
     const { use, blocked } = state;
     if (!use) return;
     const menu = el("div", "menu chat-models");
@@ -171,11 +172,20 @@ export function createModelLabel(callbacks: ModelLabelCallbacks) {
     button.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("resize", resize);
-    (menu.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ?? olderButton).focus({ preventScroll: true });
+    const scope = effort ? efforts : menu;
+    const first = scope.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ?? (effort ? efforts.querySelector<HTMLElement>("button:not(:disabled)") : null);
+    (first ?? olderButton).focus({ preventScroll: true });
   }
 
   return {
     el: button,
+    /** False: there is no label, or a change runs, so no menu opens. */
+    open(effort: boolean): boolean {
+      if (button.hidden || button.disabled) return false;
+      close?.(false);
+      open(effort);
+      return true;
+    },
     set(next: ModelLabelState): void {
       const key = JSON.stringify(next);
       if (key === drawn) return;

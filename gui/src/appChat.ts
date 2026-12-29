@@ -15,13 +15,15 @@ import { hideFileViewer } from "./appFiles";
 import { closeKanban } from "./appKanban";
 import { focusedPaneId } from "./appLookups";
 import { closeDiff } from "./appSourceControl";
-import { appState, seenDoneTabs, statusAge } from "./appState";
+import { appState, persistSettings, seenDoneTabs, statusAge } from "./appState";
 import type { RawAgent, RawSnapshot } from "./appTypes";
 import { modelLabel } from "./claudeModels";
+import { commandName, waitsForClaude, withRecent, type Skill } from "./chat/commands";
 import { liveState, type LiveState } from "./chat/live";
 import { fileMention, fileName, withoutSent } from "./chat/mentions";
 import { modelUse, toEffort, type ModelUse } from "./chat/model";
 import { createChatQueue, type ReadyWord } from "./chat/queue";
+import { createScreenWatch, type ScreenWord } from "./chat/screenWatch";
 import { parseTranscript, type ChatItem, type TranscriptLine } from "./chat/transcript";
 import { CANT_SEE, pendingRequests, turnFacts, type PendingRequest } from "./chat/turn";
 import { listAgents } from "./kanbanPlan";
@@ -55,6 +57,9 @@ const MAX_IMAGE = 20 * 1024 * 1024;
 const MAX_LINES = 600;
 const KEEP_LINES = 400;
 const DIALOGS = ".modal-backdrop, .wizard-backdrop";
+/** After `/clear`, the session id changes while the status stays `idle`. So Chat lists for this time. */
+const CLEAR_CHECKS = 5;
+const WAIT_NOTE = "Wait until Claude finishes.";
 
 /** `TranscriptChunk` of `src-tauri/src/transcript.rs`. */
 interface TranscriptChunk {
@@ -143,6 +148,24 @@ const asking = new Set<string>();
 const stopping = new Set<string>();
 /** The panes where Claude changes its model or effort now. No message goes in this time. */
 const changing = new Set<string>();
+/** The last skills and own commands of each pane, for the "/" menu. */
+const skills = new Map<string, Skill[]>();
+/** The panes with a read of that list that has no answer yet. */
+const scans = new Map<string, Promise<void>>();
+const screens = createScreenWatch({
+  ask: async (paneId) => {
+    const result = await invoke<unknown>("herdr_cli", { op: { op: "claude_screen", pane_id: paneId } }).catch(() => null);
+    return (["prompt", "turn", "screen"] as const).find((w: ScreenWord) => w === result) ?? null;
+  },
+  alive: (paneId) => !!claudeIn(paneId) && !suspendedIn(paneId),
+  show: showScreen,
+  back: (paneId) => {
+    openChat(paneId, false);
+    syncFocus();
+  },
+  // The screen stays, so the Chat must not open by itself over it.
+  stay: (paneId) => terminals.add(paneId),
+});
 const queue = createChatQueue(() => Date.now());
 let queueTimer: number | undefined;
 /** The panes whose session is checked now, before a send. */
@@ -354,11 +377,19 @@ function syncSwitches(): void {
     shown.add(paneId);
     let item = switches.get(paneId);
     if (!item) {
-      item = createTerminalSwitch(() => {
-        closeFindBar();
-        openChat(paneId);
-        if (paneId !== focusedPaneId()) void api("pane.focus", { pane_id: paneId });
-      });
+      item = createTerminalSwitch(
+        () => {
+          closeFindBar();
+          openChat(paneId);
+          if (paneId !== focusedPaneId()) void api("pane.focus", { pane_id: paneId });
+        },
+        // During the screen of a command, this is the choice to stay here.
+        () => {
+          if (!screens.has(paneId)) return;
+          screens.cancel(paneId);
+          terminals.add(paneId);
+        },
+      );
       switches.set(paneId, item);
       chatLayerEl.append(item.el);
       applyChatZoom();
@@ -522,7 +553,32 @@ async function deliver(paneId: string, id: number | null, text: string): Promise
   }
   sending.delete(paneId);
   queue.end(paneId, error);
+  const name = commandName(text);
+  // A screen with a list can look like a prompt with text, so a failed send of this kind counts too.
+  if (name !== null && (error === null || error === SEND_ERRORS.get("prompt_not_sent"))) {
+    screens.start(paneId);
+    if (name === "clear") void followClear(paneId);
+  }
   return error;
+}
+
+async function followClear(paneId: string): Promise<void> {
+  const before = chats.get(paneId)?.sessionId;
+  for (let i = 0; i <= CLEAR_CHECKS; i++) {
+    if (i > 0) await new Promise((resolve) => window.setTimeout(resolve, LIVE_MS));
+    if (chats.get(paneId)?.sessionId !== before || !chats.has(paneId)) return;
+    await listSessions();
+  }
+}
+
+/** A command opened a screen of Claude. It is not a choice of the user, so `terminals` stays as it is. */
+function showScreen(paneId: string): boolean {
+  const chat = chats.get(paneId);
+  if (!chat) return false;
+  dropChat(chat);
+  syncSwitches();
+  syncFocus(); // it does not take the focus from another text field
+  return true;
 }
 
 /** Enter in the message box. The message waits if Claude is busy or another message goes first. */
@@ -543,7 +599,11 @@ async function sendMessage(paneId: string, text: string): Promise<void> {
     if (statusIn(paneId) === null) return; // Claude left during the question, and the text is still in the box
   }
   const status = statusIn(paneId);
-  if (status === "blocked" || (status === "working" && !ready) || queue.holds(paneId) || stopping.has(paneId) || changing.has(paneId)) return addToQueue(paneId, text);
+  if (status === "blocked" || (status === "working" && !ready) || queue.holds(paneId) || stopping.has(paneId) || changing.has(paneId)) {
+    // A command of this kind never waits for a busy Claude. The text stays in the box.
+    if (waitsForClaude(text)) return chats.get(paneId)?.view.setNote(WAIT_NOTE);
+    return addToQueue(paneId, text);
+  }
   chats.get(paneId)?.view.setSending(true);
   const error = await deliver(paneId, null, text);
   // The Chat can be closed or new by now.
@@ -572,6 +632,8 @@ function isTooLong(paneId: string, text: string): boolean {
 /** Ends the edit of a queued message. `text`: the new text, or `null` for no change. */
 function endEdit(paneId: string, text: string | null): void {
   if (text !== null && isTooLong(paneId, text)) return;
+  // In the queue, it would run later. The edit stays open.
+  if (text !== null && waitsForClaude(text)) return chats.get(paneId)?.view.setNote(WAIT_NOTE);
   queue.endEdit(paneId, text);
   chats.get(paneId)?.view.endEdit();
   runQueues();
@@ -594,6 +656,7 @@ async function sendQueued(paneId: string, id: number): Promise<void> {
   const status = statusIn(paneId);
   if (!message || sending.has(paneId) || stopping.has(paneId) || changing.has(paneId) || queue.editingId(paneId) !== null || status === null || status === "blocked") return;
   const ready = queue.isReady(paneId);
+  if (status === "working" && !ready && waitsForClaude(message.text)) return chats.get(paneId)?.view.setNote(WAIT_NOTE);
   const answer = deliver(paneId, id, message.text);
   drawQueue(paneId);
   const error = await answer;
@@ -751,7 +814,7 @@ function runQueues(): void {
     queue.setStatus(paneId, statusIn(paneId));
     if (left || other) queueStopped(paneId);
     if (!checking.has(paneId)) void askReady(paneId, "queue");
-    const message = stopping.has(paneId) || changing.has(paneId) ? null : queue.due(paneId);
+    const message = stopping.has(paneId) || changing.has(paneId) || screens.has(paneId) ? null : queue.due(paneId);
     if (message) void sendDue(paneId, message.id);
   }
   if (queue.active()) queueTimer ??= window.setInterval(runQueues, QUEUE_MS);
@@ -810,7 +873,7 @@ async function revealFile(root: string, path: string): Promise<void> {
 function openByDefault(): void {
   let opened = false;
   for (const { paneId } of boxes) {
-    if (chats.has(paneId) || terminals.has(paneId) || !canShowChat(paneId)) continue;
+    if (chats.has(paneId) || terminals.has(paneId) || screens.isOpen(paneId) || !canShowChat(paneId)) continue;
     // A question of Claude, such as the trust question at the start, needs the terminal. Chat opens after the answer.
     const status = statusIn(paneId);
     if (status === "unknown" || status === "blocked") continue;
@@ -822,6 +885,7 @@ function openByDefault(): void {
 
 function openChat(paneId: string, focus = true): void {
   terminals.delete(paneId);
+  screens.cancel(paneId); // the user or the watch chose Chat
   const view = createChatView({
     onTerminal: () => {
       closeChat(chat);
@@ -861,6 +925,25 @@ function openChat(paneId: string, focus = true): void {
     onPickFiles: () => pickFiles(paneId),
     onModel: (id) => void changeClaude(paneId, "model", id),
     onEffort: (effort) => void changeClaude(paneId, "effort", effort),
+    recentCommands: () => appState.settings.recentCommands,
+    skills: () => skills.get(paneId) ?? [],
+    loadSkills: () => {
+      let scan = scans.get(paneId);
+      if (!scan) {
+        scan = invoke<Skill[]>("chat_slash_commands", { cwd: chat.cwd })
+          .then((list) => {
+            if (list) skills.set(paneId, list);
+          })
+          .catch(() => {})
+          .finally(() => scans.delete(paneId));
+        scans.set(paneId, scan);
+      }
+      return scan;
+    },
+    onCommandUsed: (name) => {
+      appState.settings.recentCommands = withRecent(appState.settings.recentCommands, name);
+      persistSettings();
+    },
   });
   const chat: Chat = {
     paneId,
@@ -924,6 +1007,7 @@ function dropChat(chat: Chat): void {
 
 /** The user chose the terminal. To answer a question there is not a choice: Chat comes back after the answer. */
 function closeChat(chat: Chat): void {
+  screens.cancel(chat.paneId); // the user chose, so no watch brings Chat back
   if (changing.has(chat.paneId) || statusIn(chat.paneId) !== "blocked") terminals.add(chat.paneId);
   dropChat(chat);
   syncSwitches();
@@ -991,6 +1075,9 @@ function onSnapshot(snapshot: RawSnapshot): void {
   }
   for (const paneId of Array.from(terminals)) {
     if (hasPanes && !isOpenPane(paneId)) terminals.delete(paneId);
+  }
+  for (const paneId of Array.from(skills.keys())) {
+    if (hasPanes && !isOpenPane(paneId)) skills.delete(paneId);
   }
   if (list) void listSessions();
   syncSwitches();

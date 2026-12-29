@@ -5116,6 +5116,85 @@ div.kanban-card--movable:focus-visible {
 .chat__model-bars i:nth-child(4) { height: 9px; }
 .chat__model-bars i:nth-child(5) { height: 11px; }
 
+/* The "/" menu over the message box. `slashMenu.ts` gives its place. */
+.chat-slash {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 6px 6px;
+  border: 1px solid var(--chat-line);
+  border-radius: 12px;
+  background: var(--chat-raised);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+  font-size: calc(13px * var(--chat-zoom, 1));
+}
+
+.chat-slash[hidden] { display: none; }
+
+.chat-slash__group {
+  padding: 10px 10px 3px;
+  color: var(--chat-dim);
+  font-size: calc(11px * var(--chat-zoom, 1));
+  font-weight: 600;
+}
+
+.chat-slash__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: calc(18px * var(--chat-zoom, 1) + 12px);
+  padding: 0 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-slash__row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--foreground) 14%, transparent);
+}
+
+.chat-slash__name {
+  flex: 0 1 auto;
+  min-width: 120px;
+  max-width: 50%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.chat-slash__name mark {
+  background: none;
+  color: var(--chat-link);
+}
+
+.chat-slash__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--chat-dim);
+  text-overflow: ellipsis;
+}
+
+.chat-slash__tag {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--chat-line);
+  border-radius: 9px;
+  color: var(--chat-dim);
+  font-size: calc(11px * var(--chat-zoom, 1));
+}
+
+.chat-slash__row[aria-selected="true"] :is(.chat-slash__text, .chat-slash__tag) {
+  color: var(--foreground);
+}
+
+.chat-slash__none {
+  padding: 14px 10px 8px;
+  color: var(--chat-dim);
+}
+
 .chat-models {
   position: fixed;
   box-sizing: border-box;
