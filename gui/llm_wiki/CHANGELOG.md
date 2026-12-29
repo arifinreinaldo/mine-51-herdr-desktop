@@ -6,6 +6,8 @@
 
 - Chat has a message box that sends to Claude and takes dropped files. New op: `send_claude` of `herdr_cli`. It refuses if the terminal prompt has a draft. Page: `areas/chat.md`.
 - The messages use the full width of the pane. The terminal of a Claude pane has the `Chat | Terminal` switch too.
+- Images are small thumbnails with `Open`. An image that the user mentions with `@` shows in the message.
+- Fixed: a curly quote from macOS broke a file mention in the message box.
 - Fixed: Enter on a sidebar row also reached the terminal. Esc in a rename box saved the name in Chromium.
 
 ## 2026-12-29 — collapsing sidebar

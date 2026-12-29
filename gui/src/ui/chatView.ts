@@ -219,6 +219,9 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const input = el("textarea");
   input.rows = 1;
   input.placeholder = "Message Claude";
+  // macOS changes `"` and `--` while the user types, and that breaks file mentions and commands.
+  input.spellcheck = false;
+  input.setAttribute("autocorrect", "off");
   input.setAttribute("aria-label", "Message Claude");
   const note = el("span", "chat__note");
   note.setAttribute("role", "status");
@@ -474,7 +477,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   function gallery(images: readonly ChatImage[]): HTMLElement {
     const count = images.length;
-    const size = count <= 2 ? 220 : count <= 4 ? 140 : count <= 9 ? 100 : 72;
+    const size = count <= 2 ? 160 : count <= 4 ? 140 : count <= 9 ? 100 : 72;
     const grid = el("div", size < 120 ? "chat-gallery is-small" : "chat-gallery");
     grid.style.setProperty("--tile", `${size}px`);
     const make = (image: ChatImage, i: number): Tile =>
@@ -497,8 +500,12 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   function withCaption(tile: Tile, grid: HTMLElement, name: string, before: string): HTMLElement {
     const figure = el("figure", "chat-figure");
-    const caption = el("figcaption", "", before);
-    tile.onDrawn = (width, height) => setText(caption, `${name} · ${width} × ${height}`);
+    const caption = el("figcaption");
+    const label = el("span", "", before);
+    const open = button("chat-link", "Open", () => tile.button.click());
+    open.setAttribute("aria-label", `Open ${name}`);
+    caption.append(label, open);
+    tile.onDrawn = (width, height) => setText(label, `${name} · ${width} × ${height}`);
     figure.append(grid, caption);
     return figure;
   }
@@ -510,7 +517,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     const show = button("chat-link", "Show preview", () => {
       const tile = makeTile(name, `Enlarge ${name}`, () => callbacks.loadImageFile(path));
       const grid = el("div", "chat-gallery");
-      grid.style.setProperty("--tile", "220px");
+      grid.style.setProperty("--tile", "160px");
       grid.append(tile.button);
       tile.onError = (error) => {
         const code = (error as { code?: unknown } | null)?.code;

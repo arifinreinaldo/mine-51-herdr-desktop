@@ -101,6 +101,38 @@ struct KindOnly {
     kind: String,
 }
 
+/// An attachment line of a file that the user mentioned with `@`.
+#[derive(Deserialize)]
+struct MentionedFile {
+    attachment: MentionedContent,
+}
+
+#[derive(Deserialize)]
+struct MentionedContent {
+    content: KindOnly,
+}
+
+fn is_mentioned_image(line: &[u8]) -> bool {
+    serde_json::from_slice::<MentionedFile>(line)
+        .is_ok_and(|l| l.attachment.content.kind == "image")
+}
+
+/// Gives the line of a mentioned image the image block that a message has, so the rest of this file
+/// handles both alike.
+fn mentioned_image_as_block(entry: &mut Value) {
+    if entry.pointer("/attachment/type").and_then(Value::as_str) != Some("file") {
+        return;
+    }
+    let mut take = |path: &str| entry.pointer_mut(path).map(Value::take);
+    let data = take("/attachment/content/file/base64");
+    let media_type = take("/attachment/content/file/type");
+    if let Some(entry) = entry.as_object_mut() {
+        let source = json!({ "media_type": media_type, "data": data });
+        let message = json!({ "content": [{ "type": "image", "source": source }] });
+        entry.insert("message".into(), message);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Class {
     Skip,
@@ -131,6 +163,9 @@ fn classify(line: &[u8]) -> Class {
         "user" | "assistant" => Class::Show,
         "system" if head.subtype.as_deref() == Some("compact_boundary") => Class::Show,
         "attachment" if attachment.as_deref() == Some("queued_command") => Class::Show,
+        "attachment" if attachment.as_deref() == Some("file") && is_mentioned_image(line) => {
+            Class::Show
+        }
         kind if !is_bookkeeping(kind) && head.message.is_some() => Class::Unknown,
         _ => Class::Skip,
     }
@@ -277,7 +312,8 @@ fn cut_strings(value: &mut Value) {
 }
 
 /// Keeps only the fields that the page reads, without image data and thinking text.
-fn slim(entry: Value) -> Value {
+fn slim(mut entry: Value) -> Value {
+    mentioned_image_as_block(&mut entry);
     let mut out = pick(
         Some(entry),
         &[
@@ -295,7 +331,14 @@ fn slim(entry: Value) -> Value {
         ("message", &["role", "content"]),
         (
             "attachment",
-            &["type", "prompt", "commandMode", "isMeta", "origin"],
+            &[
+                "type",
+                "prompt",
+                "commandMode",
+                "isMeta",
+                "origin",
+                "filename",
+            ],
         ),
         (
             "toolUseResult",
@@ -339,6 +382,7 @@ fn image_at(path: &Path, offset: u64, index: usize) -> Result<String, ApiError> 
     let mut line = Vec::new();
     reader.read_until(b'\n', &mut line).map_err(read_error)?;
     let mut entry: Value = serde_json::from_slice(&line).map_err(|_| missing())?;
+    mentioned_image_as_block(&mut entry);
     let mut source = None;
     walk_blocks(&mut entry, &mut |block, image| {
         if image == Some(index) {
@@ -711,6 +755,36 @@ mod tests {
             let err = image_at(&path, offset, index).unwrap_err();
             assert_eq!(err.code, "not_found", "{offset} {index}");
         }
+    }
+
+    #[test]
+    fn a_mentioned_image_shows_and_loads() {
+        let file = |content: Value| json!({ "type": "attachment", "attachment": { "type": "file", "filename": "/a b/c.png", "displayPath": "SECRET", "content": content } });
+        let data = base64(&png(4, 3));
+        let good = file(
+            json!({ "type": "image", "file": { "base64": data, "type": "image/png", "originalSize": 1 } }),
+        );
+        let text = file(json!({ "type": "text", "file": { "content": "SECRET" } }));
+        let odd = file(json!("x"));
+        let no_file = file(json!({ "type": "image", "file": 7 }));
+        let path = write(
+            "mention",
+            &format!("{}{text}\n{odd}\n{good}\n{no_file}\n", user("see")),
+        );
+        let chunk = read_window(&path, None, None).unwrap();
+        assert_eq!(chunk.lines.len(), 3);
+        let shown = chunk.lines[1].entry.as_ref().unwrap();
+        assert!(!shown.to_string().contains("SECRET") && !shown.to_string().contains(&data));
+        assert_eq!(shown["attachment"]["filename"], "/a b/c.png");
+        assert_eq!(shown["message"]["content"][0]["source"]["index"], 0);
+        assert_eq!(
+            image_at(&path, chunk.lines[1].offset, 0).unwrap(),
+            format!("data:image/png;base64,{data}")
+        );
+        assert_eq!(
+            image_at(&path, chunk.lines[2].offset, 0).unwrap_err().code,
+            "not_an_image"
+        );
     }
 
     #[test]

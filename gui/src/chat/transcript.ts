@@ -293,6 +293,18 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean)
       addAssistant(offset, stamp, entry);
     } else if (entry?.type === "attachment") {
       const queued = obj(entry.attachment);
+      if (queued.type === "file") {
+        // An image that the last user message mentions with `@`.
+        const block = obj(list(obj(entry.message).content)[0]);
+        const image = imageOf(block, offset, fileName(str(queued.filename)) || "Image");
+        const last = items[items.length - 1];
+        if (!image) continue;
+        if (last?.kind === "user" && run.length === 0) {
+          last.images = [...last.images, image];
+          last.sig += `|${offset}`;
+        } else run.push(image);
+        continue;
+      }
       const typed = queued.commandMode === "prompt" && queued.isMeta !== true;
       if (typed && isHuman(queued.origin) && isHuman(entry.origin)) addUser(offset, stamp, queued.prompt);
     } else if (entry?.type === "system") {

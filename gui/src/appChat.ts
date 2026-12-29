@@ -323,7 +323,7 @@ async function sendMessage(paneId: string, text: string): Promise<void> {
   chats.get(paneId)?.view.setSending(true);
   let error: string | null = null;
   try {
-    await invoke("herdr_cli", { op: { op: "send_claude", pane_id: paneId, text } });
+    await invoke("herdr_cli", { op: { op: "send_claude", pane_id: paneId, text: fixMentions(text) } });
   } catch (err) {
     const code = String((err as { code?: unknown } | null)?.code);
     error = SEND_ERRORS.get(code) ?? "Not sent. Check the terminal, then try again.";
@@ -354,6 +354,11 @@ async function sendMessage(paneId: string, text: string): Promise<void> {
 function fileMention(path: string): string {
   if (/^[\w./\\:~-]+$/.test(path)) return `@${path}`;
   return /["\n\r]/.test(path) ? path : `@"${path}"`;
+}
+
+/** A curly quote around a mention, from macOS or a paste, hides the file from Claude. */
+function fixMentions(text: string): string {
+  return text.replace(/@["“”]([^"“”\n]+)["“”]/g, '@"$1"');
 }
 
 /** Adds dropped files to the message box of a visible Chat. False: the Chat has no box now. */

@@ -82,6 +82,21 @@ describe("parseTranscript", () => {
     for (const over of hidden) expect(parse(queued(over))).toEqual([]);
   });
 
+  it("adds a mentioned image to its message", () => {
+    const file = (over: Obj = {}): Obj => ({
+      type: "attachment",
+      attachment: { type: "file", filename: "/a b/c.png" },
+      message: { content: [{ type: "image", source: { media_type: "image/png", index: 0 } }] },
+      ...over,
+    });
+    const typed = { type: "user", message: { role: "user", content: '@"/a b/c.png" colour?' } };
+    const [one] = parse(typed);
+    const items = parse(typed, file(), file({ message: 3 }));
+    expect(items).toMatchObject([{ kind: "user", images: [{ index: 0, name: "c.png" }] }]);
+    expect(items[0].sig).not.toBe(one.sig); // the view builds the row again
+    expect(parse(file())).toMatchObject([{ kind: "images", images: [{ name: "c.png" }] }]);
+  });
+
   it("builds a diff from the patch", () => {
     const patch = [
       { oldStart: 3, oldLines: 2, newStart: 3, newLines: 3, lines: [" a", "-b", "+c", "+d"] },

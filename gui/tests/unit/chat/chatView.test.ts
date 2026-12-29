@@ -209,7 +209,7 @@ describe("items", () => {
 
 describe("images", () => {
   it("sizes the gallery by the number of images", () => {
-    for (const [count, size] of [[1, "220px"], [3, "140px"], [5, "100px"], [10, "72px"]] as const) {
+    for (const [count, size] of [[1, "160px"], [3, "140px"], [5, "100px"], [10, "72px"]] as const) {
       show(images(count));
       expect(one(".chat-gallery").style.getPropertyValue("--tile")).toBe(size);
     }
@@ -300,10 +300,10 @@ describe("images", () => {
 
   it("gives a single image a caption with its size", async () => {
     show(images(1));
-    expect(one("figcaption").textContent).toBe("shot0.png");
+    expect(one("figcaption span").textContent).toBe("shot0.png");
     enter(one(".chat-tile"));
     await flush();
-    expect(one("figcaption").textContent).toBe("shot0.png · 1600 × 1000");
+    expect(one("figcaption span").textContent).toBe("shot0.png · 1600 × 1000");
   });
 
   it("enlarges with the full size and drops it on close", async () => {
@@ -384,11 +384,11 @@ describe("images", () => {
     show(text("m", "See `build/after.png`."));
     expect(callbacks.loadImageFile).not.toHaveBeenCalled();
     one(".chat-mention .chat-link").click();
-    expect(one("figcaption").textContent).toBe("Loading after.png");
+    expect(one("figcaption span").textContent).toBe("Loading after.png");
     enter(one(".chat-tile"));
     await flush();
     expect(callbacks.loadImageFile).toHaveBeenCalledWith("build/after.png");
-    expect(one("figcaption").textContent).toBe("after.png · 1600 × 1000");
+    expect(one("figcaption span").textContent).toBe("after.png · 1600 × 1000");
   });
 
   it("tells why a mentioned image does not show", async () => {

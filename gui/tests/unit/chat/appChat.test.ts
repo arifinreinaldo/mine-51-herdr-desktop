@@ -620,6 +620,14 @@ describe("message box", () => {
     expect(view().setNote).not.toHaveBeenCalled();
   });
 
+  it("repairs curly quotes around a file mention only", async () => {
+    await open();
+    view().callbacks.onSend('@"/a/My (1) [x].jpg” see “this” @“/b c.txt”');
+    await settle();
+    expect(sends()).toEqual([{ op: { op: "send_claude", pane_id: "p1", text: '@"/a/My (1) [x].jpg" see “this” @"/b c.txt"' } }]);
+    expect(view().sent).toHaveBeenCalledWith('@"/a/My (1) [x].jpg” see “this” @“/b c.txt”');
+  });
+
   it("says that a message waits while Claude works", async () => {
     publish({ agents: { p1: { status: "working" } } });
     await open();

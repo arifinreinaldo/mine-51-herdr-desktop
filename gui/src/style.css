@@ -4906,7 +4906,7 @@ div.kanban-card--movable:focus-visible {
 
 .chat-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--tile)), 1fr));
+  grid-template-columns: repeat(auto-fill, min(100%, var(--tile)));
   gap: 10px;
 }
 
@@ -4957,6 +4957,13 @@ div.kanban-card--movable:focus-visible {
   flex-direction: column;
   gap: 6px;
   width: 100%;
+}
+
+.chat-figure figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
 }
 
 .chat-figure figcaption,

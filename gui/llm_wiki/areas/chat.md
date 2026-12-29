@@ -53,6 +53,7 @@ The user answers the questions and the permission prompts of Claude in the termi
 - A failed send keeps the text and shows the reason. `SEND_ERRORS` in `appChat.ts` has the texts.
 - `drafts` keeps the unsent text of a closed Chat until its pane closes or Cowbell stops.
 - A dropped file goes in as `@path`, or as `@"path"` if the path has a space or another special character.
+- macOS smart quotes change `"` while the user types. The box has `spellcheck` off, and `fixMentions` repairs the quotes of a mention at the send.
 - When a new Claude Code refuses each message with "Claude is not at its prompt", start with `prompt_state`.
 
 ## Focus and input
@@ -68,6 +69,8 @@ The user answers the questions and the permission prompts of Claude in the termi
 - The messages and the message box use the full width of the pane, with 16 px at each side.
 - Under 560 px of pane width, a container query makes the padding smaller and hides the age.
 - An enlarged image opens in a dialog. With one pane in a window of 1500 px or more, it opens beside the messages (`.chat-preview`).
+- Images show as thumbnails of 160 px or less. A click on the thumbnail or `Open` enlarges the image.
+- An image that the user mentions with `@` is an `attachment` line of type `file` in the transcript. Rust gives it an image block, and `parseTranscript` adds it to the message.
 - `Close`, another image, another session and the end of the Chat free the full-size image.
 
 ## Security
@@ -90,7 +93,8 @@ The user answers the questions and the permission prompts of Claude in the termi
 - After a rewind, the transcript keeps the earlier prompts, and Chat shows all of them.
 - A session change while Claude is idle can show late. Examples are `/clear` or `/resume` from another herdr client. Chat changes after the next status change, a window focus or a new open.
 - Without a session id from the Claude integration of herdr, Chat stays on "Nothing here yet".
-- An image path with a space in a message gets no preview button.
+- An image path with a space in a message of Claude gets no preview button.
+- Claude Code writes no image to the transcript for a mention in a queued message, so that message has no thumbnail.
 - Each read of older messages scans the whole file. 25 MB takes about 10 ms.
 
 ## Edges
