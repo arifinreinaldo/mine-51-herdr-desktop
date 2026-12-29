@@ -24,8 +24,8 @@ export interface ToolCall {
   input: unknown;
 }
 
-/** `key` is the place in the file. `sig` changes when the drawn content can change. */
-export type ChatItem = { key: string; sig: string } & ChatContent;
+/** `key` is the place in the file. `sig` changes when the drawn content can change. `time` is the timestamp of the line, or "". */
+export type ChatItem = { key: string; sig: string; time: string } & ChatContent;
 
 type ChatContent =
   | { kind: "user"; text: string; images: ChatImage[] }
@@ -241,9 +241,12 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
   const items: ChatItem[] = [];
   /** The images of the current run of tool calls. */
   let run: ChatImage[] = [];
+  /** The timestamp of the current line. */
+  let time = "";
 
   const add = (key: string, content: ChatContent, detail = ""): void => {
-    items.push({ key, sig: `${key}|${content.kind}|${detail}`, ...content });
+    // The images come from earlier lines than the current one.
+    items.push({ key, sig: `${key}|${content.kind}|${detail}`, time: content.kind === "images" ? "" : time, ...content });
   };
   const endRun = (): void => {
     if (run.length > 0) add(`${run[0].offset}:${run[0].index}:images`, { kind: "images", images: run }, `${run.length}`);
@@ -309,6 +312,7 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
 
   for (const { offset, entry } of lines) {
     const stamp = str(entry?.timestamp);
+    time = stamp;
     if (entry?.type === "user") {
       if (isHuman(entry.origin)) addUser(offset, stamp, obj(entry.message).content);
     } else if (entry?.type === "assistant") {

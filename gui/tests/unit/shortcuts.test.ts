@@ -4,6 +4,7 @@ import {
   cheatSheetEntries,
   filterCheatSheetEntries,
   findShortcut,
+  isStopKey,
   groupCheatSheetEntriesByMenu,
   isAllowedShortcutClass,
   isPlainCtrlLetter,
@@ -355,5 +356,19 @@ describe("macOS shortcut table", () => {
   it("Windows actions never match a Cmd press, and the Windows table is untouched", () => {
     expect(findShortcut(press("KeyT", { ctrlKey: true, shiftKey: true, metaKey: true }), false)).toBeUndefined();
     expect(SHORTCUTS.find((a) => a.id === "tab.new")?.display).toBe("Ctrl+Shift+T");
+  });
+});
+
+describe("isStopKey", () => {
+  const key = (over: object) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, code: "KeyC", ...over });
+  it("follows the copy key of each system", () => {
+    const ctrl = key({ ctrlKey: true });
+    const cmd = key({ metaKey: true });
+    const all = (isMac: boolean): boolean[] => [ctrl, cmd].flatMap((event) => [isStopKey(event, false, isMac), isStopKey(event, true, isMac)]);
+    expect(all(true)).toEqual([true, true, true, false]);
+    expect(all(false)).toEqual([true, false, false, false]);
+    for (const other of [key({}), key({ ctrlKey: true, shiftKey: true }), key({ ctrlKey: true, metaKey: true }), key({ ctrlKey: true, code: "KeyX" })]) {
+      expect(isStopKey(other, false, true)).toBe(false);
+    }
   });
 });

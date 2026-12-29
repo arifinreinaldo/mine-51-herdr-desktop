@@ -32,7 +32,7 @@ Cowbell is "a desktop for herdr". It is a fast GUI over herdr, the agent-aware t
 - Undecided: macOS scope and timing; native (non-Flutter) Android project support.
 
 ## Brand Commitments
-The name is Cowbell. The tagline is "Cowbell — a desktop for herdr". The icon is the blue cow (`src-tauri/icons/cowbell.svg`). The non-affiliation line stays wherever herdr is named.
+The name is Cowbell. The tagline is "Cowbell — a desktop for herdr". The icon is a cow whose head is a cowbell, on a blue tile (`src-tauri/icons/cowbell.svg`). Sizes of 32 px and below use `src-tauri/icons/cowbell-small.svg`. The non-affiliation line stays wherever herdr is named.
 
 ## Evidence on Hand
 - Specs and plans in `docs/` (`phase1-spec.md`, `ui-polish-spec.md`, `flutter-run-spec.md`, `git-mvp-spec.md`, `screenshot-spec.md`).

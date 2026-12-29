@@ -22,6 +22,11 @@ When the setting `syncTabNameToClaude` is on, a tab rename in Cowbell also types
 - The GUI client socket cannot call `agent.list`, `agent.start` or `pane.process_info`. herdr rejects them for a client socket.
 - `run_herdr` (`agent_suspend.rs:222`) runs the herdr binary instead. The binary path is found once and kept in `HERDR_PATH`.
 - The webview sends a typed operation: `{op:"agent_list"}`, `{op:"resume_claude", pane_id, session_id}` or `{op:"rename_claude", pane_id, name}`. It never sends a command line.
+- Chat uses three more ops. See [[chat]].
+  - `{op:"send_claude", pane_id, text}` sends a message into an empty prompt.
+  - `{op:"claude_ready", pane_id}` only reads. It gives `ready`, `free` or `busy` from the rules of `herdr agent explain`.
+  - `{op:"stop_claude", pane_id, text}` sends one `esc` to a Claude that works on a turn. `text` is optional. It gives `{returned}`, or the error `not_working` or `stop_unknown`.
+- `claimPane` (`src/appAgentSuspend.ts`) puts a pane in the `busy` set for the stop of Chat. During a stop, a suspend, a resume and a rename do nothing. During one of these, a stop does nothing.
 - `cli_args` (line 141) checks the pane id and the session id. It gives the argv lists of an op, one per CLI call, in run order. An id with a leading `-` is rejected.
 - `parse_cli_output` (line 179) turns the CLI stdout or stderr into the result or an `ApiError {code, message}`.
 - `agent_list` has a 10 s timeout. `resume_claude` has a 75 s timeout, longer than the 60 s that herdr waits.

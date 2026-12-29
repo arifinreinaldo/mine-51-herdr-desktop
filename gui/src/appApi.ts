@@ -15,7 +15,19 @@ export function errorMessage(err: unknown): string {
   return String(err);
 }
 
+/** Above the message box of the lowest Chat, with its queue and its request. */
+function placeNotices(): void {
+  const boxes = Array.from(document.querySelectorAll(".chat:not([hidden]) > .chat__composer:not([hidden])"));
+  const lowest = boxes.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
+  const parts = Array.from(lowest?.parentElement?.children ?? []).filter((el) =>
+    el.matches(".chat__queue:not([hidden]), .chat__footer:not([hidden]), .chat__composer"),
+  );
+  const top = Math.min(...parts.map((el) => el.getBoundingClientRect().top));
+  errorNoticesEl.style.bottom = lowest ? `${window.innerHeight - top + 8}px` : "";
+}
+
 function showNotice(message: string, className: string): void {
+  placeNotices();
   const notice = document.createElement("div");
   notice.className = className;
   notice.textContent = message;

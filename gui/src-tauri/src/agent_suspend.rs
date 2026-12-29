@@ -37,6 +37,15 @@ const MAX_MESSAGE_CHARS: usize = 15_000;
 /// 2 s for Claude to take a Chat message out of its prompt.
 const SENT_POLL: Duration = Duration::from_millis(250);
 const SENT_POLLS: u32 = 8;
+/// The time for Claude to end its turn after Escape.
+const STOP_WAIT: Duration = Duration::from_secs(3);
+/// The most times that a returned message gets the clear keys. Each time clears up to `PROMPT_CLEAR_KEYS` lines.
+const STOP_CLEARS: u32 = 5;
+/// The fewest lines of a draft that can be a part of a longer message.
+const MIN_PART_ROWS: usize = 3;
+/// How long `set_claude` waits for the answer of Claude.
+const SET_WAIT: Duration = Duration::from_secs(6);
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// The herdr binary, found once: `locate_herdr` runs `herdr --version` (up to
 /// 3 s) on every call, and one suspend makes three CLI calls.
@@ -80,6 +89,21 @@ pub enum HerdrCliOp {
     SendClaude {
         pane_id: String,
         text: String,
+    },
+    /// Read only. If a `working` Claude can take a message: `ready`, `free` or `busy` (`ClaudeRules::word`).
+    ClaudeReady {
+        pane_id: String,
+    },
+    /// Changes the model or the effort of an idle Claude (`set_claude`).
+    SetClaude {
+        pane_id: String,
+        setting: ClaudeSetting,
+        value: String,
+    },
+    /// Stops the turn of Claude (`stop_claude`). `text`: the last message, if the page knows it.
+    StopClaude {
+        pane_id: String,
+        text: Option<String>,
     },
 }
 
@@ -208,34 +232,124 @@ pub enum PromptState {
     Unknown,
 }
 
-/// Reads the box between two rules, `❯` first. Claude's own hint in it is dim, a draft is not.
 pub fn prompt_state(screen: &str) -> PromptState {
+    match prompt_draft(screen) {
+        None => PromptState::Unknown,
+        Some(rows) if rows.iter().all(String::is_empty) => PromptState::Empty,
+        Some(_) => PromptState::Draft,
+    }
+}
+
+/// The visible draft, by screen line and without whitespace, or `None` without a prompt.
+/// Reads the box between two rules, `❯` first. Claude's own hint in it is dim, a draft is not.
+fn prompt_draft(screen: &str) -> Option<Vec<String>> {
     let lines: Vec<Vec<(char, bool)>> = screen.lines().map(styled_chars).collect();
     // From the first column: a table in a draft has an indent or the `❯` before it.
     let is_rule =
         |line: &[(char, bool)]| line.len() >= 4 && line[..4].iter().all(|(c, _)| *c == '─');
-    let Some(first) = lines
+    let first = lines
         .iter()
-        .rposition(|line| line.first().is_some_and(|(c, _)| *c == '❯'))
-    else {
-        return PromptState::Unknown;
-    };
+        .rposition(|line| line.first().is_some_and(|(c, _)| *c == '❯'))?;
     let below = &lines[first..];
-    let Some(end) = below.iter().position(|line| is_rule(line)) else {
-        return PromptState::Unknown;
-    };
+    let end = below.iter().position(|line| is_rule(line))?;
     if first == 0 || !is_rule(&lines[first - 1]) {
-        return PromptState::Unknown;
+        return None;
     }
-    let typed = below[..end]
-        .iter()
-        .flatten()
-        .skip(1)
-        .any(|(c, dim)| !dim && !c.is_whitespace());
-    if typed {
-        PromptState::Draft
-    } else {
-        PromptState::Empty
+    let row = |(i, line): (usize, &Vec<(char, bool)>)| {
+        let chars = line.iter().skip(usize::from(i == 0));
+        let typed = chars.filter(|(c, dim)| !dim && !c.is_whitespace());
+        typed.map(|(c, _)| *c).collect()
+    };
+    Some(below[..end].iter().enumerate().map(row).collect())
+}
+
+/// Whether the visible draft is the message `text` that Claude gave back, so the clear keys can go. The
+/// user can type in the terminal too, and that draft must stay. `cleared`: the keys went one time already,
+/// so only the start of the text can be left. A placeholder such as `[Pasted text #1 +12 lines]` is not
+/// the text, so it stays.
+fn is_returned(rows: &[String], text: &str, cleared: bool) -> bool {
+    let draft = rows.concat();
+    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    // The prompt shows a part only of a text with many lines. A short part can be a word that the user typed.
+    let is_part = rows.iter().filter(|row| !row.is_empty()).count() >= MIN_PART_ROWS;
+    !draft.is_empty()
+        && (draft == text
+            || (is_part && text.contains(&draft))
+            || (cleared && text.starts_with(&draft)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeSetting {
+    Model,
+    Effort,
+}
+
+/// The slash command of a setting. The value goes to a terminal, so only a known form passes.
+fn setting_command(setting: ClaudeSetting, value: &str) -> Result<String, String> {
+    let is_model = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    match setting {
+        ClaudeSetting::Model if value.strip_prefix("claude-").is_some_and(is_model) => {
+            Ok(format!("/model {value}"))
+        }
+        ClaudeSetting::Effort if EFFORTS.contains(&value) => Ok(format!("/effort {value}")),
+        _ => Err("invalid setting".into()),
+    }
+}
+
+/// The screen lines after the last `command` in the chat, or `None` without one. Whitespace is one space.
+fn after_command(screen: &str, command: &str) -> Option<Vec<String>> {
+    let lines: Vec<String> = screen
+        .lines()
+        .map(|line| {
+            let text: String = styled_chars(line).into_iter().map(|(c, _)| c).collect();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    let echo = format!("❯ {command}");
+    let at = lines.iter().rposition(|line| *line == echo)?;
+    Some(lines[at + 1..].to_vec())
+}
+
+/// The answer to the command that went after the screen `before`. The same command can be on the screen from
+/// an earlier time, and its answer does not count.
+fn new_answer(before: Option<&[String]>, after: Option<&[String]>) -> SettingAnswer {
+    match after {
+        Some(lines) if before != after => setting_answer(lines),
+        _ => SettingAnswer::Waiting,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SettingAnswer {
+    Waiting,
+    /// "Switch model?", with "Yes" selected.
+    Question,
+    Done,
+    Refused,
+}
+
+/// What Claude answers below a setting command (Claude Code 2.1.358).
+fn setting_answer(lines: &[String]) -> SettingAnswer {
+    if let Some(answer) = lines.iter().find_map(|line| line.strip_prefix("⎿ ")) {
+        let done = ["Set model to ", "Kept model as ", "Set effort level to "];
+        return match done.iter().any(|text| answer.starts_with(text)) {
+            true => SettingAnswer::Done,
+            false => SettingAnswer::Refused,
+        };
+    }
+    let is_question = lines.iter().any(|line| line == "Switch model?")
+        && lines
+            .iter()
+            .any(|line| line.starts_with("❯ 1. Yes, switch to "));
+    match is_question {
+        true => SettingAnswer::Question,
+        false => SettingAnswer::Waiting,
     }
 }
 
@@ -467,7 +581,98 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<Vec<String>>, String>
                 text,
             ]])
         }
+        HerdrCliOp::ClaudeReady { pane_id } => explain_args(pane_id).map(|args| vec![args]),
+        HerdrCliOp::SetClaude {
+            pane_id,
+            setting,
+            value,
+        } => Ok(vec![
+            explain_args(pane_id)?,
+            vec![
+                "agent".into(),
+                "prompt".into(),
+                pane_id.clone(),
+                setting_command(*setting, value)?,
+            ],
+        ]),
+        // Never Ctrl+C: two of them close Claude.
+        HerdrCliOp::StopClaude { pane_id, .. } => Ok(vec![
+            explain_args(pane_id)?,
+            ["agent", "send-keys", pane_id, "esc"]
+                .map(String::from)
+                .to_vec(),
+        ]),
     }
+}
+
+fn explain_args(pane_id: &str) -> Result<Vec<String>, String> {
+    if !valid_pane_id(pane_id) {
+        return Err(format!("invalid pane id: {pane_id}"));
+    }
+    Ok(["agent", "explain", pane_id, "--json"]
+        .map(String::from)
+        .to_vec())
+}
+
+/// What the screen of a `working` Claude shows, from the rules of `src/detect/manifests/claude.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaudeRules {
+    background: bool,
+    prompt: bool,
+    turn: bool,
+    blocked: bool,
+}
+
+impl ClaudeRules {
+    /// `None`: no answer, because the form is unknown or a rule is missing.
+    pub fn parse(explain: &[u8]) -> Option<Self> {
+        let explain: Value = serde_json::from_slice(explain).ok()?;
+        let mut matches = std::collections::HashMap::new();
+        let mut blocked = false;
+        for rule in explain.get("evaluated_rules")?.as_array()? {
+            let matched = rule.get("matched")?.as_bool()?;
+            blocked |= matched && rule.get("state")?.as_str()? == "blocked";
+            matches.insert(rule.get("id")?.as_str()?, matched);
+        }
+        Some(Self {
+            background: *matches.get("background_agents_working")?,
+            prompt: *matches.get("live_prompt_box")?,
+            turn: *matches.get("live_turn_working")?,
+            blocked,
+        })
+    }
+
+    /// herdr says `working` while a background agent runs, but Claude can take a message then: `ready`.
+    /// After a stop, Claude does not say that it waits for the agent: `free`. A turn that did not draw yet
+    /// looks the same, so the page must not trust one `free`.
+    pub fn word(self) -> &'static str {
+        match (self.prompt && !self.turn && !self.blocked, self.background) {
+            (true, true) => "ready",
+            (true, false) => "free",
+            (false, _) => "busy",
+        }
+    }
+
+    /// Only then Escape is safe: it refuses a permission request, and at an idle prompt two of them open
+    /// another function of Claude.
+    pub fn can_stop(self) -> bool {
+        self.turn && !self.blocked
+    }
+}
+
+/// The output of `explain` holds text of the terminal, so only the rules leave this function.
+async fn read_rules(args: Vec<String>) -> Result<ClaudeRules, ApiError> {
+    let output = herdr_output(args, QUERY_TIMEOUT).await?;
+    let unknown = ApiError {
+        code: "herdr_cli_output".into(),
+        message: "herdr explained the agent in an unknown form".into(),
+    };
+    if !output.status.success() {
+        return Err(parse_cli_output(false, &[], &output.stderr)
+            .err()
+            .unwrap_or(unknown));
+    }
+    ClaudeRules::parse(&output.stdout).ok_or(unknown)
 }
 
 /// herdr prints the response JSON on stdout (exit 0), or an error JSON on
@@ -523,14 +728,18 @@ async fn run_herdr(args: Vec<String>, timeout: Duration) -> Result<Value, ApiErr
 /// The state of Claude's prompt in `pane_id`. `recent` ignores the scroll place of the user, and
 /// `detection` has no styles.
 async fn read_prompt(pane_id: &str) -> Result<PromptState, ApiError> {
+    Ok(prompt_state(&read_screen(pane_id).await?))
+}
+
+async fn read_screen(pane_id: &str) -> Result<String, ApiError> {
     let args = [
         "agent", "read", pane_id, "--source", "recent", "--lines", "80", "--format", "ansi",
     ];
     let output = herdr_output(args.map(String::from).to_vec(), QUERY_TIMEOUT).await?;
     if !output.status.success() {
-        return parse_cli_output(false, &[], &output.stderr).map(|_| PromptState::Unknown);
+        return parse_cli_output(false, &[], &output.stderr).map(|_| String::new());
     }
-    Ok(prompt_state(&String::from_utf8_lossy(&output.stdout)))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Why no Chat message may go to a prompt in this state: `agent prompt` types after a draft, and its
@@ -578,6 +787,107 @@ async fn send_message(pane_id: &str, prompt: Vec<String>) -> Result<Value, ApiEr
     })
 }
 
+/// Types `/model` or `/effort` in an empty prompt, and waits for the answer. Claude can ask "Switch model?"
+/// first, because the next reply reads the whole chat again. The user chose the model, so this says yes.
+async fn set_claude(
+    pane_id: &str,
+    explain: Vec<String>,
+    prompt: Vec<String>,
+) -> Result<Value, ApiError> {
+    let command = prompt.last().cloned().unwrap_or_default();
+    let screen = read_screen(pane_id).await?;
+    check_prompt(prompt_state(&screen))?;
+    // Typed text becomes a message while Claude works.
+    if read_rules(explain).await?.word() == "busy" {
+        return Err(ApiError {
+            code: "agent_busy".into(),
+            message: "Claude works on a turn".into(),
+        });
+    }
+    let before = after_command(&screen, &command);
+    let end = tokio::time::Instant::now() + SET_WAIT;
+    run_herdr(prompt, QUERY_TIMEOUT).await.map_err(send_error)?;
+    let mut confirmed = false;
+    while tokio::time::Instant::now() < end {
+        tokio::time::sleep(SENT_POLL).await;
+        let after = after_command(&read_screen(pane_id).await.unwrap_or_default(), &command);
+        match new_answer(before.as_deref(), after.as_deref()) {
+            SettingAnswer::Done => return Ok(Value::Null),
+            SettingAnswer::Refused => {
+                return Err(ApiError {
+                    code: "setting_refused".into(),
+                    message: "Claude refused the setting".into(),
+                })
+            }
+            SettingAnswer::Question if !confirmed => {
+                confirmed = true;
+                let enter = ["agent", "send-keys", pane_id, "enter"].map(String::from);
+                if run_herdr(enter.to_vec(), QUERY_TIMEOUT).await.is_err() {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(ApiError {
+        code: "setting_unknown".into(),
+        message: "Claude gave no answer".into(),
+    })
+}
+
+/// Sends one Escape to a Claude that works on a turn. An error other than `stop_unknown` means that no key
+/// went. A Claude that did not answer yet puts the message back in its prompt, and that blocks the next send.
+/// If the draft is `text`, this clears it and gives `returned: true`.
+async fn stop_claude(
+    pane_id: &str,
+    text: Option<&str>,
+    explain: Vec<String>,
+    escape: Vec<String>,
+) -> Result<Value, ApiError> {
+    let was_empty = matches!(read_prompt(pane_id).await, Ok(PromptState::Empty));
+    // Directly before the key.
+    if !read_rules(explain.clone()).await?.can_stop() {
+        return Err(ApiError {
+            code: "not_working".into(),
+            message: "Claude does not work on a turn".into(),
+        });
+    }
+    let unknown = |message: String| ApiError {
+        code: "stop_unknown".into(),
+        message,
+    };
+    let end = tokio::time::Instant::now() + STOP_WAIT;
+    run_herdr(escape, QUERY_TIMEOUT)
+        .await
+        .map_err(|err| unknown(err.message))?;
+    loop {
+        tokio::time::sleep(SENT_POLL).await;
+        if matches!(read_rules(explain.clone()).await, Ok(rules) if !rules.turn) {
+            break;
+        }
+        if tokio::time::Instant::now() >= end {
+            return Err(unknown("Claude still works".into()));
+        }
+    }
+    let mut returned = false;
+    if let Some(text) = text.filter(|_| was_empty) {
+        for _ in 0..STOP_CLEARS {
+            let screen = read_screen(pane_id).await.unwrap_or_default();
+            if !prompt_draft(&screen).is_some_and(|rows| is_returned(&rows, text, returned)) {
+                break;
+            }
+            // Also after a failed clear: a text at two places is better than a lost one.
+            returned = true;
+            if let Err(e) = run_herdr(clear_prompt_args(pane_id), QUERY_TIMEOUT).await {
+                tracing::warn!(error = %e.message, "prompt not cleared after stop");
+                break;
+            }
+            tokio::time::sleep(SENT_POLL).await;
+        }
+    }
+    Ok(serde_json::json!({ "returned": returned }))
+}
+
 async fn herdr_output(args: Vec<String>, timeout: Duration) -> Result<Output, ApiError> {
     let path = herdr_path().await?;
     // Inherits HERDR_SESSION / HERDR_SOCKET_PATH, so it reaches the GUI's server.
@@ -611,8 +921,23 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
     if let HerdrCliOp::SendClaude { pane_id, .. } = &op {
         return send_message(pane_id, calls.swap_remove(0)).await;
     }
+    if let HerdrCliOp::ClaudeReady { .. } = &op {
+        let rules = read_rules(calls.swap_remove(0)).await?;
+        return Ok(Value::from(rules.word()));
+    }
+    if let HerdrCliOp::SetClaude { pane_id, .. } = &op {
+        let command = calls.swap_remove(1);
+        return set_claude(pane_id, calls.swap_remove(0), command).await;
+    }
+    if let HerdrCliOp::StopClaude { pane_id, text } = &op {
+        let escape = calls.swap_remove(1);
+        return stop_claude(pane_id, text.as_deref(), calls.swap_remove(0), escape).await;
+    }
     let timeout = match op {
         HerdrCliOp::SendClaude { .. }
+        | HerdrCliOp::ClaudeReady { .. }
+        | HerdrCliOp::SetClaude { .. }
+        | HerdrCliOp::StopClaude { .. }
         | HerdrCliOp::AgentList
         | HerdrCliOp::RenameClaude { .. }
         | HerdrCliOp::ExitClaude { .. } => QUERY_TIMEOUT,
@@ -1032,6 +1357,117 @@ mod tests {
     }
 
     #[test]
+    fn claude_is_ready_only_between_turns() {
+        use serde_json::json;
+        let rule = |id: &str, state: &str, matched: bool| json!({ "id": id, "state": state, "matched": matched });
+        let ready = |rules: &Value| {
+            let explain = json!({ "evaluated_rules": rules }).to_string();
+            ClaudeRules::parse(explain.as_bytes()).map(ClaudeRules::word)
+        };
+        let rules = |background: bool, prompt: bool, turn: bool, form: bool| {
+            vec![
+                rule("live_turn_working", "working", turn),
+                rule("background_agents_working", "working", background),
+                rule("live_prompt_box", "idle", prompt),
+                rule("live_blocked_form", "blocked", form),
+                rule("osc_title_working", "working", true),
+            ]
+        };
+        for bits in 0..16 {
+            let [background, prompt, turn, form] = [1, 2, 4, 8].map(|bit| bits & bit != 0);
+            let expected = match (background, prompt, turn, form) {
+                (true, true, false, false) => "ready",
+                (false, true, false, false) => "free",
+                _ => "busy",
+            };
+            let rules = json!(rules(background, prompt, turn, form));
+            assert_eq!(ready(&rules), Some(expected), "{bits:04b}");
+        }
+        for missing in 0..3 {
+            let mut rules = rules(true, true, false, false);
+            rules.remove(missing);
+            assert_eq!(ready(&json!(rules)), None, "{missing}");
+        }
+        let text = json!([{ "id": "live_prompt_box", "state": "idle", "matched": "yes" }]);
+        for wrong in [json!({}), json!([]), json!(null), text] {
+            assert_eq!(ready(&wrong), None);
+        }
+        assert_eq!(ClaudeRules::parse(b"{}"), None);
+        assert_eq!(ClaudeRules::parse(b"state: working"), None);
+        let op: HerdrCliOp =
+            serde_json::from_str(r#"{"op":"claude_ready","pane_id":"w1:p2"}"#).unwrap();
+        assert_eq!(
+            cli_args(&op, "n").unwrap(),
+            [["agent", "explain", "w1:p2", "--json"]]
+        );
+        let bad = HerdrCliOp::ClaudeReady {
+            pane_id: "-w1".into(),
+        };
+        assert!(cli_args(&bad, "n").is_err());
+    }
+
+    #[test]
+    fn escape_goes_only_to_a_turn() {
+        for bits in 0..16 {
+            let [background, prompt, turn, blocked] = [1, 2, 4, 8].map(|bit| bits & bit != 0);
+            let rules = ClaudeRules {
+                background,
+                prompt,
+                turn,
+                blocked,
+            };
+            assert_eq!(rules.can_stop(), turn && !blocked, "{bits:04b}");
+            assert!(!rules.can_stop() || rules.word() == "busy");
+        }
+        let op: HerdrCliOp =
+            serde_json::from_str(r#"{"op":"stop_claude","pane_id":"w1:p2"}"#).unwrap();
+        let calls = cli_args(&op, "n").unwrap();
+        assert_eq!(calls[0], ["agent", "explain", "w1:p2", "--json"]);
+        assert_eq!(calls[1..], [["agent", "send-keys", "w1:p2", "esc"]]);
+        let bad = HerdrCliOp::StopClaude {
+            pane_id: "--help".into(),
+            text: None,
+        };
+        assert!(cli_args(&bad, "n").is_err());
+    }
+
+    #[test]
+    fn only_the_returned_message_is_cleared() {
+        let rows = |prompt: &str| {
+            prompt_draft(&format!("old\n────────\n❯\u{a0}{prompt}\n────────\n  auto")).unwrap()
+        };
+        let returned = |prompt: &str, text: &str| is_returned(&rows(prompt), text, false);
+        let long = "one two three\nfour @src/a.rs five\n\nsix seven eight\nnine ten";
+        for (prompt, text) in [
+            ("fix it", "fix it"),
+            ("a long text that\n  wraps", "a long text that wraps"),
+            ("a wor\n  d", "a word"),
+            ("one\n\n    two", "one\n\n\ttwo"),
+            ("see \u{1b}[34m@src/a.rs\u{1b}[0m", "see @src/a.rs "),
+            // The box shows some lines of a long text.
+            ("four @src/a.rs five\n\n  six seven eight\n  nine", long),
+        ] {
+            assert!(returned(prompt, text), "{prompt:?}");
+        }
+        for (prompt, text) in [
+            ("", "fix it"),
+            ("\u{1b}[2mTry something\u{1b}[0m", "Try something"),
+            ("typed in the terminal", "fix it"),
+            ("fix it now", "fix it"),
+            ("one", long), // the user typed a word of the message
+            ("one two three\n  four", long),
+            ("[Pasted text #1 +12 lines]", long),
+            ("one two three\n  four\n  other", long),
+        ] {
+            assert!(!returned(prompt, text), "{prompt:?}");
+        }
+        // After the first clear, a short start of the text is the rest of it.
+        assert!(is_returned(&rows("one two"), long, true));
+        assert!(!is_returned(&rows("nine ten"), long, true));
+        assert!(!is_returned(&rows(""), long, true));
+    }
+
+    #[test]
     fn prompt_state_tells_a_draft_from_a_hint() {
         let rule = "\u{1b}[0m\u{1b}[38;5;7m────────\u{1b}[0m";
         let screen =
@@ -1123,6 +1559,81 @@ mod tests {
             not_there
         );
         assert_eq!(rename_block_reason(&Value::Null, "w1:p1"), not_there);
+    }
+
+    #[test]
+    fn a_setting_types_only_a_known_command() {
+        let ok = |setting, value: &str| setting_command(setting, value);
+        use ClaudeSetting::{Effort, Model};
+        assert_eq!(
+            ok(Model, "claude-opus-5-6").as_deref(),
+            Ok("/model claude-opus-5-6")
+        );
+        assert_eq!(ok(Effort, "xhigh").as_deref(), Ok("/effort xhigh"));
+        for bad in [
+            "",
+            "claude-",
+            "opus",
+            "claude-x y",
+            "claude-x\n",
+            "claude-X",
+        ] {
+            assert!(ok(Model, bad).is_err(), "{bad:?}");
+        }
+        for bad in ["", "ultra", "max\n", "High"] {
+            assert!(ok(Effort, bad).is_err(), "{bad:?}");
+        }
+        let op: HerdrCliOp = serde_json::from_str(
+            r#"{"op":"set_claude","pane_id":"w1:p2","setting":"effort","value":"max"}"#,
+        )
+        .unwrap();
+        let calls = cli_args(&op, "n").unwrap();
+        assert_eq!(calls[1], ["agent", "prompt", "w1:p2", "/effort max"]);
+    }
+
+    #[test]
+    fn a_setting_reads_the_answer_below_its_own_command() {
+        let answer = |screen: &str| {
+            after_command(screen, "/model claude-sonnet-5-6").map(|lines| setting_answer(&lines))
+        };
+        let echo = "❯\u{a0}/model claude-sonnet-5-6\n";
+        assert_eq!(answer("❯ hello\n"), None);
+        assert_eq!(answer(echo), Some(SettingAnswer::Waiting));
+        let question = "────\n  Switch model?\n  \u{1b}[1m❯ 1. Yes, switch to Sonnet 5.6\u{1b}[0m\n    2. No, go back\n";
+        assert_eq!(
+            answer(&format!("{echo}{question}")),
+            Some(SettingAnswer::Question)
+        );
+        // "No" is selected, so Enter would refuse.
+        let no = "  Switch model?\n    1. Yes, switch to Sonnet 5.6\n  ❯ 2. No, go back\n";
+        assert_eq!(answer(&format!("{echo}{no}")), Some(SettingAnswer::Waiting));
+        let done = "  ⎿  Set model to Sonnet 5.6 and saved as your default for new sessions\n";
+        assert_eq!(
+            answer(&format!("{echo}{done}────\n❯\n────\n")),
+            Some(SettingAnswer::Done)
+        );
+        assert_eq!(
+            answer(&format!("{echo}  ⎿  Model not found\n")),
+            Some(SettingAnswer::Refused)
+        );
+        // The same screen as before the command: the answer is old.
+        let old = after_command(&format!("{echo}{done}"), "/model claude-sonnet-5-6");
+        let new = after_command(&format!("{echo}{done}❯ hi\n"), "/model claude-sonnet-5-6");
+        assert_eq!(
+            new_answer(old.as_deref(), old.as_deref()),
+            SettingAnswer::Waiting
+        );
+        assert_eq!(new_answer(None, old.as_deref()), SettingAnswer::Done);
+        assert_eq!(
+            new_answer(new.as_deref(), old.as_deref()),
+            SettingAnswer::Done
+        );
+        assert_eq!(new_answer(old.as_deref(), None), SettingAnswer::Waiting);
+        // The answer above the last command belongs to an older one.
+        assert_eq!(
+            answer(&format!("{echo}{done}{echo}")),
+            Some(SettingAnswer::Waiting)
+        );
     }
 
     #[test]

@@ -907,19 +907,24 @@ pub fn check_recording_path(path: &Path, dir: &Path) -> Result<(), ApiError> {
     }
 }
 
+/// Shows a file in Finder or Explorer, selected. The caller checks the path first.
+pub fn reveal(app: &tauri::AppHandle, path: &Path) -> Result<(), ApiError> {
+    use tauri_plugin_opener::OpenerExt;
+
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|err| api_error("reveal_failed", err.to_string()))
+}
+
 /// Shows the recording in Explorer, selected. Only Cowbell recordings.
 #[tauri::command]
 pub async fn reveal_in_folder(app: tauri::AppHandle, path: String) -> Result<(), ApiError> {
-    use tauri_plugin_opener::OpenerExt;
-
     let p = PathBuf::from(&path);
     let dir = recordings_dir(&app)?;
     // The file system calls of the check run off the tokio worker too.
     tokio::task::spawn_blocking(move || {
         check_recording_path(&p, &dir)?;
-        app.opener()
-            .reveal_item_in_dir(&p)
-            .map_err(|err| api_error("reveal_failed", err.to_string()))
+        reveal(&app, &p)
     })
     .await
     .map_err(|err| api_error("reveal_failed", err.to_string()))?

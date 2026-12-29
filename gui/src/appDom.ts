@@ -22,7 +22,6 @@ export const kanbanViewEl = document.getElementById("kanban-view") as HTMLDivEle
 export const kanbanBtn = document.getElementById("kanban-btn") as HTMLButtonElement;
 export const kanbanBadgeEl = document.getElementById("kanban-badge") as HTMLSpanElement;
 export const chatLayerEl = document.getElementById("chat-layer") as HTMLDivElement;
-export const chatBtn = document.getElementById("chat-btn") as HTMLButtonElement;
 export const sidebarToggleBtn = document.getElementById("sidebar-toggle-btn") as HTMLButtonElement;
 export const fileTabsEl = document.getElementById("file-tabs") as HTMLDivElement;
 export const tabListEl = document.getElementById("tab-list") as HTMLDivElement;

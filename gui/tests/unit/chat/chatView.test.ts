@@ -2,14 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../src/appApi", () => ({ invokeSafe: vi.fn() }));
-vi.mock("../../../src/paneActions", () => ({ writeToClipboard: vi.fn() }));
+vi.mock("../../../src/paneActions", () => ({ writeToClipboard: vi.fn(async () => true) }));
 vi.mock("../../../src/keyboard/focusCapture", () => ({ focusKeyboardCapture: vi.fn() }));
 
 import type { ChatImage, ChatItem } from "../../../src/chat/transcript";
+import { writeToClipboard } from "../../../src/paneActions";
 import type { PaneBox } from "../../../src/paneChrome/paneChrome";
-import { createChatView, type ChatCallbacks, type ChatView } from "../../../src/ui/chatView";
+import { createChatView, type ChatCallbacks, type ChatView, type QueueState } from "../../../src/ui/chatView";
 
-type Content = ChatItem extends infer T ? (T extends ChatItem ? Omit<T, "key" | "sig"> : never) : never;
+type Content = ChatItem extends infer T ? (T extends ChatItem ? Omit<T, "key" | "sig" | "time"> : never) : never;
 
 const HTML = '<img src="x" onerror="alert(1)"><b>x</b>';
 const NATURAL = { width: 1600, height: 1000 };
@@ -26,9 +27,9 @@ let drawImage: ReturnType<typeof vi.fn>;
 let view: ChatView;
 let callbacks: { [K in keyof ChatCallbacks]: ReturnType<typeof vi.fn> };
 
-const item = (key: string, content: Content, sig = key): ChatItem => ({ key, sig, ...content }) as ChatItem;
+const item = (key: string, content: Content, sig = key, time = ""): ChatItem => ({ key, sig, time, ...content }) as ChatItem;
 const text = (key: string, markdown = key): ChatItem => item(key, { kind: "text", markdown });
-const tool = (key: string, over: Partial<Extract<ChatItem, { kind: "tool" }>> = {}, sig = key): ChatItem =>
+const tool = (key: string, over: Partial<Omit<Extract<ChatItem, { kind: "tool" }>, "key" | "sig" | "time">> = {}, sig = key): ChatItem =>
   item(
     key,
     { kind: "tool", call: { name: "Bash", input: { command: "ls" } }, verb: "Ran", detail: "ls", description: "", input: "ls", output: "a\n", state: "ok", exitCode: null, seconds: 6, command: true, ...over },
@@ -44,6 +45,11 @@ const one = (selector: string): HTMLElement => {
   expect(found, selector).toHaveLength(1);
   return found[0];
 };
+const setQueue = (over: Partial<QueueState> = {}): void =>
+  view.setQueue({ messages: [], sendingId: null, error: null, status: "idle", ready: false, editingId: null, stopping: false, ...over });
+const field = (): HTMLTextAreaElement => one(".chat__composer textarea") as HTMLTextAreaElement;
+const press = (target: Element, key: string, over: KeyboardEventInit = {}): boolean =>
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...over }));
 const show = (...items: ChatItem[]): void => view.setItems(items, { older: false, newer: false });
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 40; i++) await Promise.resolve();
@@ -97,8 +103,16 @@ beforeEach(() => {
     onSend: vi.fn(),
     onSendNow: vi.fn(),
     onUnqueue: vi.fn(),
+    onStop: vi.fn(),
+    onEdit: vi.fn(),
+    onEndEdit: vi.fn(),
     loadImage: vi.fn((i: ChatImage) => Promise.resolve(`data:${i.name}`)),
     loadImageFile: vi.fn((path: string) => Promise.resolve(`data:${path}`)),
+    savePastedImage: vi.fn((image: Blob) => Promise.resolve(`/c/${(image as File).name}`)),
+    onReveal: vi.fn(),
+    onPickFiles: vi.fn(async () => {}),
+    onModel: vi.fn(),
+    onEffort: vi.fn(),
   };
   view = createChatView(callbacks);
   document.body.append(view.el);
@@ -214,7 +228,7 @@ describe("items", () => {
     show(tool("f", { state: "failed", output: HTML, description: HTML, detail: HTML }));
     const kinds = ["code", "text", "option", "warning", "plan"] as const;
     view.setFooter("blocked", { title: HTML, calls: [{ title: HTML, parts: kinds.map((kind) => ({ kind, text: HTML, label: HTML })) }] });
-    view.setQueue({ messages: [{ id: 1, text: HTML, failed: HTML }], sendingId: null, error: HTML, status: "idle" });
+    setQueue({ messages: [{ id: 1, text: HTML, failed: HTML }], sendingId: null, error: HTML, status: "idle" });
     expect(all("img, b")).toEqual([]);
     expect(one(".chat-request__code").textContent).toBe(HTML);
     expect(one(".chat__queue-text").textContent).toBe(HTML);
@@ -297,14 +311,14 @@ describe("request", () => {
 describe("queue", () => {
   const messages = ["create circle", "create square", "create triangle"].map((value, id) => ({ id, text: value, failed: null as string | null }));
   const queue = (over: Partial<Parameters<ChatView["setQueue"]>[0]> = {}): void =>
-    view.setQueue({ messages, sendingId: null, error: null, status: "working", ...over });
-  const removers = (): HTMLElement[] => all(".chat__queue .icon-btn");
+    setQueue({ messages, status: "working", ...over });
+  const removers = (): HTMLElement[] => all('.chat__queue [aria-label^="Remove"]');
   const title = (): string[] => all(".chat__queue-title span").map((n) => n.textContent ?? "");
   const rows = (): string[] => all(".chat__queue-row").map((n) => n.textContent ?? "");
 
   it("removes the middle one and moves the focus to the next X, then to the box", () => {
     queue();
-    expect(title()).toEqual(["Queue: 3", "Sends one by one"]);
+    expect(title()).toEqual(["3 queued", "Sends when Claude finishes"]);
     expect(removers()[1].getAttribute("aria-label")).toBe("Remove from queue: create square");
     let left = messages;
     callbacks.onUnqueue.mockImplementation((id: number) => queue({ messages: (left = left.filter((m) => m.id !== id)) }));
@@ -333,7 +347,7 @@ describe("queue", () => {
     expect(one(".chat__queue").lastElementChild?.textContent).toBe("Not sent.");
     queue({ status: "idle", error: "Not sent.", messages: messages.map((m, i) => ({ ...m, failed: i === 1 ? "Not sent." : null })) });
     expect(one(".chat__queue-row.is-failed").textContent).toContain("create square"); // the X of this one starts the queue
-    all(".chat__queue .chat-link")[1].click();
+    all(".chat__queue-row .chat-link")[1].click();
     expect(callbacks.onSendNow).toHaveBeenCalledWith(1);
   });
 
@@ -353,6 +367,488 @@ describe("queue", () => {
     queue({ sendingId: 0 });
     view.setFooter("blocked");
     expect(view.draft()).toBe("half");
+  });
+});
+
+describe("files", () => {
+  const box = (): HTMLTextAreaElement => one(".chat__composer textarea") as HTMLTextAreaElement;
+  const names = (): string[] => all(".chat-chip__name").map((n) => n.textContent ?? "");
+  const removers = (): HTMLElement[] => all(".chat-chip .icon-btn");
+  const note = (): string => one(".chat__note").textContent ?? "";
+  const sendButton = (): HTMLButtonElement => one(".chat__actions .btn") as HTMLButtonElement;
+  const png = (name: string): File => new File(["x"], name, { type: "image/png" });
+  /** Gives true for a normal paste. */
+  const paste = (text: string, ...files: File[]): boolean => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(event, { clipboardData: { files, getData: () => text } });
+    return box().dispatchEvent(event);
+  };
+
+  it("shows the draft as text and chips, and gives the same draft back", () => {
+    const draft = 'see @src/x.ts first @/a/b.txt @"/a/red box.png"';
+    view.setDraft(draft);
+    expect([box().value, names()]).toEqual(["see @src/x.ts first", ["b.txt", "red box.png"]]);
+    expect(all(".chat-chip").map((n) => n.title)).toEqual(["/a/b.txt", "/a/red box.png"]);
+    expect(view.draft()).toBe(draft);
+    sendButton().click();
+    expect(callbacks.onSend).toHaveBeenLastCalledWith(draft);
+    view.setSending(true);
+    view.setSending(false);
+    view.setNote("Not sent."); // a failed send
+    expect([view.draft(), names().length]).toEqual([draft, 2]);
+    all(".chat-chip__name")[1].click();
+    expect(callbacks.onReveal).toHaveBeenCalledWith("/a/red box.png");
+  });
+
+  it("sends only chips, and keeps what the user adds during the send", () => {
+    expect(one(".chat-chips").hidden).toBe(true);
+    view.addFiles(["/a/b.txt", "/a/b.txt"]);
+    expect(document.activeElement).toBe(box());
+    expect([sendButton().disabled, view.draft()]).toEqual([false, "@/a/b.txt"]);
+    box().value = "and this";
+    view.addFiles(["/a/c.txt"]);
+    view.sent("@/a/b.txt");
+    expect(view.draft()).toBe("and this @/a/c.txt");
+  });
+
+  it("keeps the reason of a failed send when an image is ready", async () => {
+    vi.stubGlobal("createImageBitmap", () => Promise.reject(new Error("no")));
+    paste("", png("p1.png"));
+    view.setNote("Not sent.");
+    await flush();
+    expect([note(), names()]).toEqual(["Not sent.", ["p1.png"]]);
+  });
+
+  it("does not make a chip of a path that the user types during a send", () => {
+    view.setDraft("hi @/a/b.txt");
+    sendButton().click();
+    box().value = "hi, look at @src/ma";
+    view.sent("hi @/a/b.txt");
+    expect([box().value, names()]).toEqual([", look at @src/ma", []]);
+  });
+
+  it("removes a chip with its X or with Backspace in an empty box", () => {
+    view.addFiles(["/a/1.txt", "/a/2.txt", "/a/3.txt"]);
+    expect(removers()[1].getAttribute("aria-label")).toBe("Remove 2.txt");
+    removers()[1].click();
+    expect(names()).toEqual(["1.txt", "3.txt"]);
+    expect(document.activeElement).toBe(removers()[1]);
+    removers()[1].click();
+    expect(document.activeElement).toBe(box());
+    const back = (init = {}): boolean => box().dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true, ...init }));
+    view.setDraft("a @/a/1.txt");
+    back();
+    box().value = "";
+    back({ repeat: true }); // the key that emptied the box
+    expect(names()).toEqual(["1.txt"]);
+    back();
+    expect([names(), one(".chat-chips").hidden, sendButton().disabled]).toEqual([[], true, true]);
+  });
+
+  it("adds pasted images as chips, and Send waits for them", async () => {
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 40, height: 20, close: vi.fn() }));
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:thumb");
+    view.setDraft("look");
+    expect(paste("", png("p1.png"), png("p2.png"))).toBe(false);
+    expect([note(), sendButton().disabled]).toEqual(["Adding the image", true]);
+    box().dispatchEvent(new Event("input"));
+    box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(note()).toBe("Adding the image");
+    expect(callbacks.onSend).not.toHaveBeenCalled();
+    await flush();
+    expect([note(), sendButton().disabled, view.draft()]).toEqual(["", false, "look @/c/p1.png @/c/p2.png"]);
+    expect(all(".chat-chip__thumb").map((n) => n.getAttribute("src"))).toEqual(["data:thumb", "data:thumb"]);
+  });
+
+  it("adds an image file that Finder copied with its name or path as text", async () => {
+    expect(paste("p1.png", png("p1.png"))).toBe(false);
+    expect(paste("/a/p1.png\r/a/p2.png", png("p1.png"), png("p2.png"))).toBe(false);
+  });
+
+  it("leaves a paste of text alone, also with an image", async () => {
+    expect(paste("hello")).toBe(true);
+    expect(paste("hello", png("p.png"))).toBe(true);
+    expect(paste("p.png\nnotes", png("p.png"))).toBe(true);
+    expect(paste("", new File(["x"], "a.pdf", { type: "application/pdf" }))).toBe(true);
+    await flush();
+    expect(callbacks.savePastedImage).not.toHaveBeenCalled();
+    expect(names()).toEqual([]);
+  });
+
+  it("tells why an image does not go in, and keeps the text and the other image", async () => {
+    view.setDraft("look");
+    callbacks.savePastedImage.mockRejectedValueOnce({ code: "too_large" });
+    paste("", png("big.png"), png("p3.png"));
+    await flush();
+    expect(note()).toBe("Can't add this image. The limit is 20 MB and 50 megapixels.");
+    expect(view.draft()).toBe("look @/c/p3.png");
+    expect(all(".chat-chip .codicon-file")).toHaveLength(1); // no picture could be made
+  });
+
+  it("shows the name and the folder in a tile, and keeps the focus of a tile that stays", async () => {
+    vi.stubGlobal("createImageBitmap", () => Promise.reject(new Error("no")));
+    view.addFiles(["/work/docs/a.txt", "C:\\work\\b.txt", "/cache/chat-images/pasted-20260101-100000-1.png"]);
+    expect(all(".chat-chip__from").map((n) => n.textContent)).toEqual(["docs", "work", "Pasted image"]);
+    const remover = removers()[0];
+    remover.focus();
+    paste("", png("p1.png"));
+    await flush();
+    expect(names()).toHaveLength(4);
+    expect(document.activeElement).toBe(remover);
+    view.setDraft('@"C:\\work\\b.txt" @/work/docs/a.txt @/x/c.txt'); // another order
+    expect(names()).toEqual(["b.txt", "a.txt", "c.txt"]);
+    expect(removers()[1]).toBe(remover);
+  });
+
+  it("opens the file dialog once at a time", async () => {
+    let close = (): void => {};
+    callbacks.onPickFiles.mockImplementation(() => new Promise<void>((resolve) => (close = resolve)));
+    const add = one('[aria-label="Add files"]');
+    add.click();
+    add.click();
+    expect(callbacks.onPickFiles).toHaveBeenCalledTimes(1);
+    close();
+    await flush();
+    add.click();
+    expect(callbacks.onPickFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the number of files over the box", () => {
+    const drop = one(".chat__drop");
+    expect(drop.hidden).toBe(true);
+    view.setDrop(2);
+    expect([drop.hidden, drop.textContent]).toEqual([false, "Drop to add 2 files"]);
+    view.setDrop(1);
+    expect(drop.textContent).toBe("Drop to add 1 file");
+    view.setDrop(0);
+    expect(drop.hidden).toBe(true);
+    view.setFooter("suspended"); // the box is gone, and the drop state with it
+    view.setDrop(2);
+    expect(drop.closest("[hidden]")).toBe(one(".chat__composer"));
+  });
+
+  it("shows names in the queue", () => {
+    const text = 'fix @"/a/red box.png" and @/a/b.txt';
+    setQueue({ messages: [{ id: 1, text, failed: null }], sendingId: null, error: null, status: "working" });
+    const label = one(".chat__queue-text");
+    expect([label.textContent, label.title]).toEqual(["fix red box.png and b.txt", text]);
+    expect(one('.chat__queue [aria-label^="Remove"]').getAttribute("aria-label")).toBe("Remove from queue: fix red box.png and b.txt");
+  });
+
+  it("shows a mention in a sent message as a link", () => {
+    show(item("u", { kind: "user", text: 'see @"/a/<b>x</b> 1.png", then ask a@b.com or @kim.', images: [image(0)] }));
+    const link = one(".chat-user__text button");
+    expect([link.textContent, link.title]).toEqual(["b> 1.png", "/a/<b>x</b> 1.png"]);
+    expect(one(".chat-user__text").textContent).toBe("see b> 1.png, then ask a@b.com or @kim.");
+    expect(all(".chat-user .chat-tile")).toHaveLength(1);
+    link.click();
+    expect(callbacks.onReveal).toHaveBeenCalledWith("/a/<b>x</b> 1.png");
+  });
+
+  it("builds a bounded number of links", () => {
+    const text = "@/a ".repeat(5000);
+    show(item("u", { kind: "user", text, images: [] }));
+    expect(all(".chat-user__text button")).toHaveLength(200);
+    expect(one(".chat-user__text").textContent).toBe("a ".repeat(200) + "@/a ".repeat(4800));
+  });
+});
+
+describe("send button and the line under the box", () => {
+  const button = (): HTMLButtonElement => one(".chat__send") as HTMLButtonElement;
+  const send = (): unknown[] => [button().getAttribute("aria-label"), button().disabled, button().classList.contains("is-wide")];
+  const line = (): string[] => all(".chat__foot span").map((n) => n.textContent ?? "");
+  const queue = (status: "idle" | "working" | "blocked", count = 0): void =>
+    setQueue({ messages: Array.from({ length: count }, (_, id) => ({ id, text: "x", failed: null })), sendingId: null, error: null, status });
+  const SEND = "Return to send, Shift-Return for a new line";
+
+  it("tells what Return does in each state", () => {
+    queue("idle");
+    expect([send(), line()]).toEqual([["Send", true, false], ["", ""]]);
+    view.setDraft("hi");
+    expect([send(), line()]).toEqual([["Send", false, false], ["", SEND]]);
+    queue("working");
+    expect([send(), line()]).toEqual([["Queue", false, true], ["Claude is working", "Return to queue"]]);
+    queue("blocked");
+    expect([send(), line()]).toEqual([["Queue", false, true], ["Messages wait until you answer", "Return to queue"]]);
+    queue("idle", 1); // another message goes first
+    expect([send(), line()]).toEqual([["Queue", false, true], ["", "Return to queue"]]);
+    view.setDraft("");
+    expect([send(), line()]).toEqual([["Queue", true, false], ["", ""]]);
+    queue("idle");
+    view.addFiles(["/a/b.txt"]);
+    expect([send(), line()]).toEqual([["Send", false, false], ["", SEND]]);
+    view.setSending(true);
+    expect([button().textContent, ...send()]).toEqual(["Sending", "Sending", true, true]);
+    view.setFooter("suspended");
+    expect(one(".chat__foot").hidden).toBe(true);
+  });
+
+  it("marks an error, but not a hint", () => {
+    const isError = (): boolean => one(".chat__note").classList.contains("is-error");
+    view.setNote("Not sent.");
+    expect(isError()).toBe(true);
+    view.setNote("Queued.", "info");
+    expect(isError()).toBe(false);
+    view.setNote("");
+    expect(isError()).toBe(false);
+  });
+
+  it("has the queue, then the request, then the box, then the line", () => {
+    const parts = Array.from(view.el.children, (n) => n.classList[0]);
+    expect(parts).toEqual(["chat__header", "chat__body", "chat__facts", "chat__queue", "chat__footer", "chat__composer", "chat__foot"]);
+  });
+});
+
+describe("message rows", () => {
+  const at = (day: number, hour: number, minute = 0): string => new Date(2026, 0, day, hour, minute).toISOString();
+  const said = (key: string, time: string): ChatItem => item(key, { kind: "text", markdown: key }, key, time);
+  const asked = (key: string, time: string): ChatItem => item(key, { kind: "user", text: key, images: [] }, key, time);
+  const heads = (): string[] => all(".chat-head").map((n) => n.textContent ?? "");
+  const days = (): string[] => all(".chat-day").map((n) => n.textContent ?? "");
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 0, 10, 12));
+  });
+
+  it("shows a head on a user message and on the first item of Claude after it", () => {
+    show(asked("a", at(10, 9, 5)), said("b", at(10, 14, 31)), said("c", at(10, 14, 32)), asked("d", ""), tool("e"));
+    expect(heads()).toEqual(["YYou09:05", "CClaude14:31", "YYou", "CClaude"]);
+    expect(all(".chat-head__time")[1].title).toContain("2026");
+    expect(all(".chat-user .chat-head")).toHaveLength(2);
+    expect(all(".chat-head")[1].nextElementSibling?.textContent).toBe("b");
+  });
+
+  it("shows a line for each day", () => {
+    show(said("a", at(2, 9)), said("b", at(9, 9)), said("c", at(9, 23, 59)), tool("t"), said("d", at(10, 0, 1)), said("e", "no date"));
+    expect(days()).toEqual([expect.stringContaining("2026"), "Yesterday", "Today"]);
+    expect(all(".chat-day")[2].nextElementSibling?.textContent).toBe("d");
+  });
+
+  it("moves the marks for an older page, and keeps the nodes of the items", () => {
+    show(said("b", at(10, 9)), said("c", at(10, 10)));
+    const old = all(".chat-text");
+    expect([heads(), days()]).toEqual([[], ["Today"]]);
+    show(asked("a", at(10, 8)), said("b", at(10, 9)), said("c", at(10, 10)));
+    expect(all(".chat-text")).toEqual(old);
+    expect([heads(), days()]).toEqual([["YYou08:00", "CClaude09:00"], ["Today"]]);
+    expect(one(".chat-day").nextElementSibling?.className).toBe("chat-user");
+  });
+
+  it("copies the raw text of a message, and shows a check for a moment", async () => {
+    show(item("u", { kind: "user", text: "see @/a/b.txt", images: [] }), text("m", "**bold** <b>x</b>"), tool("t"));
+    const copies = all(".chat-tools button:not(.chat-reply)");
+    expect(copies.map((n) => n.getAttribute("aria-label"))).toEqual(["Copy message", "Copy message"]);
+    for (const copy of copies) copy.click();
+    await flush();
+    expect(vi.mocked(writeToClipboard).mock.calls).toEqual([["see @/a/b.txt"], ["**bold** <b>x</b>"]]);
+    expect(copies[1].querySelector(".codicon-check")).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(copies[1].querySelector(".codicon-copy")).not.toBeNull();
+    vi.mocked(writeToClipboard).mockResolvedValueOnce(false);
+    copies[1].click();
+    await flush();
+    expect(copies[1].getAttribute("aria-label")).toBe("Couldn't copy");
+  });
+});
+
+describe("edit of a queued message", () => {
+  const messages = ["one", "two"].map((text, id) => ({ id, text, failed: null }));
+  const click = (label: string): void => one(`[aria-label="${label}"]`).click();
+  const title = (): string => one(".chat__queue-state").textContent ?? "";
+
+  it("puts the message in the box, and brings the draft back", () => {
+    setQueue({ messages });
+    click("Edit: two");
+    expect(callbacks.onEdit).toHaveBeenCalledWith(1);
+    view.setDraft("half @/a/b.txt");
+    view.startEdit("two @/c/d.png");
+    setQueue({ messages, editingId: 1 });
+    expect([field().value, one(".chat-chip").title, document.activeElement]).toEqual(["two", "/c/d.png", field()]);
+    expect([one(".chat__edit").hidden, one(".chat__send").textContent, title()]).toEqual([false, "Save", "Waits for your edit"]);
+    expect(one(".chat__queue-sending").textContent).toBe("Editing");
+    expect(all('[aria-label^="Edit:"], .chat__queue .chat-link')).toEqual([]);
+    expect(view.draft()).toBe("half @/a/b.txt"); // a Chat that closes now keeps this
+    field().value = "three";
+    press(field(), "Enter");
+    expect(callbacks.onEndEdit).toHaveBeenLastCalledWith("three @/c/d.png");
+    expect(callbacks.onSend).not.toHaveBeenCalled();
+    press(field(), "Escape");
+    expect(callbacks.onEndEdit).toHaveBeenLastCalledWith(null);
+    view.endEdit();
+    expect([view.draft(), one(".chat__edit").hidden]).toEqual(["half @/a/b.txt", true]);
+    press(field(), "Escape");
+    expect(callbacks.onEndEdit).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not save an empty text, also with a quote", () => {
+    view.startEdit("Replying to your message from 14:31:\n> x\n\ntwo");
+    expect(one(".chat-quote").hidden).toBe(false);
+    field().value = " ";
+    field().dispatchEvent(new Event("input"));
+    press(field(), "Enter");
+    expect(callbacks.onEndEdit).not.toHaveBeenCalled();
+    view.endEdit();
+    expect([one(".chat-quote").hidden, view.draft()]).toEqual([true, ""]);
+  });
+
+  it("takes a message that goes during the edit out of the draft, not out of the edit", () => {
+    view.setDraft("hello");
+    press(field(), "Enter");
+    view.startEdit("hello two");
+    view.sent("hello");
+    expect([field().value, view.draft()]).toEqual(["hello two", ""]);
+  });
+
+  it("adds a late image to the draft that it was for", async () => {
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => Promise.reject(new Error("no"))));
+    let done!: (path: string) => void;
+    callbacks.savePastedImage.mockReturnValueOnce(new Promise((resolve) => (done = resolve)));
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+      clipboardData: { files: [new File(["x"], "a.png", { type: "image/png" })], getData: () => "" },
+    });
+    field().dispatchEvent(paste);
+    view.startEdit("two");
+    done("/c/a.png");
+    await flush();
+    expect(all(".chat-chip")).toEqual([]);
+    view.endEdit();
+    expect(view.draft()).toBe("@/c/a.png");
+  });
+});
+
+describe("reply", () => {
+  const time = new Date(2026, 0, 10, 14, 31).toISOString();
+  const FORM = "Replying to your message from 14:31:\n> first\n>\n> see (at)README.md\n\n";
+  const claude = (key: string, markdown: string): ChatItem => item(key, { kind: "text", markdown }, key, time);
+  const mine = (key: string, value: string): ChatItem => item(key, { kind: "user", text: value, images: [] }, key, time);
+  const card = (): (string | null)[] => all(".chat-quote__text > span").map((n) => n.textContent);
+
+  it("quotes a message in the box, and sends the quote before the text", () => {
+    show(claude("a", "first\n\nsee @README.md"));
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    one(".chat-reply").dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    one(".chat-reply").click();
+    expect([card(), document.activeElement]).toEqual([["Reply to Claude, 14:31", "first"], field()]);
+    press(field(), "Enter");
+    expect(callbacks.onSend).not.toHaveBeenCalled(); // a quote alone is no message
+    field().value = "why?";
+    press(field(), "Escape");
+    press(field(), "Enter");
+    expect(callbacks.onSend).toHaveBeenCalledWith(`${FORM}why?`);
+    view.sent(`${FORM}why?`);
+    expect([view.draft(), one(".chat-quote").hidden]).toEqual(["", true]);
+    view.setDraft(`${FORM}why? @/a/b.txt`);
+    expect([card()[1], field().value, one(".chat-chip").title]).toEqual(["first", "why?", "/a/b.txt"]);
+    one('[aria-label="Remove the quote"]').click();
+    expect(view.draft()).toBe("why? @/a/b.txt");
+  });
+
+  it("quotes only the selection inside the message", () => {
+    show(mine("u", "one two three"), claude("a", "other"));
+    const node = one(".chat-user__text").firstChild!;
+    window.getSelection()!.setBaseAndExtent(node, 4, node, 7);
+    all(".chat-reply")[0].click();
+    expect(card()).toEqual(["Reply to your message, 14:31", "two"]);
+    all(".chat-reply")[1].click(); // the selection is in another message
+    expect(card()).toEqual(["Reply to Claude, 14:31", "other"]);
+  });
+
+  it("keeps a new quote during a send, without the sent text", () => {
+    show(claude("a", "one"), claude("b", "two"));
+    all(".chat-reply")[0].click();
+    field().value = "why?";
+    press(field(), "Enter");
+    const sent = callbacks.onSend.mock.lastCall![0] as string;
+    all(".chat-reply")[1].click();
+    view.sent(sent);
+    expect([card()[1], field().value]).toEqual(["two", ""]);
+  });
+
+  it("shows a sent quote as a card, and goes to one message only", () => {
+    show(claude("a", "**first** part"), claude("b", "second"), mine("u", "Replying to your message from 14:31:\n> first part\n\n<b>why</b>?"));
+    expect(one(".chat-user__text").textContent).toBe("<b>why</b>?");
+    const quote = one(".chat-user .chat-quote__text");
+    expect(quote.title).toBe("first part");
+    quote.click();
+    expect(all(".is-found")).toEqual([all(".chat-text")[0]]);
+    show(claude("c", "first part"), claude("d", "first part"), mine("v", "Replying to your message from 14:31:\n> first part\n\nx"));
+    one(".chat-user .chat-quote__text").click();
+    expect(all(".is-found")).toEqual([]);
+  });
+
+  it("shows only the text of the user in the queue", () => {
+    setQueue({ messages: [{ id: 1, text: `${FORM}why?`, failed: null }] });
+    expect(one(".chat__queue-text").textContent).toBe("why?");
+    expect(all(".chat__queue-row > .codicon-reply")).toHaveLength(1);
+  });
+});
+
+describe("stop", () => {
+  const stopButton = (): HTMLButtonElement => one(".chat__stop") as HTMLButtonElement;
+  const ctrlC = (target: Element, over: KeyboardEventInit = {}): boolean => press(target, "c", { code: "KeyC", ctrlKey: true, ...over });
+
+  it("shows the button during a turn only", () => {
+    const shows = (over: Partial<QueueState>): boolean => {
+      setQueue(over);
+      return !stopButton().hidden;
+    };
+    expect([shows({}), shows({ status: "blocked" }), shows({ status: null }), shows({ status: "working", ready: true })]).toEqual([false, false, false, false]);
+    expect(shows({ status: "working" })).toBe(true);
+    expect(stopButton().title).toBe("Stop (Ctrl+C)");
+    stopButton().click();
+    expect(callbacks.onStop).toHaveBeenCalledTimes(1);
+    setQueue({ status: "working", stopping: true });
+    expect([stopButton().textContent, stopButton().disabled]).toEqual(["Stopping", true]);
+  });
+
+  it("takes the key in the whole Chat, one time, and leaves a selection to the copy", () => {
+    expect(ctrlC(field())).toBe(false); // the page does nothing else with it
+    ctrlC(view.el);
+    expect(callbacks.onStop).toHaveBeenCalledTimes(2);
+    ctrlC(field(), { repeat: true });
+    ctrlC(field(), { shiftKey: true });
+    field().value = "some text";
+    field().focus();
+    field().setSelectionRange(0, 4);
+    expect(ctrlC(field())).toBe(true);
+    field().setSelectionRange(4, 4);
+    show(text("a", "words"));
+    window.getSelection()!.selectAllChildren(one(".chat-text"));
+    expect(ctrlC(view.el)).toBe(true);
+    expect(callbacks.onStop).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a queue that waits", () => {
+  const messages = [{ id: 7, text: "one", failed: null }];
+
+  it("says that Claude waits for a background agent, and Send sends", () => {
+    view.setDraft("hi");
+    setQueue({ status: "working", ready: true });
+    expect([one(".chat__foot span:first-child").textContent, one(".chat__send").title]).toEqual(["Claude waits for a background agent", "Send"]);
+  });
+
+  it("has Continue only when it stopped", () => {
+    const go = (): HTMLElement | undefined => all(".chat__queue-title .chat-link")[0];
+    setQueue({ messages, status: "working" });
+    expect(go()).toBeUndefined();
+    setQueue({ messages, error: "why" });
+    expect(one(".chat__queue-state.is-stopped").textContent).toBe("Stopped");
+    go()!.click();
+    expect(callbacks.onSendNow).toHaveBeenCalledWith(7);
+    setQueue({ messages, error: "why", status: "blocked" });
+    expect(go()).toBeUndefined();
+  });
+
+  it("sends nothing while Cowbell asks", () => {
+    view.setDraft("hi");
+    view.setLocked(true);
+    press(field(), "Enter");
+    expect([callbacks.onSend.mock.calls.length, field().readOnly]).toEqual([0, true]);
+    view.setLocked(false);
+    press(field(), "Enter");
+    expect(callbacks.onSend).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -618,6 +1114,24 @@ describe("scroll place", () => {
     expect(callbacks.onNewest).not.toHaveBeenCalled();
   });
 
+  it("keeps the place when the day line above the first message goes", () => {
+    const time = new Date().toISOString();
+    const items = (from: number, to: number): ChatItem[] => range(from, to).map((m) => ({ ...m, time }));
+    show(...items(10, 20));
+    // A day line takes 40 px.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.classList.contains("chat__log")) return { top: 0 } as DOMRect;
+      const rows = all(".chat-day, .chat-text");
+      const above = rows.slice(0, Math.max(0, rows.indexOf(this as HTMLElement)));
+      return { top: above.reduce((sum, n) => sum + (n.classList.contains("chat-day") ? 40 : 100), 0) - scrollTop } as DOMRect;
+    });
+    scrollTo(0);
+    const first = all(".chat-text")[0];
+    show(...items(5, 20));
+    expect(all(".chat-text")[5]).toBe(first);
+    expect(first.getBoundingClientRect().top).toBe(40);
+  });
+
   it("clears the count when the user scrolls to the end", () => {
     show(...range(0, 10));
     scrollTo(100);
@@ -743,8 +1257,28 @@ describe("frame", () => {
     expect([view.draft(), one(".chat__note").textContent]).toEqual([" and more", ""]);
     view.sent("not in the box");
     expect(view.draft()).toBe(" and more");
-    one(".chat__actions .icon-btn").click();
-    expect(callbacks.onTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the model menu with the view and with the message box", () => {
+    const menu = (): Element | null => document.querySelector(".chat-models");
+    const open = (): void => {
+      view.setModel({ use: { model: "Opus 5.6", effort: "low" }, blocked: null, changing: false });
+      one(".chat__model").click();
+      expect(menu()).not.toBeNull();
+    };
+    open();
+    view.place(null);
+    expect(menu()).toBeNull();
+    view.setModel({ use: { model: "Opus 5.6", effort: "max" }, blocked: null, changing: false });
+    expect(menu()).toBeNull();
+    view.place(BOX);
+    open();
+    view.setFooter("ended");
+    expect(menu()).toBeNull();
+    view.setFooter("normal");
+    open();
+    view.dispose();
+    expect(menu()).toBeNull();
   });
 
   it("keeps the text and the focus over another footer", () => {
@@ -758,18 +1292,18 @@ describe("frame", () => {
     view.setFooter("suspended");
     expect([one(".chat__composer").hidden, one(".chat__footer").hidden]).toEqual([true, false]);
     expect(document.activeElement).toBe(view.el);
-    expect(view.insert("@/a")).toBe(false);
+    expect(view.addFiles(["/a/b"])).toBe(false);
     view.setFooter("normal");
     expect(document.activeElement).toBe(box);
     expect(view.draft()).toBe("half");
   });
 
-  it("adds a file at the cursor and takes the keys typed on the messages", () => {
+  it("puts a path that cannot be a mention at the cursor, and takes the keys typed on the messages", () => {
     const box = one(".chat__composer textarea") as HTMLTextAreaElement;
     view.setDraft("see this");
     box.setSelectionRange(3, 3);
-    expect(view.insert("@/a.txt")).toBe(true);
-    expect(view.draft()).toBe("see @/a.txt  this");
+    expect(view.addFiles(['/a/"q".txt', "/a/b.txt"])).toBe(true);
+    expect(view.draft()).toBe('see /a/"q".txt  this @/a/b.txt');
     view.el.focus();
     view.el.dispatchEvent(new KeyboardEvent("keydown", { key: "c", metaKey: true }));
     expect(document.activeElement).toBe(view.el);

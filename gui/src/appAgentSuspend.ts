@@ -32,6 +32,14 @@ const exitTimers = new Map<string, number>();
 const busy = new Set<string>();
 const resuming = new Set<string>();
 
+/** Takes the pane for an action that sends keys to Claude, for example the stop of a Chat. Gives the release, or
+ * `null` when another action has the pane: the keys of two actions must not mix. */
+export function claimPane(paneId: string): (() => void) | null {
+  if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) return null;
+  busy.add(paneId);
+  return () => void busy.delete(paneId);
+}
+
 function agentInPane(paneId: string) {
   return appState.snapshot?.agents.find((a) => a.pane_id === paneId);
 }

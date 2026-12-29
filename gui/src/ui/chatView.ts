@@ -3,14 +3,19 @@
 // The screen states and the measures are in `docs/chat-view-spec.md`, section "ui direction".
 
 import type { AgentStatus } from "../agents";
-import { imagePaths, renderMarkdown, shortened } from "../chat/markdown";
+import { copyOnClick, imagePaths, renderMarkdown, shortened } from "../chat/markdown";
+import { canMention, fileName, joinDraft, mentionParts, shortMentions, splitDraft, withoutSent, type Draft } from "../chat/mentions";
+import type { Effort } from "../chat/model";
 import type { ChatImage, ChatItem, ToolState } from "../chat/transcript";
 import type { QueuedMessage } from "../chat/queue";
-import { textRoles, type PendingRequest, type RequestPart, type TurnFacts } from "../chat/turn";
+import { hasQuote, makeQuote, splitQuote, type Quote } from "../chat/reply";
+import { rowMarks, textRoles, timeOf, type PendingRequest, type RequestPart, type RowMark, type TurnFacts } from "../chat/turn";
 import { debounce } from "../debounce";
 import type { PaneBox } from "../paneChrome/paneChrome";
+import { isStopKey, STOP_DISPLAY } from "../shortcuts";
 import { diffLinesElement } from "./diffView";
 import { openModal } from "./modal";
+import { createModelLabel, type ModelLabelState } from "./modelMenu";
 import { createStatusDotOrSlot, statusWord } from "./statusDot";
 import { createZoomImage } from "./zoomImage";
 
@@ -24,12 +29,27 @@ export interface ChatCallbacks {
   onNewest(): void;
   /** Call `setSending` and then `sent` or `setNote`. */
   onSend(text: string): void;
-  /** Both take the id of a message in the queue. */
+  /** Stops the present turn of Claude. */
+  onStop(): void;
+  /** These take the id of a message in the queue. */
   onSendNow(id: number): void;
   onUnqueue(id: number): void;
+  /** Call `startEdit` with the text of the message. */
+  onEdit(id: number): void;
+  /** Save, or Cancel with `null`. Call `endEdit`. */
+  onEndEdit(text: string | null): void;
   /** Both give a data URL. A failure rejects with the `ApiError` of the command. */
   loadImage(image: ChatImage): Promise<string>;
   loadImageFile(path: string): Promise<string>;
+  /** Gives the path of the saved image. A failure rejects with the `ApiError` of the command. */
+  savePastedImage(image: Blob): Promise<string>;
+  /** Shows a file in its folder. */
+  onReveal(path: string): void;
+  /** Opens the file dialog and adds the files. */
+  onPickFiles(): Promise<void>;
+  /** The user chose another model or effort. */
+  onModel(id: string): void;
+  onEffort(effort: Effort): void;
 }
 
 export interface QueueState {
@@ -39,6 +59,12 @@ export interface QueueState {
   error: string | null;
   /** `null`: no Claude, or a suspended one. */
   status: AgentStatus | null;
+  /** The status is `working`, but Claude only waits for a background agent. */
+  ready: boolean;
+  /** The message that the user edits in the message box. */
+  editingId: number | null;
+  /** A stop has no answer yet. */
+  stopping: boolean;
 }
 
 export interface ChatView {
@@ -49,6 +75,8 @@ export interface ChatView {
   /** The line above the message box. `null` hides it. */
   setFacts(facts: TurnFacts | null): void;
   setQueue(queue: QueueState): void;
+  /** The model label next to Send. */
+  setModel(state: ModelLabelState): void;
   setStatus(status: ChatStatus): void;
   /** `older`: the file has lines before these items. `newer`: the items do not reach the end of the file.
    * `live`: Claude did not end the last turn. */
@@ -57,14 +85,24 @@ export interface ChatView {
   place(box: PaneBox | null): void;
   /** Focuses the message box, or the view when the box does not show. */
   focus(): void;
+  /** The quote, the text and then the mentions of the files. During an edit, `draft` and `setDraft` are for the
+   * draft from before it. */
   draft(): string;
   setDraft(text: string): void;
-  /** Adds text at the cursor of the message box. False: the box does not show. */
-  insert(text: string): boolean;
+  /** Adds files to the message. False: the box does not show. */
+  addFiles(paths: readonly string[]): boolean;
+  /** Puts a queued message in the box. The draft comes back with `endEdit`. */
+  startEdit(text: string): void;
+  endEdit(): void;
   setSending(sending: boolean): void;
+  /** Cowbell asks where the message goes, so the text must not change. */
+  setLocked(locked: boolean): void;
   /** Takes the sent text out of the box and goes to the newest message. */
   sent(text: string): void;
-  setNote(text: string): void;
+  /** The default is an error. */
+  setNote(text: string, kind?: "info"): void;
+  /** The number of files over the pane. 0: none. */
+  setDrop(files: number): void;
   dispose(): void;
 }
 
@@ -75,12 +113,25 @@ const ROW_MARGIN_PX = 12;
 const VIEW_MARGIN_PX = 800;
 const MAX_TILES = 20;
 const ERROR_LINES = 3;
+/** How long a found message has its highlight. */
+const FOUND_MS = 1500;
 const RESIZE_MS = 200;
 /** A tile that grows past this factor draws again. A smaller one only scales in CSS. */
 const REDRAW_FACTOR = 1.25;
 /** The same width as the `.chat-preview` rule in `style.css`. */
 const PREVIEW_BESIDE = "(min-width: 1500px)";
 const CANT_SHOW = "Can't show this image";
+/** A small text must not build many nodes. */
+const MAX_FILE_LINKS = 200;
+const ADDING = "Adding the image";
+const PASTE_ERRORS = new Map([
+  ["not_an_image", "Can't add this image. Chat takes PNG, JPEG, GIF and WebP."],
+  ["too_large", "Can't add this image. The limit is 20 MB and 50 megapixels."],
+]);
+/** More than twice the 34 px of the picture, for a sharp screen. */
+const THUMB_PX = 80;
+/** The name of a saved image, from `src-tauri/src/transcript.rs`. */
+const PASTED = /[\\/]chat-images[\\/]pasted-[^\\/]+$/;
 
 /** `normal` shows no footer. The message box shows with `normal` and `blocked`: a message can wait in the queue. */
 const FOOTERS: Record<Exclude<ChatFooter, "normal">, { icon: string; text: string; button: string }> = {
@@ -127,10 +178,6 @@ function button(className: string, text: string, onClick: () => void): HTMLButto
   return node;
 }
 
-function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
-}
-
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
@@ -155,6 +202,8 @@ interface Tile {
 interface Held {
   sig: string;
   node: HTMLElement;
+  /** A head or a day line. It can go, so it holds no scroll place. */
+  isMark: boolean;
 }
 
 function createSwitch(active: "Chat" | "Terminal", onChat: () => void, onTerminal: () => void): HTMLElement {
@@ -187,9 +236,106 @@ export function createTerminalSwitch(onChat: () => void): { el: HTMLElement; pla
   };
 }
 
-/** The user can type on during a send. That text stays. */
-export function withoutSent(value: string, sent: string): string {
-  return value.startsWith(sent) ? value.slice(sent.length) : value;
+/** Small pictures of the pasted images as data URLs, by path. A closed Chat needs them again. */
+const thumbs = new Map<string, string>();
+
+/** The middle square of the image. */
+async function thumbnail(image: Blob): Promise<string> {
+  const bitmap = await createImageBitmap(image);
+  const canvas = el("canvas");
+  canvas.width = THUMB_PX;
+  canvas.height = THUMB_PX;
+  const { width, height } = bitmap;
+  const side = Math.min(width, height);
+  canvas.getContext("2d")?.drawImage(bitmap, (width - side) / 2, (height - side) / 2, side, side, 0, 0, THUMB_PX, THUMB_PX);
+  bitmap.close();
+  return canvas.toDataURL();
+}
+
+/** A button with a file name. A long name is cut before its extension. */
+function fileButton(className: string, path: string, onReveal: (path: string) => void): HTMLButtonElement {
+  const name = fileName(path);
+  const dot = name.lastIndexOf(".");
+  const cut = dot > 0 && name.length - dot <= 10 ? dot : name.length;
+  const node = button(`chat-file ${className}`, "", () => onReveal(path));
+  node.append(el("span", "chat-file__stem", name.slice(0, cut)), el("span", "", name.slice(cut)));
+  return node;
+}
+
+/** A user message. Each file that it mentions is a link with the file name. */
+function userText(text: string, onReveal: (path: string) => void): HTMLElement {
+  const node = el("div", "chat-user__text");
+  const parts = mentionParts(text);
+  const drawn = parts.slice(0, MAX_FILE_LINKS * 2);
+  for (const { text: part, path } of drawn) {
+    if (path === null) {
+      node.append(part);
+      continue;
+    }
+    const link = fileButton("chat-link", path, onReveal);
+    link.title = path;
+    node.append(link);
+  }
+  const rest = parts.slice(drawn.length).map((part) => part.text);
+  if (rest.length > 0) node.append(rest.join(""));
+  return node;
+}
+
+function headOf(name: "You" | "Claude", time: string, title: string): HTMLElement {
+  const node = el("div", `chat-head is-${name.toLowerCase()}`);
+  const square = el("span", "chat-head__square", name[0]);
+  square.setAttribute("aria-hidden", "true");
+  node.append(square, el("strong", "", name));
+  if (time !== "") {
+    const timeEl = el("span", "chat-head__time", time);
+    timeEl.title = title;
+    node.append(timeEl);
+  }
+  return node;
+}
+
+function markRow({ kind, label, title }: RowMark): HTMLElement {
+  if (kind === "head") return headOf("Claude", label, title);
+  const node = el("div", "chat-divider chat-day", label);
+  node.title = title;
+  return node;
+}
+
+/** The tool bar of a message. */
+function messageTools(text: string, onReply: () => void): HTMLElement {
+  const node = el("div", "chat-tools");
+  const reply = button("icon-btn chat-reply", "", onReply);
+  reply.title = "Reply";
+  reply.setAttribute("aria-label", "Reply");
+  reply.append(icon("reply"));
+  // A click can clear the selection, and that is the quote.
+  reply.addEventListener("mousedown", (event) => event.preventDefault());
+  const copy = button("icon-btn", "", () => {});
+  const show = (result: boolean | null): void => {
+    const label = result === null ? "Copy message" : result ? "Copied" : "Couldn't copy";
+    copy.title = label;
+    copy.setAttribute("aria-label", label);
+    copy.replaceChildren(icon(result === null ? "copy" : result ? "check" : "error"));
+  };
+  show(null);
+  copyOnClick(copy, text, show);
+  node.append(reply, copy);
+  return node;
+}
+
+/** The title and the first line of a quote. The tooltip has all of it. */
+function fillQuote(node: HTMLElement, { from, time, text }: Quote): void {
+  const title = `Reply to ${from === "claude" ? "Claude" : "your message"}${time && `, ${time}`}`;
+  const line = text.split("\n").find((part) => part !== "") ?? "";
+  node.title = text;
+  node.replaceChildren(el("span", "chat-quote__title", title), el("span", "chat-quote__line", line));
+}
+
+/** Text is selected in the page or in the field with the focus. */
+function hasSelection(): boolean {
+  const field = document.activeElement;
+  const isField = field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement;
+  return (isField && field.selectionStart !== field.selectionEnd) || (window.getSelection()?.toString() ?? "") !== "";
 }
 
 export function createChatView(callbacks: ChatCallbacks): ChatView {
@@ -245,6 +391,23 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   footer.setAttribute("role", "status");
 
   const composer = el("div", "chat__composer");
+  const editBar = el("div", "chat__edit");
+  editBar.append(el("span", "", "Editing a queued message"), button("chat-link", "Cancel", () => callbacks.onEndEdit(null)));
+  editBar.hidden = true;
+  const quoteEl = el("div", "chat-quote");
+  const quoteText = el("div", "chat-quote__text");
+  const quoteRemove = button("icon-btn", "", () => {
+    setQuote(null);
+    focus();
+  });
+  quoteRemove.setAttribute("aria-label", "Remove the quote");
+  quoteRemove.append(icon("close"));
+  quoteEl.append(quoteText, quoteRemove);
+  quoteEl.hidden = true;
+  const chips = el("div", "chat-chips");
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", "Files");
+  chips.hidden = true;
   const input = el("textarea");
   input.rows = 1;
   input.placeholder = "Message Claude";
@@ -254,18 +417,46 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   input.setAttribute("aria-label", "Message Claude");
   const note = el("span", "chat__note");
   note.setAttribute("role", "status");
-  const terminalButton = button("icon-btn", "", () => callbacks.onTerminal());
-  terminalButton.title = "Open Terminal";
-  terminalButton.setAttribute("aria-label", "Open Terminal");
-  terminalButton.append(icon("terminal"));
-  const sendButton = button("btn btn--primary", "Send", send);
+  const noteText = el("span");
+  note.append(icon("warning"), noteText);
+  let picking = false;
+  const addButton = button("chat__add", "", () => {
+    if (picking) return;
+    picking = true;
+    void callbacks.onPickFiles().finally(() => (picking = false));
+  });
+  addButton.title = "Add files";
+  addButton.setAttribute("aria-label", "Add files");
+  addButton.append(icon("add"));
+  const sendButton = button("btn btn--primary chat__send", "", send);
+  const sendText = el("span");
+  sendButton.append(icon("arrow-up"), sendText);
+  const stopText = el("span");
+  const stopButton = button("chat__stop", "", () => {
+    callbacks.onStop();
+    focus();
+  });
+  stopButton.append(icon("debug-stop"), stopText);
+  stopButton.hidden = true;
   const actions = el("div", "chat__actions");
-  actions.append(note, terminalButton, sendButton);
-  composer.append(input, actions);
-  root.append(header, body, factsEl, queueEl, footer, composer);
+  const modelLabel = createModelLabel({ onModel: callbacks.onModel, onEffort: callbacks.onEffort, onClose: () => focus() });
+  actions.append(addButton, note, modelLabel.el, stopButton, sendButton);
+  const dropEl = el("div", "chat__drop");
+  dropEl.hidden = true;
+  composer.append(editBar, quoteEl, chips, input, actions, dropEl);
+  const foot = el("div", "chat__foot");
+  const stateHint = el("span");
+  const keyHint = el("span", "chat__keys");
+  foot.append(stateHint, keyHint);
+  root.append(header, body, factsEl, queueEl, footer, composer, foot);
 
   // The view has the focus, not the log, so the scroll keys need help.
   root.addEventListener("keydown", (event) => {
+    if (!event.isComposing && isStopKey(event, hasSelection())) {
+      event.preventDefault();
+      if (!event.repeat) callbacks.onStop();
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const inBox = event.target === input && (event.key === "PageUp" || event.key === "PageDown");
     if (event.target !== root && !inBox) return;
@@ -291,6 +482,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   // --- Scroll place ---
 
   const nodes = new Map<string, Held>();
+  let shownItems: readonly ChatItem[] = [];
   let atBottom = true;
   /** The first visible item and its top, relative to the log. */
   let anchor: { key: string; top: number } | null = null;
@@ -304,7 +496,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   function holdPlace(): void {
     atBottom = false;
     anchor = null;
-    for (const [key, { node }] of nodes) {
+    for (const [key, { node, isMark }] of nodes) {
+      if (isMark) continue;
       const top = topOf(node);
       if (top + node.offsetHeight > 0 && (!anchor || top < anchor.top)) anchor = { key, top };
     }
@@ -661,13 +854,24 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     switch (item.kind) {
       case "user": {
         const node = el("div", "chat-user");
-        if (item.text) node.append(el("div", "chat-user__text", item.text));
+        const { time, title } = timeOf(item.time);
+        node.append(headOf("You", time, title));
+        const { quote, text } = splitQuote(item.text);
+        if (quote) {
+          const card = button("chat-quote__text", "", () => goToQuote(item.key, quote));
+          fillQuote(card, quote);
+          node.append(card);
+        }
+        const body = userText(text, callbacks.onReveal);
+        if (text) node.append(body);
+        if (item.text) node.append(messageTools(item.text, () => reply("user", time, text, body)));
         if (item.images.length > 0) node.append(gallery(item.images));
         return node;
       }
       case "text": {
         const node = el("div", "chat-text");
-        node.append(renderMarkdown(item.markdown), ...imagePaths(item.markdown).map(mentionedImage));
+        const tools = messageTools(item.markdown, () => reply("claude", timeOf(item.time).time, item.markdown, node));
+        node.append(renderMarkdown(item.markdown), ...imagePaths(item.markdown).map(mentionedImage), tools);
         return node;
       }
       case "tool":
@@ -685,12 +889,38 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     }
   }
 
+  /** The quote is the selection in the message, or all of the message. */
+  function reply(from: Quote["from"], time: string, text: string, node: HTMLElement): void {
+    const selection = window.getSelection();
+    const isInside = !!selection && node.contains(selection.anchorNode) && node.contains(selection.focusNode);
+    const quote = makeQuote(from, time, (isInside && selection.toString().trim()) || text);
+    if (quote.text !== "") setQuote(quote);
+    focus();
+  }
+
+  /** Goes to the quoted message. With none or two of them in memory, nothing moves. */
+  function goToQuote(key: string, quote: Quote): void {
+    const before = shownItems.slice(0, shownItems.findIndex((item) => item.key === key));
+    const found = before.filter((item) => {
+      const node = nodes.get(item.key)?.node;
+      if (quote.from === "claude") return item.kind === "text" && hasQuote(quote, item.markdown, node?.textContent ?? "");
+      const shown = node?.querySelector(".chat-user__text")?.textContent ?? "";
+      return item.kind === "user" && hasQuote(quote, splitQuote(item.text).text, shown);
+    });
+    const node = found.length === 1 ? nodes.get(found[0].key)?.node : undefined;
+    if (!node) return;
+    goToRow(found[0].key);
+    node.classList.add("is-found");
+    window.setTimeout(() => node.classList.remove("is-found"), FOUND_MS);
+  }
+
   function release(node: HTMLElement): void {
     for (const tile of Array.from(tiles.values())) if (node.contains(tile.button)) dropTile(tile);
   }
 
   function setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean; live?: boolean }): void {
     if (disposed) return;
+    shownItems = items;
     let lastKnown = -1;
     items.forEach((item, i) => {
       if (nodes.has(item.key)) lastKnown = i;
@@ -702,7 +932,17 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       closePreview();
     }
 
-    const keys = new Set(items.map((item) => item.key));
+    const marks = rowMarks(items, new Date());
+    const rows = items.flatMap((item) => [
+      ...(marks.get(item.key) ?? []).map((mark) => ({
+        key: mark.key,
+        sig: `${mark.label}|${mark.title}`,
+        isMark: true,
+        make: () => markRow(mark),
+      })),
+      { key: item.key, sig: item.sig, isMark: false, make: () => safeBuild(item) },
+    ]);
+    const keys = new Set(rows.map((row) => row.key));
     for (const [key, { node }] of Array.from(nodes)) {
       if (keys.has(key)) continue;
       release(node);
@@ -711,14 +951,14 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     }
     // A stable node must not move: a move drops the text selection.
     let cursor = olderButton.nextElementSibling;
-    for (const item of items) {
-      const held = nodes.get(item.key);
-      if (held?.sig === item.sig) {
+    for (const { key, sig, isMark, make } of rows) {
+      const held = nodes.get(key);
+      if (held?.sig === sig) {
         if (held.node === cursor) cursor = cursor.nextElementSibling;
         else column.insertBefore(held.node, cursor);
         continue;
       }
-      const node = safeBuild(item);
+      const node = make();
       if (held) {
         const before = detailsOf(held.node);
         const after = detailsOf(node);
@@ -728,7 +968,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
         held.node.remove();
       }
       column.insertBefore(node, cursor);
-      nodes.set(item.key, { sig: item.sig, node });
+      nodes.set(key, { sig, node, isMark });
     }
     const roles = textRoles(items, options.live ?? false);
     for (const [key, { node }] of nodes) {
@@ -744,6 +984,18 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   // --- Message box ---
 
   let sending = false;
+  let locked = false;
+  /** The content of the message box. Only `input` has the present text. */
+  let box: Draft = { quote: null, text: "", files: [] };
+  /** The box from before the edit of a queued message. */
+  let beforeEdit: Draft | null = null;
+  /** The pastes that are not saved yet. */
+  let saving = 0;
+  let pasteError = "";
+  /** A new message waits in the queue. */
+  let waits = false;
+  /** The box at the last Send. */
+  let atSend: Draft | null = null;
   /** The box had the focus when a footer replaced it. */
   let boxHadFocus = false;
 
@@ -766,22 +1018,174 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     restorePlace(); // the measure makes the log higher for a moment, and that moves its scroll place
   }
 
+  function content(): Draft {
+    return { ...box, text: input.value };
+  }
+
+  /** A quote alone is not a message. */
+  function hasContent(): boolean {
+    return input.value.trim() !== "" || box.files.length > 0;
+  }
+
+  function ready(): boolean {
+    return !sending && !locked && saving === 0 && hasContent();
+  }
+
+  function setNote(text: string, kind?: "info"): void {
+    note.classList.toggle("is-error", text !== "" && kind !== "info");
+    setText(noteText, text);
+  }
+
+  function updateSend(): void {
+    const isReady = ready();
+    const name = beforeEdit ? "Save" : sending ? "Sending" : waits ? "Queue" : "Send";
+    sendButton.disabled = !isReady;
+    sendButton.classList.toggle("is-wide", name === "Sending" || (name !== "Send" && hasContent()));
+    sendButton.title = name;
+    sendButton.setAttribute("aria-label", name);
+    setText(sendText, name);
+    setText(keyHint, !isReady ? "" : beforeEdit ? "Return to save" : waits ? "Return to queue" : "Return to send, Shift-Return for a new line");
+  }
+
   function onDraft(): void {
-    sendButton.disabled = sending || input.value.trim() === "";
-    setText(note, "");
+    updateSend();
+    setNote(saving > 0 ? ADDING : "", "info");
+    fitInput();
+  }
+
+  /** The object stays: an image that is not saved yet goes to it. */
+  function setDraft(next: Draft): void {
+    Object.assign(beforeEdit ?? box, next);
+    if (!beforeEdit) drawBox();
+  }
+
+  function drawBox(): void {
+    input.value = box.text;
+    setQuote(box.quote);
+    setFiles(box.files);
+  }
+
+  function setQuote(quote: Quote | null): void {
+    box.quote = quote;
+    quoteEl.hidden = quote === null;
+    if (quote) fillQuote(quoteText, quote);
     fitInput();
   }
 
   function send(): void {
-    if (!sending && input.value.trim() !== "") callbacks.onSend(input.value);
+    if (!ready()) return;
+    if (beforeEdit) return callbacks.onEndEdit(joinDraft(content()));
+    atSend = content();
+    callbacks.onSend(joinDraft(atSend));
+  }
+
+  function setFiles(next: readonly string[]): void {
+    const files = Array.from(new Set(next));
+    box.files = files;
+    const old = Array.from(chips.children) as HTMLElement[];
+    for (const node of old) if (!files.includes(node.title)) node.remove();
+    // A tile that stays does not move, so it keeps the focus.
+    files.forEach((path, i) => {
+      const at = chips.children[i] as HTMLElement | undefined;
+      if (at?.title !== path) chips.insertBefore(old.find((node) => node.title === path) ?? chip(path), at ?? null);
+    });
+    chips.hidden = files.length === 0;
+    onDraft();
+  }
+
+  function chip(path: string): HTMLElement {
+    const node = el("div", "chat-chip");
+    node.title = path;
+    const thumb = thumbs.get(path);
+    const picture = el("span", "chat-chip__picture");
+    picture.append(thumb === undefined ? icon("file") : Object.assign(el("img", "chat-chip__thumb"), { src: thumb, alt: "", draggable: false }));
+    const label = el("div", "chat-chip__label");
+    const from = PASTED.test(path) ? "Pasted image" : (path.split(/[\\/]/).filter(Boolean).at(-2) ?? "");
+    label.append(fileButton("chat-chip__name", path, callbacks.onReveal), el("span", "chat-chip__from", from));
+    const remove = button("icon-btn", "", () => {
+      const index = box.files.indexOf(path);
+      setFiles(box.files.filter((file) => file !== path));
+      const next = chips.querySelectorAll<HTMLElement>(".icon-btn")[index];
+      if (next) next.focus();
+      else focus();
+    });
+    remove.setAttribute("aria-label", `Remove ${fileName(path)}`);
+    remove.append(icon("close"));
+    node.append(picture, label, remove);
+    return node;
+  }
+
+  function addFiles(paths: readonly string[]): boolean {
+    if (composer.hidden) return false;
+    // Claude cannot read such a path as a mention, so it goes in the text.
+    const plain = paths.filter((path) => !canMention(path));
+    if (plain.length > 0) {
+      const { selectionStart: from, selectionEnd: to, value } = input;
+      const space = from > 0 && !/\s/.test(value[from - 1]) ? " " : "";
+      input.setRangeText(`${space}${plain.join(" ")} `, from, to, "end");
+    }
+    setFiles([...box.files, ...paths.filter(canMention)]);
+    chips.scrollTop = chips.scrollHeight;
+    focus();
+    return true;
+  }
+
+  async function addImages(images: readonly Blob[]): Promise<void> {
+    if (saving === 0) pasteError = "";
+    saving++;
+    onDraft();
+    const target = box; // an edit of a queued message can start or end during the save
+    let other = ""; // for example the reason of a failed send
+    let otherKind: "info" | undefined;
+    for (const image of images) {
+      try {
+        const path = await callbacks.savePastedImage(image);
+        const thumb = await thumbnail(image).catch(() => null); // the chip then has an icon
+        if (thumb !== null) thumbs.set(path, thumb);
+        if (noteText.textContent !== ADDING) {
+          other = noteText.textContent ?? "";
+          otherKind = note.classList.contains("is-error") ? undefined : "info";
+        }
+        target.files = [...target.files, path];
+        if (target !== box) continue;
+        setFiles(target.files);
+        chips.scrollTop = chips.scrollHeight;
+      } catch (error) {
+        const code = String((error as { code?: unknown } | null)?.code);
+        pasteError = PASTE_ERRORS.get(code) ?? "Can't add this image. Try again.";
+      }
+    }
+    saving--;
+    onDraft();
+    if (saving === 0) setNote(pasteError || other, pasteError ? undefined : otherKind);
   }
 
   input.addEventListener("input", onDraft);
+  input.addEventListener("paste", (event) => {
+    const data = event.clipboardData;
+    const images = Array.from(data?.files ?? []).filter((file) => file.type.startsWith("image/"));
+    const text = data?.getData("text/plain") ?? "";
+    // Finder can add the names of the copied files as text.
+    const onlyNames = text.split(/[\r\n]+/).every((line) => line === "" || images.some((file) => file.name === fileName(line)));
+    if (images.length === 0 || !onlyNames) return; // a normal paste
+    event.preventDefault();
+    void addImages(images);
+  });
   input.addEventListener("keydown", (event) => {
+    if (event.key === "Backspace" && input.value === "" && box.files.length > 0 && !event.repeat && !event.isComposing) {
+      event.preventDefault();
+      return setFiles(box.files.slice(0, -1));
+    }
     // 229: WebKit sends the Enter that ends an IME composition after `compositionend`.
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     if (!event.repeat) send();
+  });
+
+  composer.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !beforeEdit || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    callbacks.onEndEdit(null);
   });
 
   // --- Queue ---
@@ -790,32 +1194,65 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   /** The place of the message that the user removes now. */
   let removedAt: number | null = null;
 
-  function setQueue({ messages, sendingId, error, status: agent }: QueueState): void {
-    const sig = JSON.stringify([messages, sendingId, error, agent]);
+  function setQueue(next: QueueState): void {
+    const { messages, sendingId, error, status: agent, ready: isBetweenTurns, editingId, stopping } = next;
+    const sig = JSON.stringify(next);
     if (sig === queueSig) return;
     queueSig = sig;
+    const inTurn = agent === "working" && !isBetweenTurns;
+    waits = inTurn || agent === "blocked" || messages.length > 0;
+    updateSend();
+    let hint = agent === "blocked" ? "Messages wait until you answer" : "";
+    if (agent === "working") hint = inTurn ? "Claude is working" : "Claude waits for a background agent";
+    setText(stateHint, hint);
+    stopButton.hidden = !inTurn && !stopping;
+    stopButton.disabled = stopping;
+    stopButton.title = stopping ? "Stopping" : `Stop (${STOP_DISPLAY})`;
+    stopButton.setAttribute("aria-label", stopping ? "Stopping" : "Stop");
+    setText(stopText, stopping ? "Stopping" : "");
     const active = document.activeElement;
     const hadFocus = queueEl.contains(active);
     const focusedKey = hadFocus ? (active as HTMLElement).dataset.key : undefined;
     const { scrollTop } = queueEl;
-    const canSend = agent !== null && agent !== "blocked";
-    const state = error !== null || agent === null ? "Stopped" : canSend ? "Sends one by one" : "Waits for your answer";
+    const canSend = agent !== null && agent !== "blocked" && editingId === null;
+    const isStopped = editingId === null && (error !== null || agent === null);
+    let state = canSend ? "Sends when Claude finishes" : "Waits for your answer";
+    if (editingId !== null) state = "Waits for your edit";
+    if (isStopped) state = "Stopped";
     const title = el("div", "chat__queue-title");
-    title.append(el("span", "", `Queue: ${messages.length}`), el("span", "", state));
+    title.append(el("span", "", `${messages.length} queued`), el("span", isStopped ? "chat__queue-state is-stopped" : "chat__queue-state", state));
+    if (isStopped && canSend && messages.length > 0) {
+      const go = button("chat-link", "Continue", () => callbacks.onSendNow(messages[0].id));
+      go.disabled = sendingId !== null || stopping;
+      go.dataset.key = "continue";
+      title.append(go);
+    }
     const removers: (HTMLButtonElement | null)[] = [];
     const rows = messages.map(({ id, text, failed }, i) => {
       const row = el("div", failed === null ? "chat__queue-row" : "chat__queue-row is-failed");
-      const label = el("span", "chat__queue-text", text);
+      const short = shortMentions(text);
+      const label = el("span", "chat__queue-text", short);
       label.title = text;
+      if (splitQuote(text).quote) row.append(icon("reply"));
       row.append(label);
       if (id === sendingId) {
         row.append(el("span", "chat__queue-sending", "Sending"));
         removers.push(null);
         return row;
       }
+      if (id === editingId) row.append(el("span", "chat__queue-sending", "Editing"));
+      // One edit at a time, or the text of the first one would be lost.
+      else if (editingId === null && agent !== null) {
+        const edit = button("icon-btn", "", () => callbacks.onEdit(id));
+        edit.dataset.key = `${id}:edit`;
+        edit.title = "Edit";
+        edit.setAttribute("aria-label", `Edit: ${short.slice(0, 40)}`);
+        edit.append(icon("edit"));
+        row.append(edit);
+      }
       if (canSend) {
         const now = button("chat-link", "Send now", () => callbacks.onSendNow(id));
-        now.disabled = sendingId !== null;
+        now.disabled = sendingId !== null || stopping;
         now.dataset.key = `${id}:send`;
         row.append(now);
       }
@@ -826,7 +1263,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       });
       remove.dataset.key = `${id}:remove`;
       remove.title = "Remove from queue";
-      remove.setAttribute("aria-label", `Remove from queue: ${text.slice(0, 40)}`);
+      remove.setAttribute("aria-label", `Remove from queue: ${short.slice(0, 40)}`);
       remove.append(icon("close"));
       removers.push(remove);
       row.append(remove);
@@ -885,6 +1322,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     footer.hidden = next === "normal";
     const inFooter = footer.contains(withFocus);
     composer.hidden = !boxShows;
+    foot.hidden = !boxShows;
+    if (!boxShows) modelLabel.close();
     if (boxShows) fitInput();
     // A hidden element loses the focus, and the keys must stay in Chat.
     else if (composer.contains(withFocus)) boxHadFocus = true;
@@ -968,38 +1407,62 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     setFooter,
     setFacts,
     setQueue,
+    setModel: modelLabel.set,
     setStatus,
     setItems,
     focus,
-    draft: () => input.value,
-    setDraft(text) {
-      input.value = text;
-      onDraft();
-    },
-    insert(text) {
-      if (composer.hidden) return false;
-      const { selectionStart: from, selectionEnd: to, value } = input;
-      const space = from > 0 && !/\s/.test(value[from - 1]) ? " " : "";
-      input.setRangeText(`${space}${text} `, from, to, "end");
-      onDraft();
+    draft: () => joinDraft(beforeEdit ?? content()),
+    setDraft: (text) => setDraft(splitDraft(text)),
+    addFiles,
+    startEdit(text) {
+      if (beforeEdit) return;
+      box.text = input.value;
+      beforeEdit = box;
+      box = splitDraft(text);
+      editBar.hidden = false;
+      drawBox();
       focus();
-      return true;
+      input.setSelectionRange(input.value.length, input.value.length);
+    },
+    endEdit() {
+      if (!beforeEdit) return;
+      box = beforeEdit;
+      beforeEdit = null;
+      editBar.hidden = true;
+      drawBox();
+      focus();
+    },
+    setLocked(next) {
+      locked = next;
+      input.readOnly = next;
+      updateSend();
     },
     setSending(next) {
       sending = next;
-      setText(sendButton, next ? "Sending" : "Send");
       onDraft();
     },
     sent(text) {
-      input.value = withoutSent(input.value, text);
-      onDraft();
+      if (atSend && joinDraft(atSend) === text) {
+        // Not `setDraft`: it would make a chip of a path that the user types now.
+        const old = atSend;
+        const now = beforeEdit ?? content();
+        setDraft({
+          quote: now.quote === old.quote ? null : now.quote, // the user can reply to another message during the send
+          text: now.text.startsWith(old.text) ? now.text.slice(old.text.length) : now.text,
+          files: now.files.filter((file) => !old.files.includes(file)),
+        });
+      } else setDraft(splitDraft(withoutSent(joinDraft(beforeEdit ?? content()), text))); // the Chat closed and opened during the send
       goToEnd();
     },
-    setNote: (text) => setText(note, text),
+    setNote,
+    setDrop(count) {
+      dropEl.hidden = count === 0;
+      setText(dropEl, `Drop to add ${count} ${count === 1 ? "file" : "files"}`);
+    },
     place(box) {
       const shows = root.hidden && box !== null;
       root.hidden = box === null;
-      if (!box) return;
+      if (!box) return modelLabel.close(); // the menu is outside the view
       const { left, top, width, height } = box;
       Object.assign(root.style, { left, top, width, height });
       root.classList.toggle("is-single", box.single);
@@ -1009,6 +1472,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     dispose() {
       disposed = true;
       closePreview();
+      modelLabel.close();
       for (const tile of Array.from(tiles.values())) dropTile(tile);
       viewObserver.disconnect();
       sizeObserver.disconnect();

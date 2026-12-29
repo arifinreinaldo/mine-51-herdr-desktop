@@ -196,3 +196,54 @@ export function textRoles(items: readonly ChatItem[], live: boolean): Map<string
   }
   return roles;
 }
+
+// --- Heads and day lines ---
+
+/** `head`: the first item of Claude after a message of the user. `day`: the first item of a day in memory. */
+export interface RowMark {
+  key: string;
+  kind: "day" | "head";
+  label: string;
+  title: string;
+}
+
+/** The local time and the full date of a timestamp. Both are empty when it is not a date. */
+export function timeOf(stamp: string): { time: string; title: string } {
+  const date = new Date(stamp);
+  if (Number.isNaN(date.getTime())) return { time: "", title: "" };
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return {
+    time: `${two(date.getHours())}:${two(date.getMinutes())}`,
+    title: date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }),
+  };
+}
+
+function dayLabel(date: Date, now: Date): string {
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (date.toDateString() === now.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return date.toLocaleDateString(undefined, { dateStyle: "full" });
+}
+
+/** The marks above each item, by the key of the item. An older page can change them, so they are not a part of the item. */
+export function rowMarks(items: readonly ChatItem[], now: Date): Map<string, RowMark[]> {
+  const rows = new Map<string, RowMark[]>();
+  let day = "";
+  let afterUser = false;
+  for (const { key, kind, time: stamp } of items) {
+    const marks: RowMark[] = [];
+    const { time, title } = timeOf(stamp);
+    const date = new Date(stamp);
+    if (time !== "" && date.toDateString() !== day) {
+      day = date.toDateString();
+      marks.push({ key: `${key}|day`, kind: "day", label: dayLabel(date, now), title });
+    }
+    if (kind === "user") afterUser = true;
+    else if (afterUser && kind !== "note" && kind !== "unknown") {
+      afterUser = false;
+      marks.push({ key: `${key}|head`, kind: "head", label: time, title });
+    }
+    if (marks.length > 0) rows.set(key, marks);
+  }
+  return rows;
+}

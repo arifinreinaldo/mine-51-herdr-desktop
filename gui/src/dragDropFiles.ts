@@ -5,11 +5,11 @@
 // server adds bracketed paste like every other paste path. Cowbell installs
 // no APK: a dropped APK is pasted like any file. scrcpy installs an APK that is
 // dropped on its own window (`mirror_tools::follow_scrcpy_log` shows that).
-// A pane that shows Chat takes the files in its message box.
+// A pane that shows Chat takes the files in its message box, and the box shows it during the drag.
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, invokeSafe, showInfoNotice } from "./appApi";
-import { addFilesToChat } from "./appChat";
+import { addFilesToChat, showChatDrop } from "./appChat";
 import { canvas } from "./appDom";
 import { appState } from "./appState";
 import { pixelToCell } from "./mouse/geometry";
@@ -52,7 +52,17 @@ async function onDrop(paths: string[], position: { x: number; y: number }): Prom
 }
 
 export function wireDragDropFiles(): void {
-  void getCurrentWebview().onDragDropEvent((event) => {
-    if (event.payload.type === "drop") void onDrop(event.payload.paths, event.payload.position);
+  /** The number of files in the current drag. Only `enter` and `drop` have the paths. */
+  let files = 0;
+  void getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === "enter") files = payload.paths.length;
+    if (payload.type === "enter" || payload.type === "over") {
+      const dpr = window.devicePixelRatio || 1;
+      return showChatDrop(files, document.elementFromPoint(payload.position.x / dpr, payload.position.y / dpr));
+    }
+    showChatDrop(0, null);
+    if (payload.type === "drop") void onDrop(payload.paths, payload.position);
   });
+  // The system ends a drag on Escape with `leave`. This helps when no `leave` comes.
+  window.addEventListener("keydown", (event) => event.key === "Escape" && showChatDrop(0, null), true);
 }

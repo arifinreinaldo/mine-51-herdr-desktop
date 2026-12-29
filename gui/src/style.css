@@ -75,11 +75,6 @@ button {
 /* On a selected/active surface the accent ring sinks into its fill (2.65:1 in
    Dark Modern, 1.0:1 in the herdr theme). A 2px ring in the surface's own
    foreground colour stays visible in every theme. */
-.ws.is-selected:focus-visible {
-  outline: 2px solid var(--list-activeSelectionForeground, #ffffff);
-  outline-offset: -2px;
-}
-
 .tab.active:focus-visible {
   outline: 2px solid var(--tab-activeForeground, #ffffff);
   outline-offset: -2px;
@@ -94,7 +89,6 @@ button {
 /* Spec §9.2: ":focus-visible gives a 1px focusBorder ring on tabs, sidebar
    rows, menu items, and status bar items." */
 .tab:focus-visible,
-.ws:focus-visible,
 .menu-title:focus-visible,
 .menu-item:focus-visible,
 .status-item:focus-visible,
@@ -332,15 +326,26 @@ button {
   padding: 0;
 }
 
+/* A scrollbar that takes space makes the square narrower than the icon. */
+.sidebar-strip #sidebar-list {
+  scrollbar-width: none;
+}
+
+.sidebar-strip #sidebar-list::-webkit-scrollbar {
+  display: none;
+}
+
+/* The same fill as in the full sidebar, as a square around the icon. */
 .sidebar-strip .ws {
   grid-template-columns: 1fr;
   justify-items: center;
+  /* 44px in the 55px that the border leaves. */
+  margin-inline: 6px 5px;
   padding-inline: 0;
 }
 
 .sidebar-strip .ws .ws-icon {
   grid-column: 1;
-  grid-row: 1;
 }
 
 /* Not `display: none`: a screen reader reads the name. */
@@ -454,6 +459,9 @@ button {
 /* As high as the tab strip beside it. */
 #sidebar > .sidebar-header {
   height: 35px;
+  padding-left: 16px;
+  font-size: 13px;
+  letter-spacing: normal;
 }
 
 #sidebar-toggle-btn svg {
@@ -478,43 +486,74 @@ button {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+  /* Room for the drop caret above the first row. */
+  padding-top: 2px;
+}
+
+/* Quiet rounded rows. The colour mixes are those of the chat (`--chat-dim`, `--chat-blocked`). */
+#sidebar {
+  --ws-dim: color-mix(in srgb, var(--descriptionForeground) 60%, var(--foreground));
+  --ws-blocked: color-mix(in srgb, var(--herdr-status-blocked) 50%, var(--foreground));
+  --ws-done: color-mix(in srgb, var(--herdr-status-done) 50%, var(--foreground));
 }
 
 .ws {
+  --ws-fill: var(--sideBar-background);
   position: relative;
   min-height: 44px;
-  padding: 4px 12px 4px 4px;
+  margin: 0 8px 2px;
+  padding: 4px 8px 4px 4px;
   display: grid;
-  grid-template-columns: 16px 32px 1fr;
+  grid-template-columns: 16px 32px minmax(0, 1fr);
+  grid-template-rows: 18px 18px;
   column-gap: 8px;
   align-content: center;
   cursor: pointer;
 }
 
+/* The fill is 44px high, so it does not go around an open file tree. The parts of the row are
+   positioned, so they paint over it. No `isolation`: it can trap the rename box of the strip. */
+.ws::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
+  border-radius: 8px;
+  background: var(--ws-fill);
+  transition: background-color 100ms, box-shadow 100ms;
+}
+
+.ws > * {
+  position: relative;
+}
+
 .ws:hover,
 .ws.is-hover {
-  background: var(--list-hoverBackground);
+  --ws-fill: color-mix(in srgb, var(--foreground) 5%, var(--sideBar-background));
 }
 
 .ws.is-selected {
-  background: var(--list-activeSelectionBackground);
-  color: var(--list-activeSelectionForeground);
+  --ws-fill: color-mix(in srgb, var(--foreground) 12%, var(--sideBar-background));
 }
 
-.ws.is-blocked::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 2px;
-  background: var(--herdr-status-blocked);
+.ws.is-selected::before {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 18%, var(--sideBar-background));
+}
+
+.ws:focus-visible {
+  outline: none;
+}
+
+.ws:focus-visible::before {
+  outline: 2px solid var(--foreground);
+  outline-offset: -2px;
 }
 
 /* The workspace color and its code. The status is a mark on the corner. */
 .ws .ws-icon {
   grid-column: 2;
   grid-row: 1 / span 2;
+  align-self: center;
   position: relative;
   display: grid;
   place-items: center;
@@ -531,7 +570,10 @@ button {
   position: absolute;
   top: -2px;
   right: -2px;
-  box-shadow: 0 0 0 2px var(--sideBar-background);
+  width: 10px;
+  height: 10px;
+  box-shadow: 0 0 0 2px var(--ws-fill);
+  transition: background-color 100ms, box-shadow 100ms;
 }
 
 .ws .ws-icon .status-dot-slot {
@@ -539,13 +581,21 @@ button {
 }
 
 .ws .ws-icon .status-dot--done {
-  background: var(--sideBar-background);
+  background: var(--ws-fill);
+}
+
+.ws .ws-icon .status-dot--done::after {
+  left: 2px;
+  top: 2.5px;
+  width: 6px;
+  height: 3.5px;
 }
 
 .ws .ws-name-row {
   grid-column: 3;
   display: flex;
   align-items: center;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -553,51 +603,62 @@ button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 400;
 }
 
 .ws .ws-claude {
   width: 11px;
   height: 11px;
-  margin-left: 5px;
+  margin-left: auto;
   flex-shrink: 0;
-  stroke: #d97757;
+  stroke: var(--descriptionForeground);
   stroke-width: 2;
   stroke-linecap: round;
 }
 
-.ws.is-selected .ws-name {
+.ws:is(.is-selected, .is-blocked) .ws-name {
   font-weight: 600;
 }
 
 .ws .ws-meta {
   grid-column: 3;
+  min-width: 0;
   font-size: 12px;
-  color: var(--descriptionForeground);
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--ws-dim);
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-.ws.is-selected .ws-meta {
-  color: var(--list-activeSelectionForeground);
+/* The branch ends in an ellipsis. The icon and the counts keep their width. */
+.ws .ws-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* UX pass 1 spec §3 "Sidebar line 2 for attention states only". */
 .ws .ws-meta--blocked {
-  color: var(--herdr-status-blocked);
+  color: var(--ws-blocked);
+  font-weight: 500;
 }
 
 .ws .ws-meta--done {
-  color: var(--herdr-status-done);
+  color: var(--ws-done);
+  font-weight: 500;
 }
 
 .ws .ws-meta .codicon {
+  flex-shrink: 0;
   font-size: 12px;
   color: inherit;
 }
 
 .ws .ws-ahead-behind {
+  flex-shrink: 0;
   margin-left: 4px;
   font-variant-numeric: tabular-nums;
 }
@@ -620,37 +681,61 @@ button {
 .ws .ws-files {
   grid-column: 1 / -1;
   cursor: default;
-  /* Bleeds over the row padding so the row's hover and selection colors stop at the workspace line. */
-  margin: 2px -12px -4px -4px;
+  /* Starts under the 44px fill, and bleeds to the edges of the sidebar. */
+  margin: 4px -16px -4px -12px;
   padding-left: 24px;
   background: var(--sideBar-background);
   color: var(--foreground);
 }
 
 .ws .ws-close {
-  display: none;
+  display: grid;
+  visibility: hidden;
+  opacity: 0;
   position: absolute;
   right: 8px;
-  top: 12px;
-  width: 20px;
-  height: 20px;
+  top: 10px;
+  width: 24px;
+  height: 24px;
   place-items: center;
-  border-radius: 4px;
+  border-radius: 7px;
   background: transparent;
   color: var(--descriptionForeground);
-  opacity: 0.7;
   font-size: 14px;
+  transition: opacity 100ms, visibility 100ms;
 }
 
 .ws:hover .ws-close,
 .ws:focus-within .ws-close {
-  display: grid;
+  visibility: visible;
+  opacity: 0.7;
+}
+
+/* The close button does not cover the text. */
+.ws:is(:hover, :focus-within) :is(.ws-name-row, .ws-meta) {
+  padding-right: 28px;
+}
+
+/* Not `display: none`: a screen reader keeps the label. */
+.ws:is(:hover, :focus-within) .ws-claude {
+  position: absolute;
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .ws .ws-close:hover {
   opacity: 1;
   color: #ffffff;
   background: var(--herdr-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws::before,
+  .ws .ws-close,
+  .ws .ws-icon .status-dot {
+    transition: none;
+  }
 }
 
 .sidebar-footer {
@@ -1674,9 +1759,10 @@ body.has-workspace-colors #tab-strip {
   opacity: 0.5;
 }
 
+/* It sits in the 2px gap between two rows, and does not move them. */
 .ws-drop-caret {
   height: 2px;
-  margin: -1px 0;
+  margin: -2px 8px 0;
   background: var(--tab-dragAndDropBorder);
   flex-shrink: 0;
   pointer-events: none;
@@ -3863,9 +3949,9 @@ body.db-inspector ::selection {
 /* File tree (file viewer spec §6).                                        */
 /* ---------------------------------------------------------------------- */
 
-/* Review W5: two `.ws` rows (44px, style.css:357). With Files and Source Control both open, the workspace list never collapses to 0. */
+/* Review W5: two `.ws` rows (44px and a 2px gap each, and the 2px top padding). With Files and Source Control both open, the workspace list never collapses to 0. */
 #sidebar-list {
-  min-height: 88px;
+  min-height: 94px;
 }
 
 .ft-row {
@@ -4386,7 +4472,20 @@ div.kanban-card--movable:focus-visible {
 /* ---------------------------------------------------------------------- */
 
 .chat-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
-.chat { position: absolute; display: flex; flex-direction: column; background: var(--terminal-background); color: var(--foreground); pointer-events: auto; overflow: hidden; container: chat / inline-size; }
+.chat { position: absolute; display: flex; flex-direction: column; background: var(--terminal-background); color: var(--foreground); pointer-events: auto; overflow: hidden; container: chat / size; }
+
+/* Mixes of theme colours: they show on each other in dark and light themes, and text keeps a contrast of 4.5:1.
+   The errors and the links of a theme are often too dark for a raised part. */
+.chat {
+  --chat-raised: color-mix(in srgb, var(--foreground) 5%, var(--terminal-background));
+  --chat-tray: color-mix(in srgb, var(--foreground) 3%, var(--terminal-background));
+  --chat-line: color-mix(in srgb, var(--foreground) 16%, var(--terminal-background));
+  --chat-fill: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --chat-dim: color-mix(in srgb, var(--descriptionForeground) 60%, var(--foreground));
+  --chat-link: color-mix(in srgb, var(--focusBorder) 50%, var(--foreground));
+  --chat-error: color-mix(in srgb, var(--errorForeground) 50%, var(--foreground));
+  --chat-blocked: color-mix(in srgb, var(--herdr-status-blocked) 50%, var(--foreground));
+}
 .chat[hidden], .kanban-btn[hidden] { display: none; }
 .chat:focus { outline: none; }
 
@@ -4506,7 +4605,11 @@ div.kanban-card--movable:focus-visible {
 .chat__column > .is-answer + .is-answer { margin-top: 18px; }
 .chat__column > .is-remark + :is(.chat-tool, .chat-diff, .chat-failed) { margin-top: 4px; }
 .chat__column > :is(.chat-tool, .chat-diff, .chat-failed) + :is(.chat-tool, .chat-diff, .chat-failed) { margin-top: 2px; }
-.chat__column > * + .chat-user { margin-top: 32px; }
+.chat__column > * + .chat-user { margin-top: 30px; }
+.chat__column > * + .chat-head { margin-top: 26px; }
+.chat__column > .chat-head + * { margin-top: 6px; }
+.chat__column > * + .chat-day { margin-top: 32px; }
+.chat__column > .chat-day + * { margin-top: 20px; }
 .chat__column > .chat__older[hidden] + * { margin-top: 0; }
 
 .chat-text.is-remark { color: var(--descriptionForeground); font-size: calc(13px * var(--chat-zoom, 1)); }
@@ -4566,28 +4669,94 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat__composer {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   flex-shrink: 0;
-  width: calc(100% - 32px);
   max-height: 60%; /* the messages stay in view in a low pane */
-  margin: 0 auto 16px;
-  padding: 10px 10px 8px 14px;
-  border: 1px solid var(--sideBar-border);
-  border-radius: 8px;
+  padding: 12px;
+  border: 1px solid var(--chat-line);
+  border-radius: 14px;
+  background: var(--chat-raised);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
   font-size: calc(13px * var(--chat-zoom, 1));
+  transition: border-color 100ms ease, box-shadow 100ms ease;
 }
 
-.chat__composer:focus-within {
+.chat__composer:focus-within,
+.chat__drop {
   border-color: var(--focusBorder);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focusBorder) 38%, transparent);
+}
+
+/* The width of the messages: all, or the part beside an enlarged image. */
+.chat__composer,
+.chat__foot,
+.chat__footer {
+  width: calc(var(--chat-width, 100%) - 32px);
+  margin: 0 16px;
+}
+
+/* A tray sits on the top edge of the message box. */
+.chat__queue,
+.chat__footer.is-blocked {
+  width: calc(var(--chat-width, 100%) - 56px);
+  margin: 0 28px;
+  border: 1px solid var(--chat-line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: var(--chat-tray);
+}
+
+.chat__queue:not([hidden]) + .chat__footer.is-blocked {
+  border-radius: 0;
+}
+
+/* Over the whole box, so the box keeps its size. */
+.chat__drop {
+  position: absolute;
+  inset: -1px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--focusBorder);
+  border-radius: inherit;
+  background: var(--chat-raised);
+  color: var(--chat-link);
+  font-size: calc(14px * var(--chat-zoom, 1));
+  font-weight: 500;
+}
+
+/* The height stays without text, so the box does not jump. Only a very low pane takes a part of it. */
+.chat__foot {
+  display: flex;
+  flex-shrink: 0.05;
+  justify-content: space-between;
+  gap: 12px;
+  height: calc(18px * var(--chat-zoom, 1) + 12px);
+  padding: 5px 14px 0;
+  overflow: hidden;
+  color: var(--chat-dim);
+  font-size: calc(12px * var(--chat-zoom, 1));
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.chat__composer:not(:has(textarea:focus)) + .chat__foot > .chat__keys {
+  display: none;
 }
 
 .chat__facts[hidden],
 .chat__queue[hidden],
 .chat-fact[hidden],
 .chat__footer[hidden],
-.chat__composer[hidden] {
+.chat__composer[hidden],
+.chat__foot[hidden],
+.chat__edit[hidden],
+.chat__stop[hidden],
+.chat-quote[hidden],
+.chat__drop[hidden] {
   display: none;
 }
 
@@ -4595,37 +4764,433 @@ div.kanban-card--movable:focus-visible {
   flex: 0 1 auto;
   min-height: 1.5em;
   max-height: 180px;
-  padding: 0;
+  padding: 0 4px;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--foreground);
   font: inherit;
+  font-size: calc(14px * var(--chat-zoom, 1));
   line-height: 1.5;
   resize: none;
+}
+
+.chat__composer textarea::placeholder {
+  color: var(--chat-dim);
+  opacity: 1;
+}
+
+.chat__edit {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px;
+  color: var(--chat-dim);
+  font-size: calc(12px * var(--chat-zoom, 1));
+}
+
+/* The message that a reply points at: in the box, and as a button in a sent message. */
+.chat-quote {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-quote__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--chat-dim);
+  border-radius: 3px 8px 8px 3px;
+  background: var(--chat-fill);
+  color: var(--chat-dim);
+  font-size: calc(12px * var(--chat-zoom, 1));
+  line-height: 1.5;
+  text-align: left;
+}
+
+.chat-user > .chat-quote__text {
+  flex: none;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.chat-user > .chat-quote__text:hover {
+  background: var(--chat-line);
+}
+
+.chat-quote__title {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.chat-quote__line {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Three rows of file tiles, then they scroll. The padding holds the X on the corner. */
+.chat-chips {
+  --chip: calc(44px * var(--chat-zoom, 1));
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-height: calc(var(--chip) + 10px);
+  max-height: calc(3 * var(--chip) + 34px);
+  margin: -6px -10px 0 0;
+  padding: 10px 10px 0 0;
+  overflow-y: auto;
+}
+
+.chat-chips[hidden] {
+  display: none;
+}
+
+.chat-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: var(--chip);
+  max-width: min(100%, 240px);
+  padding: 5px 14px 5px 6px;
+  border-radius: 10px;
+  background: var(--chat-fill);
+}
+
+.chat-chip__picture {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: calc(34px * var(--chat-zoom, 1));
+  height: calc(34px * var(--chat-zoom, 1));
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--chat-fill);
+}
+
+.chat-chip__thumb {
+  width: 100%;
+  height: 100%;
+}
+
+.chat-chip__label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.chat-chip__name {
+  font-weight: 500;
+}
+
+.chat-chip__name:hover {
+  text-decoration: underline;
+}
+
+.chat-chip__from {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--chat-dim);
+  font-size: calc(11px * var(--chat-zoom, 1));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-chip .icon-btn {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--chat-line);
+  border-radius: 50%;
+  background: var(--chat-raised);
+  opacity: 1;
+}
+
+.chat-chip .icon-btn .codicon {
+  font-size: 12px;
+}
+
+/* The hit area: 26 px. */
+.chat-chip .icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.chat-chip .icon-btn:hover {
+  background: var(--chat-line);
+}
+
+/* A file name on one line. A long name is cut before its extension. */
+.chat-file {
+  display: inline-flex;
+  min-width: 0;
+  max-width: min(100%, 320px);
+  padding: 0;
+  white-space: pre;
+}
+
+.chat-file > span {
+  flex-shrink: 0;
+}
+
+.chat-file > .chat-file__stem {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-shrink: 0;
+  gap: 4px;
 }
 
-.chat__note {
-  flex: 1;
-  min-width: 0;
-  color: var(--descriptionForeground);
+.chat__actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 14px;
+}
+
+.chat__stop {
+  gap: 5px;
+  margin-right: 4px;
+  background: var(--chat-fill);
   font-size: calc(12px * var(--chat-zoom, 1));
 }
 
-.chat__actions .btn {
-  flex-shrink: 0;
+.chat__stop:disabled {
+  padding: 0 12px 0 9px;
+  color: var(--chat-dim);
 }
 
-.chat__actions .btn:disabled {
-  opacity: 0.5;
+.chat__actions .chat__model {
+  gap: 6px;
+  min-width: 0;
+  padding: 0 9px;
+  color: var(--chat-dim);
+  font-size: calc(12px * var(--chat-zoom, 1));
+  white-space: nowrap;
+}
+
+.chat__model[hidden] {
+  display: none !important;
+}
+
+.chat__model[aria-expanded="true"] {
+  background: var(--chat-line);
+}
+
+.chat__model:focus-visible {
+  outline: 2px solid var(--focusBorder);
+  outline-offset: 1px;
+}
+
+.chat__model-name {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.chat__model .codicon {
+  color: inherit;
+  font-size: 12px;
+}
+
+.chat__model-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+
+.chat__model-bars i {
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.chat__model-bars i.is-on {
+  background: var(--chat-link);
+}
+
+.chat__model-bars i:nth-child(2) { height: 5px; }
+.chat__model-bars i:nth-child(3) { height: 7px; }
+.chat__model-bars i:nth-child(4) { height: 9px; }
+.chat__model-bars i:nth-child(5) { height: 11px; }
+
+.chat-models {
+  position: fixed;
+  box-sizing: border-box;
+  width: min(290px, calc(100vw - 16px));
+  padding: 6px;
+  border-radius: 10px;
+  overflow-y: auto;
+}
+
+.chat-models button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.chat-models button:focus-visible {
+  outline: 2px solid var(--focusBorder);
+  outline-offset: -2px;
+}
+
+.chat-models__title {
+  margin: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.chat-models .chat-models__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 5px 10px 5px 30px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.chat-models__item .codicon-check {
+  width: 20px;
+  margin-left: -20px;
+  font-size: 13px;
+}
+
+.chat-models .chat-models__more {
+  justify-content: space-between;
+}
+
+.chat-models__more[aria-expanded="true"] .codicon {
+  transform: rotate(90deg);
+}
+
+.chat-models button:not(:disabled):hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.chat-models button[aria-checked="true"],
+.chat-models button[aria-checked="true"]:not(:disabled):hover {
+  background: var(--button-background);
+  color: var(--button-foreground);
+}
+
+.chat-models button:disabled {
+  opacity: 0.55;
+}
+
+.chat-models__line {
+  margin: 6px 4px;
+  border-top: 1px solid var(--menu-border);
+}
+
+.chat-models__efforts {
+  display: flex;
+  margin: 0 6px 6px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.chat-models .chat-models__effort {
+  flex: 1;
+  padding: 4px 0;
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.chat-models__note {
+  margin: 4px 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  opacity: 0.8;
+}
+
+.chat__add {
+  margin-right: 4px;
+  background: var(--chat-fill);
+}
+
+.chat__actions button:not(.chat__send):hover {
+  background: var(--chat-line);
+}
+
+.chat__note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  color: var(--chat-dim);
+  font-size: calc(12px * var(--chat-zoom, 1));
+}
+
+.chat__note.is-error {
+  color: var(--chat-error);
+}
+
+.chat__note .codicon {
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.chat__note:not(.is-error) .codicon,
+.chat__send:not(.is-wide) span {
+  display: none;
+}
+
+.chat__actions .chat__send {
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  font-size: calc(12px * var(--chat-zoom, 1));
+  font-weight: 600;
+}
+
+.chat__actions .chat__send.is-wide {
+  padding: 0 12px 0 9px;
+}
+
+.chat__send .codicon {
+  color: inherit;
+}
+
+.chat__send:disabled {
+  background: var(--chat-fill);
+  color: var(--chat-dim);
   cursor: default;
   filter: none;
+}
+
+.chat__send:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
 }
 
 .chat__footer {
@@ -4633,11 +5198,11 @@ div.kanban-card--movable:focus-visible {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-  width: calc(100% - 32px);
-  margin: 0 auto 16px;
+  margin-bottom: 16px;
   padding: 10px 10px 10px 14px;
-  border: 1px solid var(--sideBar-border);
-  border-radius: 8px;
+  border: 1px solid var(--chat-line);
+  border-radius: 14px;
+  background: var(--chat-raised);
   font-size: calc(13px * var(--chat-zoom, 1));
 }
 
@@ -4646,8 +5211,34 @@ div.kanban-card--movable:focus-visible {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
+  /* A low pane takes from the queue, then from this, then from the line under the box, and at last from the box. */
+  flex-shrink: 1000;
+  min-height: calc(74px + 90px * var(--chat-zoom, 1)); /* two lines of the command */
   max-height: 40%;
-  padding: 12px 14px;
+  padding: 10px 10px 12px 12px;
+}
+
+.chat__footer.is-request:not([hidden]) ~ .chat__foot {
+  flex-shrink: 100;
+  min-height: 0;
+}
+
+.chat__footer.is-request:not([hidden]) ~ .chat__composer {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scroll-padding-bottom: 40px;
+}
+
+.chat__footer.is-request:not([hidden]) ~ .chat__composer textarea {
+  max-height: 3em;
+}
+
+/* The buttons stay in view when the box scrolls. */
+.chat__footer.is-request:not([hidden]) ~ .chat__composer .chat__actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--chat-raised);
 }
 
 .chat-request__bar {
@@ -4659,12 +5250,12 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat-request__more {
-  color: var(--herdr-status-blocked);
+  color: var(--chat-blocked);
 }
 
 .chat__footer-title {
   flex-shrink: 0;
-  color: var(--herdr-status-blocked);
+  color: var(--chat-blocked);
 }
 
 .chat-request {
@@ -4692,7 +5283,7 @@ div.kanban-card--movable:focus-visible {
 
 .chat-request__label,
 .chat-request__text {
-  color: var(--descriptionForeground);
+  color: var(--chat-dim);
 }
 
 .chat-request__option {
@@ -4704,12 +5295,12 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat-request__warning {
-  color: var(--herdr-status-blocked);
+  color: var(--chat-blocked);
 }
 
 .chat-request__code {
-  padding: 8px 12px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
   background: var(--sideBar-background);
   font-family: "SF Mono", Menlo, "Cascadia Mono", "Cascadia Code", Consolas, monospace;
   font-size: calc(12.5px * var(--chat-zoom, 1));
@@ -4743,13 +5334,11 @@ div.kanban-card--movable:focus-visible {
 /* Messages that wait for Claude */
 
 .chat__queue {
-  flex-shrink: 0;
-  width: calc(100% - 32px);
+  flex-shrink: 100; /* before the request */
+  min-height: 0;
   max-height: 35%;
-  margin: 0 auto 8px;
+  padding: 4px 4px 5px;
   overflow-y: auto;
-  border: 1px solid var(--sideBar-border);
-  border-radius: 8px;
   font-size: calc(13px * var(--chat-zoom, 1));
 }
 
@@ -4757,32 +5346,52 @@ div.kanban-card--movable:focus-visible {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 12px;
-  color: var(--descriptionForeground);
+  padding: 3px 10px;
+  color: var(--chat-dim);
+  font-size: calc(12px * var(--chat-zoom, 1));
+}
+
+.chat__queue-state {
+  margin-left: auto;
+}
+
+.chat__queue-state.is-stopped {
+  color: var(--chat-error);
+}
+
+.chat__queue-row > .codicon {
+  flex-shrink: 0;
+  color: var(--chat-dim);
 }
 
 .chat__queue-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  padding: 5px 6px 5px 12px;
-  border-top: 1px solid var(--sideBar-border);
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+}
+
+.chat__queue-row:hover {
+  background: var(--chat-fill);
 }
 
 /* Only this row can start a stopped queue again. */
 .chat__queue-row.is-failed .chat__queue-text {
-  color: var(--errorForeground);
+  color: var(--chat-error);
 }
 
 .chat__queue-row .icon-btn {
   flex-shrink: 0;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
 }
 
 .chat__queue-row .chat-link {
   flex-shrink: 0;
+  font-size: calc(12px * var(--chat-zoom, 1));
 }
 
 .chat__queue-row .chat-link:disabled {
@@ -4801,13 +5410,12 @@ div.kanban-card--movable:focus-visible {
 .chat__queue-sending {
   flex-shrink: 0;
   padding-right: 6px;
-  color: var(--descriptionForeground);
+  color: var(--chat-dim);
 }
 
 .chat__queue-error {
-  padding: 6px 12px;
-  border-top: 1px solid var(--sideBar-border);
-  color: var(--errorForeground);
+  padding: 4px 10px;
+  color: var(--chat-error);
 }
 
 .chat__footer.is-blocked {
@@ -4825,17 +5433,128 @@ div.kanban-card--movable:focus-visible {
 
 .chat__footer .btn {
   flex-shrink: 0;
+  min-height: 28px;
+  padding: 3px 12px;
+  border-radius: 14px;
+  font-size: calc(12px * var(--chat-zoom, 1));
+  font-weight: 600;
 }
 
+/* Messages. The background goes past the text, so all text starts at the same place. */
 .chat-user {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 14px 10px 11px;
-  border-left: 3px solid var(--button-background, var(--focusBorder));
-  border-radius: 8px;
-  background: var(--list-hoverBackground);
+  gap: 6px;
   line-height: 1.55;
+}
+
+.chat__column > :is(.chat-user, .chat-text) {
+  position: relative;
+  isolation: isolate;
+}
+
+.chat__column > :is(.chat-user, .chat-text)::before {
+  content: "";
+  position: absolute;
+  inset: -5px -8px;
+  z-index: -1;
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.chat__column > .chat-user::before {
+  inset: -8px;
+  background: var(--chat-fill);
+}
+
+.chat__column > .chat-text:hover::before,
+.chat-head:hover + .chat-text::before {
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+
+.chat__column > .chat-user:hover::before {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+.chat__column > .is-found:is(.chat-user, .chat-text)::before {
+  box-shadow: inset 0 0 0 2px var(--focusBorder); /* a fill would cover the head */
+}
+
+/* The head of Claude is above its message, not in it. */
+.chat__column > .chat-head + .chat-text::before {
+  top: calc(-11px - 22px * var(--chat-zoom, 1));
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: calc(22px * var(--chat-zoom, 1));
+  font-size: calc(14px * var(--chat-zoom, 1));
+}
+
+.chat-head__square {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: calc(22px * var(--chat-zoom, 1));
+  height: calc(22px * var(--chat-zoom, 1));
+  border-radius: 6px;
+  background: var(--button-background, var(--focusBorder));
+  color: var(--button-foreground, #ffffff);
+  font-size: calc(11px * var(--chat-zoom, 1));
+  font-weight: 700;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.is-claude .chat-head__square {
+  background: color-mix(in srgb, var(--herdr-status-blocked) 60%, #000000);
+  color: #ffffff;
+}
+
+.chat-head__time {
+  color: var(--chat-dim);
+  font-size: calc(12px * var(--chat-zoom, 1));
+}
+
+.chat-divider.chat-day {
+  gap: 12px;
+  color: var(--chat-dim);
+  font-weight: 600;
+}
+
+.chat-tools {
+  position: absolute;
+  top: -13px;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--chat-line);
+  border-radius: 9px;
+  background: var(--chat-raised);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.chat-tools .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+:is(.chat-user, .chat-text):is(:hover, :focus-within) > .chat-tools,
+.chat-head:hover + .chat-text > .chat-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Without the message box, nothing can take the quote. */
+.chat:has(> .chat__composer[hidden]) .chat-reply {
+  display: none;
 }
 
 .chat-user__text {
@@ -4905,7 +5624,7 @@ div.kanban-card--movable:focus-visible {
 
 .chat-link {
   cursor: pointer;
-  color: var(--focusBorder);
+  color: var(--chat-link);
   text-align: left;
   user-select: text;
   -webkit-user-select: text;
@@ -5281,14 +6000,16 @@ div.kanban-card--movable:focus-visible {
   .chat__column {
     padding: 14px 12px 20px;
   }
-  .chat__footer,
-  .chat__queue,
-  .chat__composer {
+  .chat__composer,
+  .chat__foot,
+  .chat__footer {
     width: calc(100% - 24px);
+    margin-inline: 12px;
   }
-  .chat__footer,
-  .chat__composer {
-    margin-bottom: 12px;
+  .chat__queue,
+  .chat__footer.is-blocked {
+    width: calc(100% - 48px);
+    margin-inline: 24px;
   }
   .chat__facts {
     padding: 7px 12px;
@@ -5297,7 +6018,27 @@ div.kanban-card--movable:focus-visible {
   .chat-text.is-answer :is(h3, h4, h5, h6) {
     font-size: calc(14px * var(--chat-zoom, 1));
   }
-  .chat__age {
+  .chat__age,
+  .chat__model-effort {
+    display: none;
+  }
+}
+
+/* A request needs almost all of a low pane. */
+@container chat (max-height: 360px) {
+  .chat__footer.is-request:not([hidden]) ~ .chat__composer {
+    gap: 4px;
+    padding: 4px 8px 0;
+  }
+
+  /* Not a padding of the box: the text would show below the buttons. */
+  .chat__footer.is-request:not([hidden]) ~ .chat__composer .chat__actions {
+    padding-bottom: 4px;
+  }
+}
+
+@container chat (max-width: 479.98px) {
+  .chat__keys {
     display: none;
   }
 }
@@ -5368,12 +6109,7 @@ div.kanban-card--movable:focus-visible {
   /* The pill, the footer and the message box stay under the log. */
   .chat.is-single.has-preview .chat__pill { left: 29%; }
   .chat.is-single.has-preview .chat__facts { margin-right: 42%; }
-  .chat.is-single.has-preview .chat__queue,
-  .chat.is-single.has-preview .chat__footer,
-  .chat.is-single.has-preview .chat__composer {
-    width: calc(58% - 32px);
-    margin-left: 16px;
-  }
+  .chat.is-single.has-preview { --chat-width: 58%; }
 }
 
 .chat-preview__header {

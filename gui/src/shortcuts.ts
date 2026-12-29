@@ -730,6 +730,17 @@ export function groupCheatSheetEntriesByMenu(
   return CHEAT_SHEET_MENU_ORDER.filter((menu) => byMenu.has(menu)).map((menu) => [menu, byMenu.get(menu)!]);
 }
 
+/** Stops the task of Claude in a Chat. Not in `SHORTCUTS`: the router would take it from the terminal,
+ * the text fields and the native copy. */
+export const STOP_DISPLAY = IS_MAC ? "⌃C" : "Ctrl+C";
+
+/** macOS: Ctrl+C always, and Cmd+C without a selection. Other systems: Ctrl+C without a selection. */
+export function isStopKey(event: KeyboardEventLike, hasSelection: boolean, isMac = IS_MAC): boolean {
+  const { ctrlKey, metaKey = false, shiftKey, altKey, code } = event;
+  if (code !== "KeyC" || shiftKey || altKey || ctrlKey === metaKey) return false;
+  return isMac ? ctrlKey || !hasSelection : ctrlKey && !hasSelection;
+}
+
 /** The link click modifier: Cmd on macOS (Ctrl+click is a right click there), Ctrl elsewhere. */
 export function isLinkModifier(event: { ctrlKey: boolean; metaKey: boolean }): boolean {
   return IS_MAC ? event.metaKey : event.ctrlKey;

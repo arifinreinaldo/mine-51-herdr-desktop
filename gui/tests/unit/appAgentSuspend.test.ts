@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SuspendedAgent } from "../../src/agentSuspend";
-import { renameTab, requestResume, requestSuspend, wireAgentSuspend } from "../../src/appAgentSuspend";
+import { claimPane, renameTab, requestResume, requestSuspend, wireAgentSuspend } from "../../src/appAgentSuspend";
 import { errorNoticesEl } from "../../src/appDom";
 import type { RawAgent, RawSnapshot } from "../../src/appTypes";
 import { publishSnapshot } from "../../src/snapshotBus";
@@ -282,6 +282,32 @@ describe("requestResume", () => {
     expect(record()).toBeDefined();
     expect(Array.from(errorNoticesEl.children).some((el) => el.textContent === "Resuming Fix the build…")).toBe(false);
     expect(noticeText()).toContain("Resume failed: agent process exited before becoming interactive");
+  });
+});
+
+describe("claimPane", () => {
+  it("stops a suspend and a rename until the release", async () => {
+    const release = claimPane(P)!;
+    expect(claimPane(P)).toBeNull();
+    await suspendThroughEnter();
+    await renameTab("w1:t1", "x");
+    expect([callsOf("send_input"), callsOf("herdr_cli")]).toEqual([[], []]);
+    release();
+    await renameTab("w1:t1", "x");
+    expect(callsOf("herdr_cli")).toHaveLength(1);
+  });
+
+  it("gives no pane during a suspend and a rename", async () => {
+    const rename = renameTab("w1:t1", "x");
+    await vi.advanceTimersByTimeAsync(0);
+    await rename;
+    await suspendThroughEnter();
+    expect(claimPane(P)).toBeNull(); // Claude did not exit yet
+    publishSnapshot(snapshotWith([]));
+    await vi.advanceTimersByTimeAsync(0);
+    const release = claimPane(P);
+    expect(release).not.toBeNull();
+    release?.();
   });
 });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChatItem, ToolState } from "../../../src/chat/transcript";
 import { CANT_SEE, pendingRequests, textRoles, turnFacts } from "../../../src/chat/turn";
 
-const base = (key: string) => ({ key, sig: key });
+const base = (key: string) => ({ key, sig: key, time: "" });
 const user = (key = "u"): ChatItem => ({ ...base(key), kind: "user", text: "do", images: [] });
 const text = (key: string, markdown = key): ChatItem => ({ ...base(key), kind: "text", markdown });
 const tool = (key: string, state: ToolState, name = "Bash", input: unknown = { command: key }): ChatItem => ({

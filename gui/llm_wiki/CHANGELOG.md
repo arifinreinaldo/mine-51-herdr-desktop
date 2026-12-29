@@ -2,6 +2,26 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — quiet rows in the sidebar
+
+- The workspace rows match the chat: rounded fill, neutral selection, one line for the branch, no left bar for a blocked row. The header says "Workspaces" and has no chevron. See [[workspace-ui]].
+
+## 2026-12-29 — new look, reply, edit and stop in Chat
+
+- The message box has a new design with file tiles, an add button, a drop state and a line that tells the state. Messages have heads, day lines and a tool bar with "Reply" and "Copy". New command: `pick_files`.
+- Fixed: the queue did not send while only a background agent ran. New op: `claude_ready` of `herdr_cli`. Enter goes straight to Claude when Claude can take it.
+- The user can edit a queued message, start a stopped queue with "Continue", and stop Claude with Ctrl+C or a button. New op: `stop_claude`.
+- A stop never clears a draft that the user typed in the terminal. The queue goes on after a stop while a background agent runs (`free`). A stop and a suspend or a rename exclude each other (`claimPane`).
+- Chat opens by default in a pane with Claude (`openByDefault`).
+- The tab bar has no Chat button. The switch, the View menu and the shortcut open Chat.
+- The message box shows the model and the effort, and a menu changes them. New op: `set_claude`. New files: `src/chat/model.ts`, `src/ui/modelMenu.ts`. The "Open Terminal" icon is gone from the message box.
+- New file: `src/chat/reply.ts`. Pages: `areas/chat.md`, `areas/agent-suspend.md`.
+
+## 2026-12-29 — pasted images and file links in Chat
+
+- The message box takes a pasted image. Dropped files and pasted images show as chips with the file name. Sent messages show a file mention as a link that shows the file in its folder. The queue shows names too.
+- New commands: `chat_save_pasted_image`, `chat_reveal_file`. New file: `src/chat/mentions.ts`. New platform items: `create_private_dir`, `create_private_file`. Page: `areas/chat.md`.
+
 ## 2026-12-29 — readable turns, requests and a queue in Chat
 
 - A blocked Claude shows its request in Chat: the full command, the edit, the question or the plan. The answer still goes in the terminal.

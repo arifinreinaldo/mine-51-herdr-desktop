@@ -104,6 +104,21 @@ pub mod creation_flags {
     pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 }
 
+/// Makes a folder that only the user can open: the profile folder of the user
+/// gives these rights. It is no error when the folder exists.
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)
+}
+
+/// Makes a new file that only the user can read: the profile folder of the user
+/// gives these rights. An existing file or link is an error.
+pub fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
 pub const HERDR_EXE_NAME: &str = "herdr.exe";
 
 /// herdr 0.9.5+ admits only elevated clients to an elevated server by default.

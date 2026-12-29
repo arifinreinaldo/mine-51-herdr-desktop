@@ -47,6 +47,17 @@ The minimum window width is 480 px. `isSidebarNarrow` (`src/appSidebarResize.ts`
 - Under 840 px the status bar hides the 5 h meter and the 7 d figure. Under 600 px it also hides the status words and the context figure. The title bar hides the logo and the title.
 - `fitLeft` (`src/ui/menu.ts`) moves a menu left until it fits the window.
 
+## Sidebar rows
+The look follows the chat (`docs/sidebar-polish-spec.md`). The rules are under `#sidebar-list` in `src/style.css`.
+
+- A row is 44px with a 2px gap. `.ws::before` draws the fill, 44px high, so the fill does not go around an open file tree. The parts of the row are positioned, so they paint over it. `.ws` has no `isolation`: it can trap the rename box of the strip.
+- `--ws-fill` holds the fill: normal, hover (5% of `--foreground`) or selected (12%). The status halo and the done mark use it.
+- `#sidebar` repeats the chat mixes as `--ws-dim`, `--ws-blocked` and `--ws-done`.
+- Keyboard focus is a 2px `--foreground` ring on `.ws::before`.
+- The close button is hidden with `visibility`. While it shows, the text gets padding and the Claude mark has opacity 0, so its label stays.
+- The drop caret has a -2px top margin. It sits in the gap and moves no row. `#sidebar-list` has 2px of top padding for the first position, and a `min-height` of two rows.
+- `.ws-files` has negative margins that reach the edges of the sidebar. They depend on the row margin and padding.
+
 ## Edges
 - `renderSidebarNow` sets `hasClaude` when a snapshot agent of the workspace has `agent === "claude"`, in any status. `renderSidebar` then draws the `.ws-claude` mark after the name.
 - A render guard defers tab and sidebar redraws during an inline rename or tab drag (`src/ui/renderGuard.ts:1-7`, `src/main.ts:140-141`). The release callbacks call `renderTabsNow(true)` and `renderSidebarNow(true)`.

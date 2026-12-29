@@ -8,16 +8,19 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AgentStatus } from "./agents";
 import { visibleSuspendedPaneIds, type CliAgent, type SuspendedAgent } from "./agentSuspend";
 import { agentTaskTitle } from "./agentText";
-import { requestResume } from "./appAgentSuspend";
-import { api, showInfoNotice } from "./appApi";
-import { chatBtn, chatLayerEl, diffViewEl, fileViewerEl, kanbanViewEl, keyboardCapture, mainEl } from "./appDom";
+import { claimPane, requestResume } from "./appAgentSuspend";
+import { api, invokeSafe, showInfoNotice } from "./appApi";
+import { chatLayerEl, diffViewEl, fileViewerEl, kanbanViewEl, keyboardCapture, mainEl } from "./appDom";
 import { hideFileViewer } from "./appFiles";
 import { closeKanban } from "./appKanban";
 import { focusedPaneId } from "./appLookups";
 import { closeDiff } from "./appSourceControl";
 import { appState, seenDoneTabs, statusAge } from "./appState";
 import type { RawAgent, RawSnapshot } from "./appTypes";
-import { createChatQueue } from "./chat/queue";
+import { modelLabel } from "./claudeModels";
+import { fileMention, fileName, withoutSent } from "./chat/mentions";
+import { modelUse, toEffort, type ModelUse } from "./chat/model";
+import { createChatQueue, type ReadyWord } from "./chat/queue";
 import { parseTranscript, type TranscriptLine } from "./chat/transcript";
 import { CANT_SEE, pendingRequests, turnFacts, type PendingRequest } from "./chat/turn";
 import { listAgents } from "./kanbanPlan";
@@ -25,21 +28,26 @@ import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import { formatAge } from "./notifications/statusAge";
 import { onPaneBoxes, type PaneBox } from "./paneChrome/paneChrome";
 import { DEFAULT_FONT_SIZE_PX } from "./render/renderer";
-import { shortcutDisplay } from "./shortcuts";
 import { subscribeSnapshot } from "./snapshotBus";
-import { createChatView, createTerminalSwitch, withoutSent, type ChatFooter, type ChatStatus, type ChatView } from "./ui/chatView";
+import { createChatView, createTerminalSwitch, type ChatFooter, type ChatStatus, type ChatView } from "./ui/chatView";
 import { closeFindBar } from "./ui/findBar";
 import { toDataUrl } from "./ui/screenshotPanel";
 
 const POLL_MS = 1500;
 const QUEUE_MS = 250;
+/** After a path in a message: `#L10-20`, `:12` or `'s`. */
+const LINE_SUFFIX = /(?:#L\d+(?:-L?\d+)?|:\d+(?:[:-]\d+)?|['’]s)$/;
 /** The wait after a failed session check. */
 const CHECK_MS = 2000;
+/** The longest time that Enter waits for the answer if Claude is ready. */
+const ENTER_MS = 1500;
 const NO_CHECK = "Cowbell can't check which Claude is in this pane. The queue waits and tries again.";
 /** A read after a change to blocked has this long. */
 const REQUEST_MS = 3000;
 /** `MAX_MESSAGE_CHARS` of `src-tauri/src/agent_suspend.rs`. */
 const MAX_MESSAGE = 15_000;
+/** `MAX_IMAGE_BYTES` of `src-tauri/src/transcript.rs`. */
+const MAX_IMAGE = 20 * 1024 * 1024;
 /** The most lines in memory for one Chat. When it follows the end, it then keeps the newest `KEEP_LINES`. */
 const MAX_LINES = 600;
 const KEEP_LINES = 400;
@@ -67,6 +75,8 @@ interface Chat {
   /** The answer of the last list call, while no session is known. */
   listed: "waiting" | "none" | "failed";
   lines: TranscriptLine[];
+  /** The last known model. Old lines (`newer`) do not change it. */
+  use: ModelUse | null;
   /** The next `after`. `null` until the first answer. */
   end: number | null;
   older: boolean;
@@ -98,14 +108,30 @@ const SEND_ERRORS = new Map(Object.entries({
   send_unknown: "Cowbell can't tell if Claude got the message. Check the terminal before you send again.",
   agent_blocked: "Not sent. Claude waits for your answer in the terminal.",
   agent_not_ready: "Not sent. Claude is not at its prompt. Check the terminal.",
-  invalid_argument: "Not sent. The message is empty or longer than 15,000 characters.",
+  invalid_argument: "Not sent. The message is empty or longer than 15,000 characters. A quote counts too.",
+}));
+
+const SET_ERRORS = new Map(Object.entries({
+  prompt_has_draft: "Not changed. The terminal prompt has unsent text. Send or clear it there first.",
+  agent_busy: "Not changed. Claude works now. Try again when it finishes.",
+  agent_blocked: "Not changed. Claude waits for your answer in the terminal.",
+  agent_not_ready: "Not changed. Claude is not at its prompt. Check the terminal.",
+  setting_refused: "Claude did not take the change. Check the terminal.",
 }));
 
 const chats = new Map<string, Chat>();
 /** The unsent text of closed Chats, by pane. */
 const drafts = new Map<string, string>();
+/** The panes where the user chose the terminal. It holds until the pane or Cowbell closes. */
+const terminals = new Set<string>();
 /** The panes with a send that has no answer yet. */
 const sending = new Set<string>();
+/** The panes where Enter waits for the answer if Claude is ready. */
+const asking = new Set<string>();
+/** The panes with a stop that has no answer yet. */
+const stopping = new Set<string>();
+/** The panes where Claude changes its model or effort now. No message goes in this time. */
+const changing = new Set<string>();
 const queue = createChatQueue(() => Date.now());
 let queueTimer: number | undefined;
 /** The panes whose session is checked now, before a send. */
@@ -168,6 +194,8 @@ function draw(chat: Chat): void {
   const items = parseTranscript(chat.lines, live, status === "blocked");
   chat.view.setItems(items, { older: chat.older, newer, live });
   chat.view.setStatus(statusOf(chat, items));
+  if (!newer) chat.use = modelUse(chat.lines) ?? chat.use;
+  drawModel(chat);
   // Old lines and old messages (`newer`) must not name a request or a fact.
   let request: PendingRequest | undefined;
   if (footer === "blocked" && (newer || chat.late)) request = { title: CANT_SEE, calls: [] };
@@ -175,6 +203,25 @@ function draw(chat: Chat): void {
   chat.view.setFooter(footer ?? "normal", request);
   const ended = footer === "normal" && (status === "idle" || status === "done");
   chat.view.setFacts(ended && fresh && !newer ? turnFacts(items) : null);
+}
+
+/** Why Claude can't change its model or effort now. Typed text is a message while Claude works. */
+function changeBlock(paneId: string): string | null {
+  const status = statusIn(paneId);
+  if (status === null) return "Claude does not run here.";
+  if (status === "blocked") return "Answer Claude in the terminal first.";
+  if (status === "unknown" || (status === "working" && !queue.isReady(paneId))) return "Wait until Claude finishes.";
+  if (sending.has(paneId) || asking.has(paneId) || stopping.has(paneId)) return "Wait until the message is sent.";
+  return null;
+}
+
+function drawModel(chat: Chat): void {
+  const { paneId, sessionId } = chat;
+  // Before the first reply, only the status line of Claude knows it.
+  const tap = appState.usagePayload?.sessions?.find((s) => sessionId !== null && s.session_id === sessionId);
+  const name = tap?.model.display_name?.trim();
+  const use = chat.use ?? (name ? { model: name, effort: toEffort(tap?.effort_level) } : null);
+  chat.view.setModel({ use, blocked: changeBlock(paneId), changing: changing.has(paneId) });
 }
 
 /** The lines in memory are too old now for a request or a fact. */
@@ -201,12 +248,9 @@ function updateFrame(chat: Chat): void {
   let footer: ChatFooter = "normal";
   if (record) footer = "suspended";
   else if (!agent) footer = "ended";
-  else if (status === "blocked") footer = "blocked";
+  // Claude can ask "Switch model?", and `set_claude` answers it.
+  else if (status === "blocked" && !changing.has(paneId)) footer = "blocked";
   if (status !== chat.status || footer !== chat.footer) {
-    if (isLive(status) !== isLive(chat.status)) {
-      if (chat.queued) chat.view.setNote("");
-      chat.queued = false;
-    }
     // From done to idle, the user only saw the pane.
     const isEnd = (value: AgentStatus): boolean => value === "idle" || value === "done";
     const same = footer === chat.footer && isEnd(status) && isEnd(chat.status);
@@ -220,18 +264,22 @@ function updateFrame(chat: Chat): void {
 }
 
 function drawQueue(paneId: string): void {
-  chats.get(paneId)?.view.setQueue({
+  const chat = chats.get(paneId);
+  // Claude took the message out of its own queue.
+  if (chat?.queued && (queue.isReady(paneId) || !isLive(statusIn(paneId)))) {
+    chat.queued = false;
+    chat.view.setNote("");
+  }
+  chat?.view.setQueue({
     messages: queue.messages(paneId),
     sendingId: queue.sendingId(paneId),
     error: queue.error(paneId),
     status: statusIn(paneId),
+    ready: queue.isReady(paneId),
+    editingId: queue.editingId(paneId),
+    stopping: stopping.has(paneId),
   });
-}
-
-function updateButton(): void {
-  const paneId = focusedPaneId();
-  chatBtn.hidden = !canShowChat(paneId);
-  chatBtn.setAttribute("aria-pressed", String(paneId !== undefined && chats.has(paneId)));
+  if (chat) drawModel(chat);
 }
 
 function syncSwitches(): void {
@@ -341,7 +389,7 @@ function store(chat: Chat, kind: ReadKind, chunk: TranscriptChunk): void {
 function useSession(chat: Chat, sessionId: string, cwd: string | null): void {
   chat.cwd = cwd ?? chat.cwd;
   if (sessionId === chat.sessionId) return;
-  Object.assign(chat, { sessionId, lines: [], end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
+  Object.assign(chat, { sessionId, lines: [], use: null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
   chat.next = null;
   draw(chat);
   void read(chat, "follow"); // behind a read of the old session, it waits in `next`
@@ -399,7 +447,7 @@ function checkSession(chat: Chat): boolean {
 async function deliver(paneId: string, id: number | null, text: string): Promise<string | null> {
   sending.add(paneId);
   queue.setStatus(paneId, statusIn(paneId));
-  queue.begin(paneId, id);
+  queue.begin(paneId, id, text);
   let error: string | null = null;
   try {
     await invoke("herdr_cli", { op: { op: "send_claude", pane_id: paneId, text: fixMentions(text) } });
@@ -415,8 +463,22 @@ async function deliver(paneId: string, id: number | null, text: string): Promise
 /** Enter in the message box. The message waits if Claude is busy or another message goes first. */
 async function sendMessage(paneId: string, text: string): Promise<void> {
   // The text of a send that did not wait is still in the box.
-  if (sending.has(paneId) && queue.sendingId(paneId) === null) return;
-  if (isLive(statusIn(paneId)) || queue.holds(paneId)) return addToQueue(paneId, text);
+  if (asking.has(paneId) || (sending.has(paneId) && queue.sendingId(paneId) === null)) return;
+  let ready = false;
+  if (statusIn(paneId) === "working" && !queue.holds(paneId) && !stopping.has(paneId) && !changing.has(paneId)) {
+    asking.add(paneId);
+    chats.get(paneId)?.view.setLocked(true);
+    queue.setStatus(paneId, "working");
+    let timeout: number | undefined;
+    const late = new Promise<false>((resolve) => (timeout = window.setTimeout(resolve, ENTER_MS, false)));
+    ready = await Promise.race([askReady(paneId, "now"), late]);
+    window.clearTimeout(timeout);
+    asking.delete(paneId);
+    chats.get(paneId)?.view.setLocked(false);
+    if (statusIn(paneId) === null) return; // Claude left during the question, and the text is still in the box
+  }
+  const status = statusIn(paneId);
+  if (status === "blocked" || (status === "working" && !ready) || queue.holds(paneId) || stopping.has(paneId) || changing.has(paneId)) return addToQueue(paneId, text);
   chats.get(paneId)?.view.setSending(true);
   const error = await deliver(paneId, null, text);
   // The Chat can be closed or new by now.
@@ -435,12 +497,28 @@ async function sendMessage(paneId: string, text: string): Promise<void> {
   if (!chat.newer) void read(chat, "follow");
 }
 
+/** The text stays in the box: a failure in the queue would stop the other messages. */
+function isTooLong(paneId: string, text: string): boolean {
+  if (Array.from(text.trim()).length <= MAX_MESSAGE) return false;
+  chats.get(paneId)?.view.setNote(SEND_ERRORS.get("invalid_argument") ?? "");
+  return true;
+}
+
+/** Ends the edit of a queued message. `text`: the new text, or `null` for no change. */
+function endEdit(paneId: string, text: string | null): void {
+  if (text !== null && isTooLong(paneId, text)) return;
+  queue.endEdit(paneId, text);
+  chats.get(paneId)?.view.endEdit();
+  runQueues();
+  drawQueue(paneId);
+}
+
 function addToQueue(paneId: string, text: string): void {
+  if (isTooLong(paneId, text)) return;
   const view = chats.get(paneId)?.view;
-  // Nobody can make a message shorter in the queue.
-  if (Array.from(text.trim()).length > MAX_MESSAGE) return view?.setNote(SEND_ERRORS.get("invalid_argument") ?? "");
   queue.add(paneId, text, chats.get(paneId)?.sessionId ?? null);
-  view?.setDraft(withoutSent(view.draft(), text));
+  if (view) view.setDraft(withoutSent(view.draft(), text));
+  else drafts.set(paneId, withoutSent(drafts.get(paneId) ?? "", text)); // the Chat closed during the question
   runQueues();
   drawQueue(paneId);
 }
@@ -449,21 +527,102 @@ function addToQueue(paneId: string, text: string): void {
 async function sendQueued(paneId: string, id: number): Promise<void> {
   const message = queue.messages(paneId).find((m) => m.id === id);
   const status = statusIn(paneId);
-  if (!message || sending.has(paneId) || status === null || status === "blocked") return;
+  if (!message || sending.has(paneId) || stopping.has(paneId) || changing.has(paneId) || queue.editingId(paneId) !== null || status === null || status === "blocked") return;
+  const ready = queue.isReady(paneId);
   const answer = deliver(paneId, id, message.text);
   drawQueue(paneId);
   const error = await answer;
   const chat = chats.get(paneId);
   if (error === null && chat) {
-    if (status === "working" && isLive(chat.status)) {
+    if (status === "working" && !ready && isLive(chat.status)) {
       chat.queued = true;
-      chat.view.setNote("Queued. Claude reads it next.");
+      chat.view.setNote("Queued. Claude reads it next.", "info");
     }
     if (!chat.newer) void read(chat, "follow");
   }
   if (error !== null) queueStopped(paneId);
   runQueues();
   drawQueue(paneId);
+}
+
+/** Types `/model` or `/effort` into Claude. The label changes when the answer is in the transcript. */
+async function changeClaude(paneId: string, setting: "model" | "effort", value: string): Promise<void> {
+  if (changing.has(paneId)) return;
+  const setNote = (text: string, kind?: "info"): void => chats.get(paneId)?.view.setNote(text, kind);
+  const reason = changeBlock(paneId); // it can be new since the menu opened
+  if (reason !== null) return setNote(`Not changed. ${reason}`);
+  const release = claimPane(paneId);
+  if (!release) return setNote("Claude is busy with another action in this pane.", "info");
+  changing.add(paneId);
+  drawQueue(paneId);
+  let note = "";
+  try {
+    await invoke("herdr_cli", { op: { op: "set_claude", pane_id: paneId, setting, value } });
+    const now = chats.get(paneId);
+    // With old lines on the screen, no read brings the answer.
+    if (now && setting === "model") now.use = { model: modelLabel(value), effort: null };
+    else if (now?.use) now.use = { ...now.use, effort: toEffort(value) };
+    // The status can still be `blocked` from "Switch model?", and the permission card must not show for it.
+    for (let i = 0; i < 20 && statusIn(paneId) === "blocked"; i++) await new Promise((resolve) => window.setTimeout(resolve, 100));
+  } catch (err) {
+    note = SET_ERRORS.get(String((err as { code?: unknown } | null)?.code)) ?? "Cowbell can't tell if Claude changed. Check the terminal.";
+  }
+  changing.delete(paneId);
+  release();
+  const chat = chats.get(paneId);
+  if (chat) {
+    chat.view.setNote(note);
+    updateFrame(chat);
+    if (!chat.newer) void read(chat, "follow");
+  } else if (note) showInfoNotice(note);
+  runQueues();
+}
+
+/** Stops the turn of Claude. `herdr_cli` checks that a turn runs before it sends the key. */
+async function stopClaude(paneId: string): Promise<void> {
+  const status = statusIn(paneId);
+  const text = queue.turnText(paneId);
+  // With a text, the status can be too old: Claude just got the message.
+  if (stopping.has(paneId) || changing.has(paneId) || (status !== "working" && (text === null || status === null || status === "blocked"))) return;
+  if (sending.has(paneId)) return chats.get(paneId)?.view.setNote("Cowbell sends a message now. Then you can stop Claude.", "info");
+  const release = claimPane(paneId);
+  if (!release) return chats.get(paneId)?.view.setNote("Claude is busy with another action in this pane.", "info");
+  stopping.add(paneId);
+  // Before the key: Claude is idle before the answer comes.
+  const paused = queue.pause(paneId);
+  drawQueue(paneId);
+  // Rust clears the terminal prompt only if it has this text, and then the text needs a place in the box.
+  const known = text !== null && chats.get(paneId)?.view.draft() === "" ? text : null;
+  let note = "";
+  try {
+    const answer = await invoke<{ returned?: unknown } | null>("herdr_cli", {
+      op: { op: "stop_claude", pane_id: paneId, text: known === null ? null : fixMentions(known) },
+    });
+    queue.endTurn(paneId);
+    if (known !== null && answer?.returned === true) giveBack(paneId, known);
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === "stop_unknown") note = "Claude did not stop. Check the terminal.";
+    else {
+      if (paused) queue.unpause(paneId); // no key went
+      if (code !== "not_working") note = "Cowbell can't check what Claude does now, so it did not stop it. Check the terminal.";
+    }
+  }
+  stopping.delete(paneId);
+  release();
+  if (note !== "") chats.get(paneId)?.view.setNote(note);
+  runQueues();
+  drawQueue(paneId);
+}
+
+/** Claude did not answer the message. It goes to the box, or to the queue if the box has a new text. */
+function giveBack(paneId: string, text: string): void {
+  const view = chats.get(paneId)?.view;
+  if ((view?.draft() ?? drafts.get(paneId) ?? "") !== "") {
+    queue.add(paneId, text, chats.get(paneId)?.sessionId ?? null);
+    queue.pause(paneId);
+  } else if (view) view.setDraft(text);
+  else drafts.set(paneId, text);
 }
 
 /** Shows why the queue stopped, also without a Chat. It has no error when the pane closed during a send. */
@@ -494,11 +653,25 @@ async function sendDue(paneId: string, id: number): Promise<void> {
     agents = await listAgents().catch(() => null);
     if (agents) chats.get(paneId)?.view.setNote("");
   }
+  if (agents) {
+    noteSessions(agents);
+    if (queue.stopIfAway(paneId)) queueStopped(paneId);
+    // Claude can start a turn during the session check. Another answer than "ready" makes the message wait.
+    if (queue.due(paneId)?.id === id) await askReady(paneId, "now");
+  }
   checking.delete(paneId);
-  if (!agents) return;
-  noteSessions(agents);
-  if (queue.stopIfAway(paneId)) queueStopped(paneId);
-  if (queue.due(paneId)?.id === id) await sendQueued(paneId, id);
+  if (agents && queue.due(paneId)?.id === id) await sendQueued(paneId, id);
+}
+
+/** herdr says `working` also while only a background agent runs. This asks if Claude can take a message. */
+async function askReady(paneId: string, reason: "queue" | "shown" | "now"): Promise<boolean> {
+  const ask = queue.ask(paneId, reason);
+  if (!ask) return false;
+  const result = await invoke<unknown>("herdr_cli", { op: { op: "claude_ready", pane_id: paneId } }).catch(() => null);
+  const word = (["ready", "free", "busy"] as const).find((w: ReadyWord) => w === result) ?? null;
+  const ready = queue.answer(paneId, ask, word);
+  drawQueue(paneId);
+  return ready;
 }
 
 /** Sends what is due. It runs on each snapshot, and on a timer while a message waits, also without a Chat. */
@@ -512,7 +685,8 @@ function runQueues(): void {
     // After `setSession`: a suspended Claude stays away until the agent list shows its session.
     queue.setStatus(paneId, statusIn(paneId));
     if (left || other) queueStopped(paneId);
-    const message = queue.due(paneId);
+    if (!checking.has(paneId)) void askReady(paneId, "queue");
+    const message = stopping.has(paneId) || changing.has(paneId) ? null : queue.due(paneId);
     if (message) void sendDue(paneId, message.id);
   }
   if (queue.active()) queueTimer ??= window.setInterval(runQueues, QUEUE_MS);
@@ -522,12 +696,6 @@ function runQueues(): void {
   }
 }
 
-/** The path as Claude reads a file mention. */
-function fileMention(path: string): string {
-  if (/^[\w./\\:~-]+$/.test(path)) return `@${path}`;
-  return /["\n\r]/.test(path) ? path : `@"${path}"`;
-}
-
 /** A curly quote around a mention, from macOS or a paste, hides the file from Claude. */
 function fixMentions(text: string): string {
   return text.replace(/@["“”]([^"“”\n]+)["“”]/g, '@"$1"');
@@ -535,7 +703,18 @@ function fixMentions(text: string): string {
 
 /** Adds dropped files to the message box of a visible Chat. False: the Chat has no box now. */
 export function addFilesToChat(paneId: string, paths: readonly string[]): boolean {
-  return chats.get(paneId)?.view.insert(paths.map(fileMention).join(" ")) ?? false;
+  return chats.get(paneId)?.view.addFiles(paths) ?? false;
+}
+
+/** The Chat under the pointer shows that it takes the files. `under`: the element at the pointer. */
+export function showChatDrop(files: number, under: Element | null): void {
+  for (const { view } of chats.values()) view.setDrop(view.el.contains(under) ? files : 0);
+}
+
+async function pickFiles(paneId: string): Promise<void> {
+  const paths = (await invokeSafe<string[]>("pick_files")) ?? [];
+  // The Chat can be closed by now.
+  if (paths.length > 0 && !addFilesToChat(paneId, paths)) showInfoNotice("Claude can't take files now. Open Terminal to check.");
 }
 
 // --- Open and close ---
@@ -545,11 +724,39 @@ function tick(): void {
   for (const chat of chats.values()) {
     if (!chat.visible) continue;
     updateFrame(chat); // the age
+    const { paneId } = chat;
+    queue.setStatus(paneId, statusIn(paneId));
+    if (!checking.has(paneId) && !asking.has(paneId)) void askReady(paneId, "shown");
     if (!chat.newer && !chat.reading) void read(chat, "follow"); // a slow read must not queue another one
   }
 }
 
-function openChat(paneId: string): void {
+/** Shows a file in Finder or Explorer. It never opens the file. */
+async function revealFile(root: string, path: string): Promise<void> {
+  try {
+    await invoke("chat_reveal_file", { root, path: path.replace(LINE_SUFFIX, "") });
+  } catch (err) {
+    const missing = (err as { code?: unknown } | null)?.code === "not_found";
+    showInfoNotice(missing ? `Can't find ${fileName(path)}. It may have moved.` : `Can't show ${fileName(path)} in its folder.`);
+  }
+}
+
+/** Chat is the first view of a Claude. It opens when the pane shows, unless the user chose the terminal there. */
+function openByDefault(): void {
+  let opened = false;
+  for (const { paneId } of boxes) {
+    if (chats.has(paneId) || terminals.has(paneId) || !canShowChat(paneId)) continue;
+    // A question of Claude, such as the trust question at the start, needs the terminal. Chat opens after the answer.
+    const status = statusIn(paneId);
+    if (status === "unknown" || status === "blocked") continue;
+    openChat(paneId, false);
+    opened = true;
+  }
+  if (opened) syncFocus();
+}
+
+function openChat(paneId: string, focus = true): void {
+  terminals.delete(paneId);
   const view = createChatView({
     onTerminal: () => {
       closeChat(chat);
@@ -560,13 +767,35 @@ function openChat(paneId: string): void {
     onNewest: () => void read(chat, "newest"),
     onSend: (text) => void sendMessage(paneId, text),
     onSendNow: (id) => void sendQueued(paneId, id),
+    onStop: () => void stopClaude(paneId),
+    onEdit: (id) => {
+      const text = queue.startEdit(paneId, id);
+      if (text === null) return;
+      view.startEdit(text);
+      drawQueue(paneId);
+    },
+    onEndEdit: (text) => endEdit(paneId, text),
     onUnqueue: (id) => {
+      if (queue.editingId(paneId) === id) view.endEdit();
       queue.remove(paneId, id);
       runQueues(); // the X of a failed message starts a stopped queue
       drawQueue(paneId);
     },
     loadImage: ({ offset, index }) => invoke<string>("transcript_image", { sessionId: chat.sessionId, offset, index }),
     loadImageFile: async (path) => toDataUrl(await invoke<ArrayBuffer>("chat_image_file", { root: chat.cwd ?? "", path })),
+    savePastedImage: async (image) => {
+      if (image.size > MAX_IMAGE) throw { code: "too_large" };
+      const path = await invoke<string>("chat_save_pasted_image", await image.arrayBuffer());
+      // The Chat closed during the save. The image goes to the new one, or to the draft.
+      if (chats.get(paneId) !== chat && !chats.get(paneId)?.view.addFiles([path])) {
+        drafts.set(paneId, `${drafts.get(paneId) ?? ""} ${fileMention(path)}`.trimStart());
+      }
+      return path;
+    },
+    onReveal: (path) => void revealFile(chat.cwd ?? "", path),
+    onPickFiles: () => pickFiles(paneId),
+    onModel: (id) => void changeClaude(paneId, "model", id),
+    onEffort: (effort) => void changeClaude(paneId, "effort", effort),
   });
   const chat: Chat = {
     paneId,
@@ -577,6 +806,7 @@ function openChat(paneId: string): void {
     listedSeq: undefined,
     listed: "waiting",
     lines: [],
+    use: null,
     end: null,
     older: false,
     newer: false,
@@ -601,9 +831,9 @@ function openChat(paneId: string): void {
   updateFrame(chat);
   view.setDraft(drafts.get(paneId) ?? "");
   if (sending.has(paneId) && queue.sendingId(paneId) === null) view.setSending(true);
+  view.setLocked(asking.has(paneId));
   place(chat);
-  if (chat.visible) view.focus();
-  updateButton();
+  if (focus && chat.visible) view.focus();
   syncSwitches();
   timer ??= window.setInterval(tick, POLL_MS);
   if (suspendedIn(paneId)) checkSession(chat);
@@ -614,6 +844,7 @@ function dropChat(chat: Chat): void {
   chats.delete(chat.paneId);
   appState.chatPanes.delete(chat.paneId);
   drafts.set(chat.paneId, chat.view.draft());
+  queue.endEdit(chat.paneId, null);
   window.clearTimeout(chat.lateTimer);
   chat.view.dispose();
   if (chats.size > 0) return;
@@ -621,9 +852,10 @@ function dropChat(chat: Chat): void {
   timer = undefined;
 }
 
+/** The user chose the terminal. To answer a question there is not a choice: Chat comes back after the answer. */
 function closeChat(chat: Chat): void {
+  if (changing.has(chat.paneId) || statusIn(chat.paneId) !== "blocked") terminals.add(chat.paneId);
   dropChat(chat);
-  updateButton();
   syncSwitches();
   focusKeyboardCapture();
 }
@@ -687,9 +919,12 @@ function onSnapshot(snapshot: RawSnapshot): void {
   for (const paneId of Array.from(drafts.keys())) {
     if (hasPanes && !isOpenPane(paneId)) drafts.delete(paneId);
   }
+  for (const paneId of Array.from(terminals)) {
+    if (hasPanes && !isOpenPane(paneId)) terminals.delete(paneId);
+  }
   if (list) void listSessions();
-  updateButton();
   syncSwitches();
+  openByDefault();
   if (dropped || (moved && chats.size > 0)) syncFocus();
 }
 
@@ -703,14 +938,11 @@ function onBoxes(next: readonly PaneBox[]): void {
   }
   syncSwitches();
   if (changed) syncFocus();
+  openByDefault();
 }
 
 /** Call it after `initSourceControl`, `initFiles` and `initKanban`: their capture-focus listeners must run first. */
 export function initChat(): void {
-  const key = shortcutDisplay("view.chat");
-  chatBtn.title = key ? `Chat (${key})` : "Chat";
-  chatBtn.addEventListener("mousedown", (event) => event.preventDefault());
-  chatBtn.addEventListener("click", toggleChat);
   // Popovers, menus and modals give the terminal the focus when they close.
   keyboardCapture.addEventListener("focus", syncFocus);
   window.addEventListener("focus", () => {

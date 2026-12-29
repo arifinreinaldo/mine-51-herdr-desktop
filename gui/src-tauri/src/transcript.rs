@@ -1,16 +1,18 @@
 //! Chat view: reads a Claude Code transcript (`~/.claude/projects/<slug>/<session-id>.jsonl`) and
-//! the images that a chat shows. Everything here is read-only.
+//! the images that a chat shows. It also saves pasted images and shows files in their folder.
 //!
 //! Transcript text is private and untrusted. This module never logs it, and it cuts large data
 //! before IPC: the page gets image positions, not image bytes.
 
 use std::collections::VecDeque;
-use std::io::{self, BufRead, Seek, SeekFrom};
+use std::io::{self, BufRead, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use tauri::Manager;
 
 use crate::commands::ApiError;
 use crate::files::regular_file;
@@ -24,6 +26,8 @@ const MAX_STRING_BYTES: usize = 256 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// A small file can hold a huge picture. The page must not decode it.
 const MAX_IMAGE_PIXELS: u64 = 50_000_000;
+/// Pasted images older than this go at the next paste.
+const KEEP_IMAGES: Duration = Duration::from_secs(30 * 86_400);
 const CUT_NOTE: &str = "\n(Cut here. See it in Terminal.)";
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -494,6 +498,75 @@ fn image_size(b: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// Saves a pasted image in `dir` under a name that nobody else chooses.
+fn save_image(dir: &Path, bytes: &[u8], now: SystemTime) -> Result<PathBuf, ApiError> {
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(api_error("too_large", "The image is too large"));
+    }
+    check_image(bytes)?;
+    // `check_image` accepts only these four.
+    let ext = match bytes[0] {
+        0x89 => "png",
+        b'G' => "gif",
+        0xff => "jpg",
+        _ => "webp",
+    };
+    crate::platform::create_private_dir(dir).map_err(read_error)?;
+    if !std::fs::symlink_metadata(dir).map_err(read_error)?.is_dir() {
+        return Err(api_error("io_error", "The image folder is a link"));
+    }
+    drop_old_images(dir, now);
+    let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // ponytail: UTC, because std has no local time and a new crate is not worth it.
+    let (year, month, day, h, m, s) =
+        crate::statusline::civil_from_unix_utc(i64::try_from(secs).unwrap_or(0));
+    for n in 1..1000 {
+        let name = format!("pasted-{year:04}{month:02}{day:02}-{h:02}{m:02}{s:02}-{n}.{ext}");
+        let path = dir.join(name);
+        let mut file = match crate::platform::create_private_file(&path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            other => other.map_err(read_error)?,
+        };
+        if let Err(e) = file.write_all(bytes) {
+            let _ = std::fs::remove_file(&path);
+            return Err(read_error(e));
+        }
+        return Ok(path);
+    }
+    Err(api_error("io_error", "No free name for the image"))
+}
+
+/// Deletes old files in `dir`. The metadata is of the entry itself, so a link and its target stay.
+fn drop_old_images(dir: &Path, now: SystemTime) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok());
+        if meta.is_file() && age.is_some_and(|age| age > KEEP_IMAGES) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The file that a mention names: relative to `root`, or to `home` after `~`.
+fn mentioned_file(root: &str, home: &Path, path: &str) -> Result<PathBuf, ApiError> {
+    let in_home = path
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']));
+    let file = match in_home {
+        Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
+        None => Path::new(root).join(path),
+    };
+    // Before any access: a UNC or device path can send the credentials of the user to a server.
+    if !file.is_absolute() || !crate::platform::has_disk_prefix(&file) {
+        return Err(api_error("bad_path", "Not a file on this computer"));
+    }
+    std::fs::symlink_metadata(&file).map_err(read_error)?;
+    Ok(file)
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -531,6 +604,42 @@ pub async fn transcript_image(
 #[tauri::command]
 pub async fn chat_image_file(root: String, path: String) -> Result<tauri::ipc::Response, ApiError> {
     blocking(move || image_file(&root, &path).map(tauri::ipc::Response::new)).await
+}
+
+/// The raw body is the image. Gives the path of the saved file.
+#[tauri::command]
+pub async fn chat_save_pasted_image(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, ApiError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(not_an_image());
+    };
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(api_error("too_large", "The image is too large"));
+    }
+    let bytes = bytes.clone();
+    let cache = app.path().app_cache_dir().map_err(no_folder)?;
+    blocking(move || {
+        let path = save_image(&cache.join("chat-images"), &bytes, SystemTime::now())?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// Shows a mentioned file in Finder or Explorer. It never opens the file.
+#[tauri::command]
+pub async fn chat_reveal_file(
+    app: tauri::AppHandle,
+    root: String,
+    path: String,
+) -> Result<(), ApiError> {
+    let home = app.path().home_dir().map_err(no_folder)?;
+    blocking(move || crate::record::reveal(&app, &mentioned_file(&root, &home, &path)?)).await
+}
+
+fn no_folder(e: tauri::Error) -> ApiError {
+    api_error("io_error", e.to_string())
 }
 
 #[cfg(test)]
@@ -856,6 +965,118 @@ mod tests {
         let sparse = std::fs::File::create(root.join("huge.png")).unwrap();
         sparse.set_len(MAX_IMAGE_BYTES + 1).unwrap();
         assert_eq!(read("huge.png"), Err("too_large".to_string()));
+    }
+
+    #[test]
+    fn a_pasted_image_gets_a_private_file_with_a_name_from_its_date_and_type() {
+        let dir = temp_root("paste").join("chat-images");
+        let now = UNIX_EPOCH + Duration::from_secs(946_684_800 + 3_723); // 2000-01-01 01:02:03
+        let gif = b"GIF89a\x01\0\x01\0\0\0\0\x2c\0\0\0\0\x01\0\x01\0".to_vec();
+        let jpeg = b"\xff\xd8\xff\xc0\x00\x11\x08\x00\x01\x00\x01".to_vec();
+        let webp = b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0\x01\0\0\x01\0\0".to_vec();
+        for (bytes, name) in [
+            (png(4, 3), "pasted-20000101-010203-1.png"),
+            (png(5, 3), "pasted-20000101-010203-2.png"),
+            (gif, "pasted-20000101-010203-1.gif"),
+            (jpeg, "pasted-20000101-010203-1.jpg"),
+            (webp, "pasted-20000101-010203-1.webp"),
+        ] {
+            assert_eq!(save_image(&dir, &bytes, now).unwrap(), dir.join(name));
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), bytes);
+        }
+        let mut huge = png(4, 3);
+        huge.resize(MAX_IMAGE_BYTES as usize, 0);
+        assert!(save_image(&dir, &huge, now).is_ok());
+        huge.push(0);
+        let count = std::fs::read_dir(&dir).unwrap().count();
+        for (bytes, code) in [
+            (&huge[..], "too_large"),
+            (&png(10_000, 6_000)[..], "too_large"),
+            (b"", "not_an_image"),
+            (
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+                "not_an_image",
+            ),
+            (b"II*\0 a tiff", "not_an_image"),
+        ] {
+            assert_eq!(save_image(&dir, bytes, now).unwrap_err().code, code);
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), count);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&dir.join("pasted-20000101-010203-1.png")), 0o600);
+        }
+    }
+
+    #[test]
+    fn a_paste_drops_old_images_only() {
+        let base = temp_root("cleanup");
+        let dir = base.join("chat-images");
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        let now = SystemTime::now();
+        let make = |path: &Path, days: u64| {
+            let file = std::fs::File::create(path).unwrap();
+            file.set_modified(now - Duration::from_secs(days * 86_400))
+                .unwrap();
+        };
+        make(&dir.join("old.png"), 31);
+        make(&dir.join("new.png"), 29);
+        make(&dir.join("folder").join("deep.png"), 90);
+        make(&base.join("outside.png"), 90);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("outside.png"), dir.join("link.png")).unwrap();
+        save_image(&dir, &png(4, 3), now).unwrap();
+        assert!(!dir.join("old.png").exists());
+        assert!(dir.join("new.png").exists());
+        assert!(dir.join("folder").join("deep.png").exists());
+        assert!(base.join("outside.png").exists());
+        #[cfg(unix)]
+        {
+            assert!(dir.join("link.png").exists());
+            // The folder itself can be a link too.
+            make(&dir.join("old.png"), 31);
+            let linked = base.join("linked");
+            std::os::unix::fs::symlink(&dir, &linked).unwrap();
+            let refused = save_image(&linked, &png(4, 3), now).unwrap_err();
+            assert_eq!(refused.code, "io_error");
+            assert!(dir.join("old.png").exists());
+        }
+    }
+
+    #[test]
+    fn a_mention_names_a_file_in_the_project_or_the_home() {
+        let base = temp_root("reveal");
+        let (root, home) = (base.join("project"), base.join("home"));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(root.join("src").join("a b.ts"), "").unwrap();
+        std::fs::write(home.join("n.txt"), "").unwrap();
+        let root_text = root.to_string_lossy();
+        let find = |path: &str| mentioned_file(&root_text, &home, path).map_err(|e| e.code);
+        assert_eq!(find("src/a b.ts"), Ok(root.join("src").join("a b.ts")));
+        assert_eq!(find("~/n.txt"), Ok(home.join("n.txt")));
+        assert_eq!(find("~//n.txt"), Ok(home.join("n.txt")));
+        let full = home.join("n.txt");
+        assert_eq!(find(&full.to_string_lossy()), Ok(full.clone()));
+        for missing in ["gone.ts", "~/gone", "~other/n.txt"] {
+            assert_eq!(find(missing), Err("not_found".to_string()), "{missing}");
+        }
+        // No working folder is known.
+        let no_root = |path: &str| mentioned_file("", &home, path).map_err(|e| e.code);
+        assert_eq!(no_root("src/a.ts"), Err("bad_path".to_string()));
+        assert_eq!(no_root(&full.to_string_lossy()), Ok(full.clone()));
+        #[cfg(windows)]
+        for remote in [
+            r"\\server\share\a.txt",
+            "//server/share/a.txt",
+            r"\\?\UNC\server\share\a.txt",
+            r"\\.\C:\a.txt",
+        ] {
+            assert_eq!(find(remote), Err("bad_path".to_string()), "{remote}");
+        }
     }
 
     #[test]

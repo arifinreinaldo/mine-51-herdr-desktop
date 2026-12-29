@@ -5,25 +5,34 @@ Chat shows the Claude Code session of a pane as messages, over the terminal of t
 The user answers the questions and the permission prompts of Claude in the terminal. Chat has buttons that go there.
 
 ## Key files
-- `src-tauri/src/transcript.rs` - three read-only commands.
+- `src-tauri/src/transcript.rs` - five commands. The first three only read.
   - `transcript_read(sessionId, after, before)` returns `{ replace, more, end, lines }`.
   - `transcript_image(sessionId, offset, index)` returns a data URL.
   - `chat_image_file(root, path)` returns the bytes of an image file.
+  - `chat_save_pasted_image` takes the image as a raw body and returns the path of the saved file.
+  - `chat_reveal_file(root, path)` shows a file in Finder or Explorer. It never opens the file.
 - `src/chat/transcript.ts` - pure: `parseTranscript` makes `ChatItem`s from lines.
-- `src/chat/turn.ts` - pure: `pendingRequests` (what Claude waits for), `turnFacts`, `textRoles` (remark or answer).
+- `src/chat/turn.ts` - pure: `pendingRequests` (what Claude waits for), `turnFacts`, `textRoles` (remark or answer), `rowMarks` (heads and day lines).
 - `src/chat/queue.ts` - pure: `createChatQueue`, the messages that wait for Claude, by pane.
+- `src/chat/mentions.ts` - pure: `mentionParts` finds file mentions, `splitDraft` and `joinDraft` change a draft to quote, text and files and back.
+- `src/chat/reply.ts` - pure: the string form of a quote (`makeQuote`, `quoteForm`, `splitQuote`).
+- `src-tauri/src/agent_suspend.rs` - `herdr_cli` with `send_claude` (`message_text`, `prompt_state`), `claude_ready` (`ClaudeRules`) and `stop_claude` (`is_returned`). See [[agent-suspend]].
+- `src-tauri/src/folder_picker.rs` - `pick_files`, the file dialog of the add button.
 - `src/chat/markdown.ts` - `renderMarkdown`, `codeCard`, `shortened`, `imagePaths`.
 - `src/ui/chatView.ts` - `createChatView`: header, messages, facts line, queue, footer, message box, scroll place, image tiles.
+- `src/chat/model.ts` - `modelUse` (the model and the effort from the transcript), `modelGroups`, `hasEffort`.
+- `src/ui/modelMenu.ts` - `createModelLabel`: the label next to Send and its menu.
 - `src/ui/zoomImage.ts` - `createZoomImage`: the enlarged image with its zoom.
-- `src-tauri/src/agent_suspend.rs` - `HerdrCliOp::SendClaude`, `message_text`, `prompt_state`: the send.
 - `src/dragDropFiles.ts` - a file drop on a pane with Chat goes to `addFilesToChat`.
 - `src/appChat.ts` - the controller: `initChat`, `toggleChat`, `applyChatZoom`.
 - `src/paneChrome/paneChrome.ts` - `onPaneBoxes` gives the position of each pane.
-- `index.html` - `#chat-btn` (in `#tab-strip`, after `#kanban-btn`), `#chat-layer` (in `#terminal-wrap`).
+- `index.html` - `#chat-layer` (in `#terminal-wrap`).
 
 ## Open and close
-- The button, `View ▸ Chat` or the shortcut `view.chat` toggles Chat for the focused pane. Each pane has its own Chat.
-- Each Claude terminal without Chat has the switch `Chat | Terminal` at the top right, as the Chat header does (`syncSwitches`). It covers a small part of the terminal text. A pane of 300 px or less has no switch.
+- Chat is the first view of a Claude (`openByDefault`). It opens when a pane with Claude shows. A Claude with the status `unknown` or `blocked` stays in the terminal, because the user answers there. Chat opens after the answer, also after "Answer in Terminal".
+- "Terminal" or the shortcut closes Chat. Then the pane keeps the terminal until the pane or Cowbell closes (`terminals`). It is not saved.
+- The switch, `View ▸ Chat` or the shortcut `view.chat` toggles Chat for the focused pane. Each pane has its own Chat.
+- Each Claude terminal without Chat has the switch `Chat | Terminal` at the top right, as the Chat header does (`syncSwitches`). It covers a small part of the terminal text. A pane of 300 px or less has no switch: use the menu or the shortcut.
 - The shortcut is Cmd+Shift+L on macOS and Ctrl+Shift+L on Windows.
 - Chat opens in a pane that runs Claude, or in a pane with a suspended Claude. In another pane a notice shows.
 - If kanban, a file or a diff covers the pane, the toggle closes the cover. An open Chat stays open.
@@ -50,9 +59,15 @@ The user answers the questions and the permission prompts of Claude in the termi
 - `textRoles` gives the classes `is-remark` (dim) and `is-answer` (larger). They are not in `sig`, so a change draws no node again. The last turn has an answer only when Claude stopped.
 - A rule that cannot decide shows the content.
 
+## Message rows
+- Each user message has a head with the time. Claude has a head on its first row after a user message. A line shows the day before the first row of each day.
+- Heads and day lines are separate rows with their own keys. They hold no scroll place, because they can go when older messages load.
+- A message has a tool bar on hover: "Reply" and "Copy". Copy takes the raw text of the transcript.
+
 ## Pending request
 - When Claude is blocked, the footer is a card with each `waiting` call after the last user message. The full command shows, and "Scroll to see all of it" shows while a part is out of view.
 - An input with an unknown shape shows as JSON.
+- In a low pane, the card keeps two lines of the command. The queue, the line under the box and then the box get smaller. The box scrolls, and its buttons stay in view.
 - Without a call, or with only an `Agent` or `Task` call, the card says "Chat can't see the request. Check the terminal." A subagent writes in its own transcript.
 - Each status change starts a read (`expectRead`). Only a read that started after the change makes `chat.fresh` true. Before that, the card says "Claude is waiting for your answer", and no facts show. After 3 s (`REQUEST_MS`) the card says "can't see".
 - With an `Agent` or `Task` call that has no result, the title says that the call only may be the request. A background subagent has a result at once, so Chat cannot know that it waits.
@@ -66,16 +81,36 @@ The user answers the questions and the permission prompts of Claude in the termi
 - A background command that fails later does not count as a failure: its result only says that it started.
 
 ## Queue
-- While Claude works or is blocked, Enter adds the message to the queue of the pane. A message also waits behind another one, and for 5 s after a send if Claude did not start.
+- While Claude works on a turn or is blocked, Enter adds the message to the queue of the pane. A message also waits behind another one, and for 5 s after a send if Claude did not start.
 - Cowbell holds the queue, because nothing outside Claude Code can remove one message from the queue of Claude.
 - `runQueues` runs on each snapshot and each 250 ms while a message waits, also without a Chat. It sends the first message when Claude is idle or done for 1 s (`IDLE_MS`).
 - After a send it waits until Claude worked and stopped, or 5 s if Claude does not start (`START_MS`).
+- herdr also says `working` while only a background agent runs. Claude can take a message then. `claude_ready` reads the rules of `herdr agent explain`: `ready` means that `background_agents_working` and `live_prompt_box` match, and that `live_turn_working` and all `blocked` rules do not. All else is `busy`, or `free`. A missing rule or an error is "no answer".
+- `free`: as `ready`, but without `background_agents_working`. After a stop with a background agent, Claude shows only its prompt. A turn looks the same for a short time before it draws. So `free` counts after a stop from Chat, or after two such answers with 2 s between them. The question directly before a send only confirms a `free` that counts already (`isFree` in `queue.ts`).
+- Cowbell asks each 3 s (`READY_MS`) for a visible Chat or a waiting message, and each second in the 5 s after a send. It asks again directly before each automatic send, after the session check. Enter during `working` asks once and waits at most 1.5 s (`ENTER_MS`).
+- After a send to a `working` Claude, the status does not show that Claude started. Only the answer `busy` to a question from after the send shows it (`sent.worked`). Do not set `worked` from the status there: two messages would go in one turn.
+- A background MCP task (`background_mcp_task_working`) can hold the queue in the same way. `free` can solve this. Nobody tested it.
+- If Claude leaves during the question of Enter, the text stays in the box.
+- "Edit" puts a queued message in the message box. The message stays at its place, and no message goes before Save or Cancel. `beforeEdit` in `chatView.ts` keeps the draft. The edit ends without a change when the Chat closes.
+- A stopped queue shows its reason and "Continue", which sends the first message.
 - "Send now" sends one message at once. Claude then reads it during the turn. A blocked, suspended or ended Claude has no such button.
-- A failed send keeps the message, shows the reason and stops the queue. Only "Send now" on the failed message or its X starts it again. After `send_unknown` or `prompt_not_sent`, look at the terminal first: a second send can double the message.
-- Another Claude also stops the queue: Claude left the pane without a suspend, or the session id changed (`/clear` too). "Send now" on any message starts it again.
+- A failed send keeps the message, shows the reason and stops the queue. Only a new send of the failed message, a saved edit of it or its X starts it again. After `send_unknown` or `prompt_not_sent`, look at the terminal first: a second send can double the message.
+- Another Claude also stops the queue: Claude left the pane without a suspend, or the session id changed (`/clear` too). "Send now" or "Continue" starts it again.
 - The snapshot has no session ids. `sendDue` therefore lists the agents before each automatic send. An unknown id does not stop the queue. If the list fails, the message waits, a note says so, and Cowbell tries again after 2 seconds. If Claude was away (suspended, or not in a snapshot), its known session must show again. If the id is unknown then, the queue stops.
+- "Queued. Claude reads it next." goes away when Claude is ready, idle or done.
 - If no visible Chat can show the reason, a notice shows it.
 - The queue is in memory. It ends with its pane and with Cowbell. A snapshot without panes (a starting server) does not end it.
+
+## Stop
+- Ctrl+C in a Chat stops the turn of Claude. On macOS, Cmd+C does the same without a selection. On Windows, Ctrl+C with a selection copies. `isStopKey` in `src/shortcuts.ts` has the rules. The button left of Send does the same.
+- The key is not in `SHORTCUTS`, so the router leaves it alone and the terminal keeps its Ctrl+C. The Chat view handles it.
+- `stop_claude` sends one `esc`, and only if `live_turn_working` matches and no `blocked` rule matches. Otherwise it gives `not_working` and sends no key. It never sends Ctrl+C, because two of them close Claude.
+- Then it waits up to 3 s for the end of the turn. After that it gives `stop_unknown`.
+- If Claude did not answer yet, it puts the message back in the terminal prompt. Chat gives Rust the text of its last message (`turnText`) if the box is empty. Rust clears the prompt only if it was empty before, and if the draft is that text (`is_returned`). Then Chat puts the text in the box.
+- The compare ignores whitespace. A part of the text counts only with 3 lines or more, because the prompt shows some lines of a long text. A shorter part can be a word that the user typed. A `[Pasted text #1]` placeholder stays in the terminal.
+- `claimPane` (`src/appAgentSuspend.ts`) holds the pane during the stop, so the keys of a suspend, a resume or a rename do not mix with it.
+- A stop pauses a queue with messages (`pause`), before the key goes. "Continue" and "Send now" start it again.
+- A message in Claude's own queue (after "Send now" during a turn) starts after the stop. Then `stop_claude` can give `stop_unknown`, because a new turn runs.
 
 ## Message box
 - The box shows while Claude is idle, works or is blocked. A suspended or ended Claude shows the footer with its button instead. The text stays.
@@ -87,10 +122,21 @@ The user answers the questions and the permission prompts of Claude in the termi
 - `message_text` removes control characters: ESC can end the bracketed paste. It adds a space after a message with `@`, because the file picker of Claude takes the Enter after `@path`. It does the same after a final `\`, because `\` and Enter make a new line.
 - After the send, Rust reads the prompt again for 2 s. Text that stays there gives `prompt_not_sent`.
 - herdr finishes a send that it started, also after a timeout of the CLI. Such a result gives `send_unknown`, and the note tells the user to look first.
-- The user can type on during a send. `withoutSent` takes only the sent text out of the box.
+- The user can type on during a send. `withoutSent` takes only the sent text and files out of the box.
 - A failed send keeps the text and shows the reason. `SEND_ERRORS` in `appChat.ts` has the texts.
 - `drafts` keeps the unsent text of a closed Chat until its pane closes or Cowbell stops.
-- A dropped file goes in as `@path`, or as `@"path"` if the path has a space or another special character.
+- The add button opens the file dialog (`pick_files`). While files are over the pane, the box shows how many it takes (`showChatDrop`).
+- Added files, dropped files and pasted images show as tiles above the text. A click on the name shows the file in its folder. X removes the tile, and Backspace in an empty box removes the last one.
+- The draft is one string: the quote, the text, then a mention for each tile. `setDraft` makes tiles from the mentions at the end. So a mention that the user typed at the end is a tile after a close and a new open.
+- The quote of a reply has the form `Replying to your message from 14:31:`, then lines with `> `, then an empty line. An empty quote line is `>`. A text is a quote only if `quoteForm` gives the same string again.
+- A quote has at most 1,000 characters. An `@` that can start a file mention becomes `(at)`, or Claude would attach the file again.
+- A click on the quote of a sent message goes to the quoted message if exactly one earlier message in memory has the text.
+- The line under the box tells the state of Claude and what Return does.
+- A mention is `@path`, or `@"path"` if the path has a space or another special character. A path with a quote or a new line cannot be a mention, so it goes in the text.
+- A paste with an image and no text saves the image. A paste with text stays a normal paste, but the names of the pasted image files do not count as text. Send waits for the save.
+- `chat_save_pasted_image` writes `pasted-<date>-<time>-<n>.<ext>` in `chat-images` of the app cache. The time is UTC. Only the user can read the file. Each paste deletes the files in this folder that are older than 30 days.
+- `thumbs` in `chatView.ts` keeps the small pictures of the tiles until Cowbell stops.
+- A user message and a queue row show the file name in place of a mention. In a user message the name is a link that calls `chat_reveal_file`. `@name` without a separator stays text. A package name such as `@scope/name` looks like a path, so it is a link too.
 - macOS smart quotes change `"` while the user types. The box has `spellcheck` off, and `fixMentions` repairs the quotes of a mention at the send.
 - When a new Claude Code refuses each message with "Claude is not at its prompt", start with `prompt_state`.
 
@@ -101,11 +147,12 @@ The user answers the questions and the permission prompts of Claude in the termi
 - `place()` adds the pane to `chatPanes` before it moves the focus. A blur can end an IME composition, and that text must not reach the terminal.
 - Menus and dialogs give the focus to the keyboard capture when they close. `syncFocus` then moves it to the visible Chat.
 - `syncFocus` does not take the focus from a text field, a dialog or a view that covers the pane.
+- A notice shows above the message box and its trays (`placeNotices` in `src/appApi.ts`).
 - `initChat` runs after `initSourceControl`, `initFiles` and `initKanban`. Their focus listeners must run first.
 
 ## Width
 - The messages and the message box use the full width of the pane, with 16 px at each side.
-- Under 560 px of pane width, a container query makes the padding smaller and hides the age.
+- Under 560 px of pane width, a container query makes the padding smaller and hides the age. Under 480 px, the key hint under the box hides.
 - An enlarged image opens in a dialog. With one pane in a window of 1500 px or more, it opens beside the messages (`.chat-preview`).
 - Images show as thumbnails of 160 px or less. A click on the thumbnail or `Open` enlarges the image.
 - An image that the user mentions with `@` is an `attachment` line of type `file` in the transcript. Rust gives it an image block, and `parseTranscript` adds it to the message.
@@ -119,12 +166,14 @@ The user answers the questions and the permission prompts of Claude in the termi
 - Do not log transcript text or messages. They are private. A message is an argument of the `herdr` process for a moment, so other programs of the same user can see it.
 - Rust accepts only a valid session id, and refuses a path outside the projects folder.
 - `chat_image_file` refuses a path outside the folder of the agent.
+- `chat_reveal_file` takes any local path, because the user can mention any file. It refuses a UNC or device path before it touches the file system, because an access can send credentials.
+- The page chooses no name and no folder for a pasted image. Rust reads the type from the bytes, and refuses a folder that is a link.
 - Rust reads the size of an image from its header before the page decodes it. It accepts PNG, JPEG, GIF and WebP.
 - An item that fails to draw shows a short note. The rest of the chat still shows.
 - The transcript is untrusted: do not index a `Value` by key to change it (a wrong shape panics, and a release build aborts), and do not let a small text build many nodes.
 
 ## Limits
-- A message has at most 15,000 characters. The box takes no pasted images, and has no menu for `/` or `@`.
+- A message has at most 15,000 characters, with its quote. The box has no menu for `/` or `@`.
 - A user who types in the same pane from another herdr client during a send can mix the two texts.
 - Memory: at most 600 lines for each Chat. A Chat that follows the end then keeps the newest 400. The buttons load older messages and go back to the newest.
 - A text value over 256 KiB is cut, with a note.
@@ -138,6 +187,15 @@ The user answers the questions and the permission prompts of Claude in the termi
 - Each read of older messages scans the whole file. 25 MB takes about 10 ms.
 
 ## Edges
-- Tests: `tests/unit/chat/`, `tests/unit/paneChrome/paneBoxes.test.ts`, Rust tests in `src-tauri/src/transcript.rs`.
+- Tests: `tests/unit/chat/`, `tests/unit/paneChrome/paneBoxes.test.ts`, Rust tests in `src-tauri/src/transcript.rs` and `agent_suspend.rs`.
 - No unit test covers the menu item and the shortcut.
 - `invokeSafe` hides the error code. Image loads use `invoke`, because the view reads `code`.
+
+## Model and effort
+- The label shows `message.model` and `effort` of the last reply. The answers of `/model` and `/effort` in the transcript change it before the next reply. Before the first reply, it uses the status line data (`usagePayload`), if there is any. Else it hides.
+- After a change of the model, the effort is not known until the next reply. Then the label has no bars.
+- A choice runs the op `set_claude` of `herdr_cli`. It types `/model <id>` or `/effort <level>` in an empty prompt of a Claude that does no turn. It waits up to 6 seconds for the answer below that command.
+- Claude can ask "Switch model?", because the next reply reads the whole chat again. `set_claude` presses Enter only if "Yes" is selected. During this, Chat shows no permission card (`changing`), and no message goes out.
+- Claude Code 2.1.358 saves both as the default for new sessions: `model`, and `modelSettings.<id>.effortLevel` for each model. `max` holds for the session only.
+- `Haiku 4.5` takes `/effort`, but does not use it. Its replies have no `effort`. All other models of the list have the five levels.
+- The list is `CLAUDE_MODELS` in `src/claudeModels.ts`. Add new models there, the newest of a family first. The other functions of that file have no user now.

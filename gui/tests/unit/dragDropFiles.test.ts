@@ -8,12 +8,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   addFilesToChat: vi.fn(),
+  showChatDrop: vi.fn(),
   api: vi.fn(),
   invokeSafe: vi.fn(),
   showInfoNotice: vi.fn(),
   drop: { current: (_: unknown): void => {} },
 }));
-vi.mock("../../src/appChat", () => ({ addFilesToChat: mocks.addFilesToChat }));
+vi.mock("../../src/appChat", () => ({ addFilesToChat: mocks.addFilesToChat, showChatDrop: mocks.showChatDrop }));
 vi.mock("../../src/appApi", () => ({ api: mocks.api, invokeSafe: mocks.invokeSafe, showInfoNotice: mocks.showInfoNotice }));
 vi.mock("../../src/appDom", () => ({ canvas: document.createElement("canvas") }));
 vi.mock("../../src/appState", () => ({
@@ -51,6 +52,32 @@ describe("a drop", () => {
     await drop("chat");
     expect(mocks.showInfoNotice).toHaveBeenCalledTimes(1);
     expect(input()).toEqual([]);
+  });
+});
+
+describe("files over the window", () => {
+  it("shows them in the Chat at the pointer, until leave, drop or Escape", () => {
+    const under = document.createElement("div");
+    const elementFromPoint = vi.fn(() => under);
+    Object.assign(document, { elementFromPoint });
+    vi.stubGlobal("devicePixelRatio", 2);
+    vi.clearAllMocks();
+    wireDragDropFiles();
+    const send = (type: string, paths?: string[]): void => mocks.drop.current({ payload: { type, paths, position: { x: 20, y: 40 } } });
+    const last = (): unknown => mocks.showChatDrop.mock.lastCall;
+    send("enter", ["/a", "/b"]);
+    send("over");
+    expect(elementFromPoint).toHaveBeenLastCalledWith(10, 20);
+    expect(last()).toEqual([2, under]);
+    send("leave");
+    expect(last()).toEqual([0, null]);
+    send("over");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(last()).toEqual([0, null]);
+    send("over");
+    send("drop", []);
+    expect(last()).toEqual([0, null]);
+    vi.unstubAllGlobals();
   });
 });
 

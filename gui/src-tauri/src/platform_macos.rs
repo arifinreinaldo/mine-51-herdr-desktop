@@ -95,6 +95,25 @@ pub fn has_disk_prefix(path: &Path) -> bool {
     true
 }
 
+/// Makes a folder that only the user can open. It is no error when the folder exists.
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+}
+
+/// Makes a new file that only the user can read. An existing file or link is an error.
+pub fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
 pub const HERDR_EXE_NAME: &str = "herdr";
 
 /// The herdr socket belongs to another user or has the wrong permissions.

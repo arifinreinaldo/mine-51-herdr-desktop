@@ -16,10 +16,10 @@ const NOT_CLAUDE = "The focused pane is not running Claude Code";
 const BUSY = "Wait until Claude is idle";
 
 describe("CLAUDE_MODELS", () => {
-  it("has 13 unique ids, each one safe to type", () => {
+  it("has 15 unique ids, each one safe to type", () => {
     const ids = CLAUDE_MODELS.map((m) => m.id);
-    expect(ids).toHaveLength(13);
-    expect(new Set(ids).size).toBe(13);
+    expect(ids).toHaveLength(15);
+    expect(new Set(ids).size).toBe(15);
     for (const id of ids) expect(modelSwitchEvents(id, key)).not.toBeNull();
   });
 
@@ -75,9 +75,9 @@ describe("modelMenuItems", () => {
 
   it("separates the families and ends with the disabled default note", () => {
     const items = modelMenuItems("", false, vi.fn());
-    expect(items.filter((i) => i.separatorBefore).map((i) => i.label)).toEqual(["Sonnet 5.5", "Haiku 5.5", "Fable 5.2", NOTE]);
+    expect(items.filter((i) => i.separatorBefore).map((i) => i.label)).toEqual(["Sonnet 5.6", "Haiku 5.5", "Fable 5.2", NOTE]);
     expect(items[items.length - 1]).toMatchObject({ id: "default-note", label: NOTE, disabled: true });
-    expect(items.filter((i) => !i.disabled)).toHaveLength(13);
+    expect(items.filter((i) => !i.disabled)).toHaveLength(15);
   });
 
   it("disables every item when blocked", () => {

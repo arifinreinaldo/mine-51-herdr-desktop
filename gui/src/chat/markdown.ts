@@ -380,19 +380,23 @@ export function codeCard(code: string, label: string): HTMLElement {
 function copyButton(code: string): HTMLElement {
   const button = el("button", "chat-copy", "Copy");
   button.type = "button";
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  button.addEventListener("click", () => {
-    void writeToClipboard(code).then((ok) => {
-      button.textContent = ok ? "Copied" : "Couldn't copy";
-      button.classList.toggle("is-error", !ok);
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        button.textContent = "Copy";
-        button.classList.remove("is-error");
-      }, COPY_FEEDBACK_MS);
-    });
+  copyOnClick(button, code, (result) => {
+    button.textContent = result === null ? "Copy" : result ? "Copied" : "Couldn't copy";
+    button.classList.toggle("is-error", result === false);
   });
   return button;
+}
+
+/** `show` gets the result, and `null` after a moment. */
+export function copyOnClick(button: HTMLButtonElement, text: string, show: (result: boolean | null) => void): void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  button.addEventListener("click", () => {
+    void writeToClipboard(text).then((ok) => {
+      show(ok);
+      clearTimeout(timer);
+      timer = setTimeout(() => show(null), COPY_FEEDBACK_MS);
+    });
+  });
 }
 
 /** Shows the first 16 lines when there are more than 24, with "Show all". */

@@ -9,14 +9,16 @@ import { MODIFIER_CONTROL } from "./input/keymap";
 import type { MenuItemSpec } from "./ui/menu";
 import { sessionForPane, type SessionUsage } from "./usage";
 
-/** From the claude-api model table (cached 2026-11-03), Mythos left out.
+/** From the claude-api model table (cached 2026-11-03) and Claude Code 2.1.358, Mythos left out.
  * `label` equals the statusLine `model.display_name`; that marks the current model. */
 export const CLAUDE_MODELS: readonly { id: string; label: string }[] = [
+  { id: "claude-opus-5-6", label: "Opus 5.6" },
   { id: "claude-opus-5-5", label: "Opus 5.5" },
   { id: "claude-opus-5", label: "Opus 5" },
   { id: "claude-opus-4-8", label: "Opus 4.8" },
   { id: "claude-opus-4-7", label: "Opus 4.7" },
   { id: "claude-opus-4-6", label: "Opus 4.6" },
+  { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
   { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
   { id: "claude-sonnet-5", label: "Sonnet 5" },
   { id: "claude-sonnet-4-6", label: "Sonnet 4.6" },
