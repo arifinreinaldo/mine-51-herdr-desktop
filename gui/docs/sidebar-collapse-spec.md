@@ -4,11 +4,11 @@ Design, approved by the user on 2026-12-29: https://claude.ai/artifact/NwNGiukMf
 Start after the Chat view change is reviewed and committed. Both change `src/style.css` and `src/appSidebarResize.ts`.
 
 ## Behaviour
-- The sidebar has two forms: open (as today) and a 56 px strip. It never hides completely.
+- The sidebar has two forms: open and a 56 px strip. It never hides completely.
 - The toggle button is in the sidebar header, in both forms. The tab strip has no sidebar button.
-- The strip shows one row for each workspace: a 32 px icon in the workspace color, with a unique code of two characters.
+- Each workspace has a 32 px icon in its color, with a unique code of two characters. Both forms show it, as in the design. It replaces the color bar and the status dot of the row.
 - A mark on the corner of the icon shows blocked, working or done. Each status has its own shape and color, from the theme.
-- Hover or keyboard focus on a row shows a label with the name, the status and the branch.
+- Hover or keyboard focus on a row shows a label with the name, the status and the branch. An idle workspace shows no status.
 - The strip also has the New Workspace button. It does not show the file tree or Source Control. Source Control opens the sidebar, as today.
 
 | Window width | Closed | The toggle opens |

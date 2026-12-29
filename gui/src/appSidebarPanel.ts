@@ -5,7 +5,7 @@ import { agentDisplayName } from "./agentText";
 import { api, errorMessage, showErrorNotice } from "./appApi";
 import { requireConnected } from "./appConnectionGuard";
 import { overlayRoot, sidebarEl } from "./appDom";
-import { closeSidebarDrawer, openSidebarDrawer } from "./appSidebarResize";
+import { closeSidebarDrawer, openSidebarDrawer, sidebarTip } from "./appSidebarResize";
 import { isFilesExpanded, toggleWorkspaceFiles, workspaceFilesElement } from "./appFiles";
 import { currentThemeDef, tabLabel, updateWorkspaceColorTitlebarVar } from "./appLookups";
 import { appState, persistSettings, statusAge } from "./appState";
@@ -212,6 +212,7 @@ export function renderSidebarNow(force = false): void {
       },
     },
   );
+  sidebarTip.refresh();
   updateWorkspaceColorTitlebarVar();
 }
 

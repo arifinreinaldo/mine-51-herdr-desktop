@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — collapsing sidebar
+
+- The sidebar collapses to a 56 px strip of icons with unique codes, and does not hide. Hover or focus shows the name, the status and the branch. The toggle moved from the tab strip to the sidebar header. This replaces the 52 px rail and the color bar. Page: `areas/workspace-ui.md`.
+
 ## 2026-12-29 — narrow windows
 
 - The window can be 480 px wide. The sidebar becomes a 52 px rail under 840 px and hides under 600 px. The toggle then opens it as a drawer. The status bar, menus and popovers fit. Chat shows an enlarged image beside the messages from 1500 px. Pages: `areas/workspace-ui.md`, `areas/chat.md`.

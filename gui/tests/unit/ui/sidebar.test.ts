@@ -80,10 +80,39 @@ afterEach(() => {
   overlayRoot.remove();
 });
 
-describe("the initial for the narrow rail", () => {
-  it.each([[" herdr", "H"], ["🐄 farm", "🐄"], ["", ""]])("label %j gives %j", (label, initial) => {
-    renderSidebar(listEl, overlayRoot, [{ ...workspaces()[0], label }], new Map(), {}, DARK_MODERN_COLORS, makeCallbacks());
-    expect(listEl.querySelector<HTMLElement>(".ws-name")!.dataset.initial).toBe(initial);
+describe("focus on a row", () => {
+  it("stays on its workspace after a rebuild", () => {
+    render(makeCallbacks());
+    listEl.querySelector<HTMLElement>('[data-workspace-id="w1"]')!.focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    render(makeCallbacks());
+    expect((document.activeElement as HTMLElement).dataset.workspaceId).toBe("w1");
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true }); // the list must not jump
+    focus.mockRestore();
+  });
+});
+
+describe("the icon of a row", () => {
+  const rows = (...over: Partial<SidebarWorkspace>[]): HTMLElement[] => {
+    const list = over.map((o, i) => ({ ...workspaces()[0], workspace_id: `w${i}`, ...o }));
+    renderSidebar(listEl, overlayRoot, list, new Map(), { w0: 0 }, DARK_MODERN_COLORS, makeCallbacks());
+    return Array.from(listEl.querySelectorAll<HTMLElement>(".ws"));
+  };
+
+  it("has a unique code, the workspace color and the status", () => {
+    const icons = rows({ label: "Field App", agent_status: "working" }, { label: "Fast Api" }).map((r) => r.querySelector<HTMLElement>(".ws-icon")!);
+    expect(icons.map((icon) => icon.textContent)).toEqual(["FA", "FS"]);
+    expect(icons.map((icon) => icon.style.getPropertyValue("--ws-color") !== "")).toEqual([true, false]);
+    expect(icons[0].querySelector(".status-dot--working")).not.toBeNull();
+  });
+
+  it("gives the text for the label beside the strip", () => {
+    const list = rows(
+      { agent_status: "working", branch: "main" },
+      { agent_status: "blocked", branch: "main", attention: { kind: "blocked", ageLabel: "3m" } },
+      { agent_status: "idle", branch: null },
+    );
+    expect(list.map((r) => r.dataset.tip)).toEqual(["working · main", "blocked · 3m · main", "no git"]);
   });
 });
 

@@ -69,6 +69,7 @@ function applyShortcutHints(): void {
   document.getElementById("tab-plus")?.setAttribute("title", `New Tab (${newTab})`);
   const hint = document.querySelector(".sidebar-footer__hint");
   if (hint) hint.textContent = newWorkspace;
+  document.getElementById("sidebar-footer")?.setAttribute("title", `New Workspace… (${newWorkspace})`); // the strip hides the hint
 }
 
 function paintChromeSkeleton(): void {

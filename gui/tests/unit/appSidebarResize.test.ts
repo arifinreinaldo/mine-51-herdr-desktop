@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The sidebar button of the tab strip: its pressed state, its click, and where the focus goes.
+// The button in the sidebar header: the strip, the drawer, and where the focus goes.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { diffViewEl, fileViewerEl, keyboardCapture as capture, mainEl, sidebarEl, sidebarToggleBtn, terminalWrapEl } from "../../src/appDom";
@@ -20,6 +20,7 @@ vi.mock("../../src/appDom", () => {
   const view = () => Object.assign(document.createElement("div"), { tabIndex: -1, hidden: true });
   return {
     mainEl: document.createElement("div"),
+    overlayRoot: document.createElement("div"),
     sidebarToggleBtn: document.createElement("button"),
     sidebarEl: document.createElement("div"),
     terminalWrapEl: document.createElement("div"),
@@ -47,10 +48,13 @@ const toggle = vi.fn(() => {
 describe("sidebar toggle button", () => {
   beforeAll(() => {
     sidebar.id = "sidebar";
-    sidebar.append(sidebarEl, commitBox);
+    const sourceControl = document.createElement("section");
+    sourceControl.id = "source-control";
+    sourceControl.append(commitBox);
+    sidebar.append(sidebarToggleBtn, sidebarEl, sourceControl);
     terminalWrapEl.append(capture, diffViewEl, fileViewerEl);
     mainEl.append(sidebar, terminalWrapEl);
-    document.body.append(sidebarToggleBtn, mainEl, diff);
+    document.body.append(mainEl, diff);
     registerKeyboardCapture(capture);
     vi.stubGlobal("matchMedia", (query: string) => {
       expect(query).toBe("(max-width: 839.98px)");
@@ -67,19 +71,20 @@ describe("sidebar toggle button", () => {
     (document.activeElement as HTMLElement | null)?.blur();
   });
 
-  it("aria-pressed follows the sidebar", () => {
-    expect(sidebarToggleBtn.getAttribute("aria-pressed")).toBe("true");
+  it("the button and the strip follow the sidebar", () => {
+    expect(sidebarToggleBtn.getAttribute("aria-expanded")).toBe("true");
     mocks.appState.settings.sidebarVisible = false;
     applySidebarVisibility();
-    expect(sidebarToggleBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(mainEl.classList.contains("sidebar-hidden")).toBe(true);
+    expect(sidebarToggleBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(mainEl.classList.contains("sidebar-strip")).toBe(true);
   });
 
   it("a click runs the toggle once and gives the terminal the lost focus", () => {
-    expect(sidebarToggleBtn.title).toBe("Toggle Sidebar (Ctrl+Shift+B)");
+    expect(sidebarToggleBtn.title).toBe("Collapse Sidebar (Ctrl+Shift+B)");
     sidebarToggleBtn.click();
+    expect(sidebarToggleBtn.title).toBe("Expand Sidebar (Ctrl+Shift+B)");
     expect(toggle).toHaveBeenCalledTimes(1);
-    expect(sidebarToggleBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(sidebarToggleBtn.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(capture);
   });
 
@@ -92,10 +97,31 @@ describe("sidebar toggle button", () => {
     expect(document.activeElement).toBe(diff);
   });
 
-  it("hiding the sidebar moves the focus out of it", () => {
+  it("the strip moves the focus out of a part that it hides, also from the menu and a narrow window", () => {
+    for (const collapse of [() => sidebarToggleBtn.click(), toggle, () => setNarrow(true)]) {
+      commitBox.focus();
+      collapse();
+      expect(mainEl.classList.contains("sidebar-strip")).toBe(true);
+      expect(document.activeElement).toBe(capture);
+      setNarrow(false);
+      mocks.appState.settings.sidebarVisible = true;
+      applySidebarVisibility();
+    }
+  });
+
+  it("a collapse keeps an open diff and leaves no focus in the strip", () => {
+    diffViewEl.hidden = false;
     commitBox.focus();
-    sidebarToggleBtn.click();
+    toggle();
+    expect(document.activeElement).toBe(diffViewEl);
+    diffViewEl.hidden = true;
+    toggle();
+    const newWorkspace = document.createElement("button");
+    sidebar.append(newWorkspace);
+    newWorkspace.focus();
+    toggle();
     expect(document.activeElement).toBe(capture);
+    newWorkspace.remove();
   });
 
   describe("under 840px", () => {
@@ -131,12 +157,12 @@ describe("sidebar toggle button", () => {
 
     it("the toggle opens the drawer and keeps the saved visibility", () => {
       expect(isOpen()).toBe(true);
-      expect(sidebarToggleBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(sidebarToggleBtn.getAttribute("aria-expanded")).toBe("true");
       expect(document.activeElement).toBe(row());
       expect(mocks.appState.settings.sidebarVisible).toBe(true);
       sidebarToggleBtn.click();
       expect(isOpen()).toBe(false);
-      expect(sidebarToggleBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(sidebarToggleBtn.getAttribute("aria-expanded")).toBe("false");
       expect(document.activeElement).toBe(capture);
       expect(mocks.appState.settings.sidebarVisible).toBe(true);
     });
@@ -166,13 +192,13 @@ describe("sidebar toggle button", () => {
       setNarrow(false);
       expect(isOpen()).toBe(false);
       expect(document.activeElement).toBe(row()); // the sidebar still shows
-      expect(sidebarToggleBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(sidebarToggleBtn.getAttribute("aria-expanded")).toBe("true");
       mocks.appState.settings.sidebarVisible = false;
       setNarrow(true);
       openSidebarDrawer();
       setNarrow(false);
       expect(document.activeElement).toBe(capture);
-      expect(mainEl.classList.contains("sidebar-hidden")).toBe(true);
+      expect(mainEl.classList.contains("sidebar-strip")).toBe(true);
     });
 
     it("focus on the terminal goes to a row, also with a view that takes the focus back", async () => {

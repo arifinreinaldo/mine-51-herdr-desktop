@@ -5,12 +5,13 @@
 import { focusKeyboardCapture, keyboardCaptureReturnTarget } from "../keyboard/focusCapture";
 import { DIRECT_FOCUS_SLOT_COUNT, shortcutDisplay } from "../shortcuts";
 import { DEFAULT_WORKSPACE_PALETTE, resolveWorkspacePaletteColor, type ThemeColors } from "../themes/tokens";
+import { workspaceCodes } from "../workspace/codes";
 import { LAST_FOCUS_SHORTCUT_DIGIT } from "../workspace/focusByIndex";
 import { openConfirmPopover, type ConfirmPopoverAgentList } from "./confirmPopover";
 import type { MenuItemSpec } from "./menu";
 import { openMenu } from "./menu";
 import { createSidebarDrag } from "./sidebarDrag";
-import { createStatusDotOrSlot } from "./statusDot";
+import { createStatusDotOrSlot, statusWord } from "./statusDot";
 import { startInlineRename } from "./tabs";
 
 /** Finding #5/#14: the render-guard region a workspace inline rename
@@ -187,6 +188,7 @@ function createClaudeMark(): SVGSVGElement {
 
 function renderRow(
   workspace: SidebarWorkspace,
+  codeText: string,
   all: readonly SidebarWorkspace[],
   overlayRoot: HTMLElement,
   colorIndex: number | undefined,
@@ -221,20 +223,21 @@ function renderRow(
     callbacks.onToggleFiles(workspace.workspace_id);
   });
 
-  row.appendChild(createStatusDotOrSlot(workspace.agent_status));
+  // The strip shows only this icon (`.sidebar-strip` in `style.css`).
+  const icon = document.createElement("span");
+  icon.className = "ws-icon";
+  if (colorIndex !== undefined) icon.style.setProperty("--ws-color", resolveWorkspacePaletteColor(colorIndex, theme));
+  const code = document.createElement("span");
+  code.setAttribute("aria-hidden", "true");
+  code.textContent = codeText;
+  icon.append(code, createStatusDotOrSlot(workspace.agent_status));
+  row.appendChild(icon);
 
   const nameRow = document.createElement("div");
   nameRow.className = "ws-name-row";
-  if (colorIndex !== undefined) {
-    const chip = document.createElement("span");
-    chip.className = "ws-chip";
-    chip.style.background = resolveWorkspacePaletteColor(colorIndex, theme);
-    nameRow.appendChild(chip);
-  }
   const name = document.createElement("span");
   name.className = "ws-name";
   name.textContent = workspace.label;
-  name.dataset.initial = [...workspace.label.trim()][0]?.toUpperCase() ?? ""; // for the 52px rail
   nameRow.appendChild(name);
   if (workspace.hasClaude) nameRow.appendChild(createClaudeMark());
   row.appendChild(nameRow);
@@ -272,6 +275,11 @@ function renderRow(
     noGit.textContent = "no git";
     meta.appendChild(noGit);
   }
+  // The label beside the strip (`sidebarTip.ts`).
+  const quiet = workspace.agent_status === "idle" || workspace.agent_status === "unknown";
+  const state = attention.kind !== "branch" ? (meta.textContent ?? "") : quiet ? "" : statusWord(workspace.agent_status);
+  row.dataset.tip = [state, workspace.branch ?? "no git"].filter(Boolean).join(" · ");
+  row.setAttribute("aria-description", row.dataset.tip);
   row.appendChild(meta);
 
   const closeBtn = document.createElement("span");
@@ -469,11 +477,13 @@ export function renderSidebar(
 ): void {
   // Detaching blurs: put focus back on a node that survives (the files tree) after the rebuild.
   const focused = document.activeElement;
+  const focusedRowId = focused instanceof HTMLElement && focused.parentElement === listEl ? focused.dataset.workspaceId : undefined;
   listEl.textContent = "";
   const attachDrag = createSidebarDrag(listEl, SIDEBAR_RENDER_GUARD_REGION, callbacks.onMoveWorkspace);
+  const codes = workspaceCodes(workspaces.map((w) => w.label));
   workspaces.forEach((workspace, index) => {
     const lines = agentLinesFor(workspace.workspace_id, agentLines);
-    const row = renderRow(workspace, workspaces, overlayRoot, colorAssignment[workspace.workspace_id], theme, callbacks, lines);
+    const row = renderRow(workspace, codes[index], workspaces, overlayRoot, colorAssignment[workspace.workspace_id], theme, callbacks, lines);
     row.title = sidebarRowTooltip(workspace.label, index, workspaces.length, workspace.branch);
     attachDrag(row, index, workspace.workspace_id);
     listEl.appendChild(row);
@@ -481,4 +491,8 @@ export function renderSidebar(
   if (focused instanceof HTMLElement && focused.isConnected && listEl.contains(focused) && document.activeElement !== focused) {
     focused.focus();
   }
+  if (focusedRowId === undefined) return;
+  const again = Array.from(listEl.children).find((row) => (row as HTMLElement).dataset.workspaceId === focusedRowId);
+  if (again) (again as HTMLElement).focus({ preventScroll: true }); // the user can have scrolled away from it
+  else focusKeyboardCapture(); // its workspace closed
 }

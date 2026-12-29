@@ -309,13 +309,104 @@ button {
   min-height: 0;
 }
 
-#main.sidebar-hidden {
-  grid-template-columns: 0px 0px 1fr;
+/* The strip: one icon for each workspace. The open drawer keeps this column, so the terminal keeps its size. */
+#main.sidebar-strip,
+#main.sidebar-open {
+  grid-template-columns: 56px 0 minmax(0, 1fr);
 }
 
-#main.sidebar-hidden #sidebar,
-#main.sidebar-hidden #sidebar-resize-handle {
+:is(#main.sidebar-strip, #main.sidebar-open) #sidebar-resize-handle {
   display: none;
+}
+
+:is(#main.sidebar-strip, #main.sidebar-open) #sidebar {
+  border-right: 1px solid var(--sideBar-border);
+}
+
+.sidebar-strip :is(#source-control, #sidebar-new-workspace-btn, .ws-chevron, .ws-meta, .ws-close, .ws-files, .sidebar-header__chevron, .sidebar-header__label, .sidebar-header__spacer, .sidebar-footer span) {
+  display: none;
+}
+
+.sidebar-strip :is(.sidebar-header, .sidebar-footer) {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar-strip .ws {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  padding-inline: 0;
+}
+
+.sidebar-strip .ws .ws-icon {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+/* Not `display: none`: a screen reader reads the name. */
+.sidebar-strip .ws .ws-name-row {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* A rename shows its box beside the icon. `fixed`: the sidebar clips its content. */
+.sidebar-strip .ws .ws-name-row:has(.tab-rename-input) {
+  position: fixed;
+  left: 60px;
+  z-index: 22;
+  width: 200px;
+  height: 30px;
+  padding: 3px;
+  overflow: visible;
+  clip-path: none;
+  border-radius: 4px;
+  background: var(--editorHoverWidget-background);
+  color: var(--foreground);
+}
+
+.sidebar-tip {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  max-width: 320px;
+  padding: 6px 12px;
+  border: 1px solid var(--editorHoverWidget-border);
+  border-radius: 6px;
+  background: var(--editorHoverWidget-background);
+  color: var(--foreground);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  transform: translateY(-50%);
+}
+
+#overlay-root > .sidebar-tip {
+  pointer-events: none;
+}
+
+.sidebar-tip::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: calc(50% - 5px);
+  width: 9px;
+  height: 9px;
+  border: solid var(--editorHoverWidget-border);
+  border-width: 0 0 1px 1px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+
+.sidebar-tip :is(strong, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-tip span {
+  font-size: 12px;
+  color: var(--descriptionForeground);
 }
 
 #sidebar {
@@ -360,6 +451,20 @@ button {
   flex-shrink: 0;
 }
 
+/* As high as the tab strip beside it. */
+#sidebar > .sidebar-header {
+  height: 35px;
+}
+
+#sidebar-toggle-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sidebar-strip .sidebar-toggle__arrow {
+  transform: translateX(20px) scaleX(-1);
+}
+
 .sidebar-header__chevron {
   font-size: 14px;
   margin-right: 2px;
@@ -380,8 +485,8 @@ button {
   min-height: 44px;
   padding: 4px 12px 4px 4px;
   display: grid;
-  grid-template-columns: 16px 18px 1fr;
-  column-gap: 6px;
+  grid-template-columns: 16px 32px 1fr;
+  column-gap: 8px;
   align-content: center;
   cursor: pointer;
 }
@@ -406,13 +511,35 @@ button {
   background: var(--herdr-status-blocked);
 }
 
-/* Row 1 holds the name; the files tree (when expanded) is the last grid row. */
-.ws .status-dot,
-.ws .status-dot-slot {
+/* The workspace color and its code. The status is a mark on the corner. */
+.ws .ws-icon {
   grid-column: 2;
-  grid-row: 1;
-  align-self: center;
-  justify-self: center;
+  grid-row: 1 / span 2;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ws-color, var(--descriptionForeground)) 34%, var(--sideBar-background));
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ws .ws-icon :is(.status-dot, .status-dot-slot) {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  box-shadow: 0 0 0 2px var(--sideBar-background);
+}
+
+.ws .ws-icon .status-dot-slot {
+  box-shadow: none;
+}
+
+.ws .ws-icon .status-dot--done {
+  background: var(--sideBar-background);
 }
 
 .ws .ws-name-row {
@@ -420,15 +547,6 @@ button {
   display: flex;
   align-items: center;
   min-width: 0;
-}
-
-/* A short bar: the workspace-colour form of the active tab's top bar and the agent row's workspace label. No status glyph is a bar. */
-.ws .ws-chip {
-  width: 3px;
-  height: 14px;
-  border-radius: 1.5px;
-  margin-right: 7px;
-  flex-shrink: 0;
 }
 
 .ws .ws-name {
@@ -562,7 +680,7 @@ button {
 /* ---------------------------------------------------------------------- */
 
 #editor {
-  /* Explicit: with the sidebar hidden, auto-placement puts the editor in the 0px first column. */
+  /* Explicit: the drawer leaves the grid, and auto-placement would put the editor in the first column. */
   grid-column: 3;
   display: grid;
   /* Third row: the open-file tabs (#file-tabs), present only while a file is open. */
@@ -4849,49 +4967,24 @@ div.kanban-card--movable:focus-visible {
   }
 }
 
-/* Window width forms. Under 840px the sidebar is a 52px rail, under 600px it is hidden.
-   `.sidebar-open` shows the full sidebar as a drawer over the editor. */
+/* Window width forms. Under 840px the sidebar is the strip, and `.sidebar-open` shows the
+   full sidebar as a drawer over the editor. `appSidebarResize.ts` sets both classes. */
 #main { position: relative; }
 
-@media (max-width: 839.98px) {
-  #main { grid-template-columns: 52px 0 minmax(0, 1fr); }
-  #main.sidebar-hidden { grid-template-columns: 0 0 minmax(0, 1fr); }
-  #sidebar-resize-handle { display: none; }
-  #sidebar { border-right: 1px solid var(--sideBar-border); }
-  #main.sidebar-open #sidebar {
-    display: flex;
-    position: absolute;
-    top: 35px; /* below the tab strip, so its toggle stays reachable */
-    bottom: 0;
-    left: 0;
-    width: min(300px, 85%);
-    z-index: 21;
-    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.5);
-  }
-  #main.sidebar-open::before {
-    content: "";
-    position: absolute;
-    inset: 35px 0 0;
-    z-index: 20;
-    background: rgba(0, 0, 0, 0.5);
-  }
+#main.sidebar-open #sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(300px, 85%);
+  z-index: 21;
+  box-shadow: 8px 0 24px rgba(0, 0, 0, 0.5);
 }
 
-@media (min-width: 600px) and (max-width: 839.98px) {
-  #main:not(.sidebar-open) :is(#source-control, .ws-chevron, .ws-meta, .ws-claude, .ws-close, .ws-files, .sidebar-header__chevron, .sidebar-header__label, .sidebar-header__spacer, .sidebar-footer span) {
-    display: none;
-  }
-  #main:not(.sidebar-open) :is(.sidebar-header, .sidebar-footer) { justify-content: center; padding: 0; }
-  #main:not(.sidebar-open) .ws { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 10px 8px; }
-  #main:not(.sidebar-open) .ws .ws-chip { margin-right: 5px; }
-  #main:not(.sidebar-open) .ws .ws-name { font-size: 0; }
-  #main:not(.sidebar-open) .ws .ws-name::before { content: attr(data-initial); font-size: 14px; font-weight: 600; }
-}
-
-@media (max-width: 599.98px) {
-  #main,
-  #main.sidebar-hidden { grid-template-columns: 0 0 minmax(0, 1fr); }
-  #main:not(.sidebar-open) #sidebar { display: none; }
+#main.sidebar-open::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.5);
 }
 
 .modal { max-width: calc(100vw - 24px); }

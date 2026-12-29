@@ -1,10 +1,11 @@
-// Sidebar sash drag-resize and Ctrl+Shift+B visibility toggle support
+// Sidebar sash drag-resize, the strip, the drawer, and Ctrl+Shift+B toggle support
 // (finding #16 extraction from `main.ts`).
 
 import {
   diffViewEl,
   keyboardCapture,
   mainEl,
+  overlayRoot,
   sidebarEl,
   sidebarFooterEl,
   sidebarNewWorkspaceBtn,
@@ -19,6 +20,7 @@ import { newWorkspaceFlow } from "./appWorkspaceFlows";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import { shortcutDisplay } from "./shortcuts";
 import { focusSidebarRow } from "./ui/sidebar";
+import { wireSidebarTip } from "./ui/sidebarTip";
 
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 400;
@@ -28,13 +30,23 @@ export function applySidebarWidth(width: number): void {
   document.documentElement.style.setProperty("--sidebar-width", `${appState.sidebarWidth}px`);
 }
 
+/** The label of a row in the strip. */
+export const sidebarTip = wireSidebarTip(sidebarEl, overlayRoot, () => mainEl.classList.contains("sidebar-strip"));
+
+/** The sidebar is full (also as a drawer) or a 56px strip of icons. It never hides. */
 export function applySidebarVisibility(): void {
-  mainEl.classList.toggle("sidebar-hidden", !appState.settings.sidebarVisible);
-  const shown = isSidebarNarrow() ? isDrawerOpen() : appState.settings.sidebarVisible;
-  sidebarToggleBtn.setAttribute("aria-pressed", String(shown));
+  const full = isSidebarNarrow() ? isDrawerOpen() : appState.settings.sidebarVisible;
+  mainEl.classList.toggle("sidebar-strip", !full);
+  sidebarToggleBtn.setAttribute("aria-expanded", String(full));
+  const label = full ? "Collapse Sidebar" : "Expand Sidebar";
+  sidebarToggleBtn.setAttribute("aria-label", label);
+  sidebarToggleBtn.title = `${label} (${shortcutDisplay("view.toggleSidebar")})`;
+  sidebarTip.hide();
+  // The strip hides most parts, and typing must not go to a hidden place.
+  if (!full && document.activeElement?.closest("#sidebar")) focusEditor();
 }
 
-/** Under this width the sidebar is a rail or gone, and the toggle opens it as a drawer over the editor. */
+/** Under this width the sidebar is a strip, and the toggle opens it as a drawer over the editor. */
 const NARROW = "(max-width: 839.98px)";
 
 export function isSidebarNarrow(): boolean {
@@ -60,7 +72,10 @@ export function closeSidebarDrawer(refocus = true): void {
   if (refocus) (document.activeElement as HTMLElement | null)?.blur();
   mainEl.classList.remove("sidebar-open");
   applySidebarVisibility();
-  if (!refocus) return;
+  if (refocus) focusEditor();
+}
+
+function focusEditor(): void {
   if (diffViewEl.hidden) focusKeyboardCapture();
   else diffViewEl.focus(); // focus on the terminal closes a diff
 }
@@ -73,18 +88,15 @@ export function toggleSidebarDrawer(): boolean {
   return true;
 }
 
-/** The tab strip button. `toggle` is the action of the menu and the shortcut. */
+/** The button in the sidebar header. `toggle` is the action of the menu and the shortcut. */
 export function wireSidebarToggle(toggle: () => void): void {
-  sidebarToggleBtn.title = `Toggle Sidebar (${shortcutDisplay("view.toggleSidebar")})`;
   // The click must not move the focus, as with the shortcut: focus on the terminal closes an open diff or file.
   sidebarToggleBtn.addEventListener("mousedown", (event) => event.preventDefault());
   sidebarToggleBtn.addEventListener("click", () => {
     toggle();
     if (isDrawerOpen()) return; // the focus is in the drawer
-    // Typing goes to the terminal when the focus has no visible place: body, this button, or the hidden sidebar.
     const active = document.activeElement;
-    const inHiddenSidebar = !appState.settings.sidebarVisible && !!active?.closest("#sidebar");
-    if (active === document.body || active === sidebarToggleBtn || inHiddenSidebar) focusKeyboardCapture();
+    if (active === document.body || active === sidebarToggleBtn) focusKeyboardCapture();
   });
   wireSidebarDrawer();
 }

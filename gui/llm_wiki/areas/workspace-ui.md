@@ -4,7 +4,7 @@
 herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 
 ## Key files
-- `src/ui/sidebar.ts` - `renderSidebar` (line 443), `sidebarAttention` (line 40). `src/appSidebarPanel.ts` - `renderSidebarNow` (line 119).
+- `src/ui/sidebar.ts` - `renderSidebar`, `sidebarAttention`. `src/appSidebarPanel.ts` - `renderSidebarNow`.
 - `src/ui/tabs.ts` - `renderTabStrip` (line 195), inline rename (lines 85, 135). `src/appTabStrip.ts` - `renderTabsNow` (line 77), `wireTabStripControls` (line 207).
 - `src/appWorkspaceFlows.ts` - `newWorkspaceFlow` (line 15), `importThemeFlow` (line 53).
 - `src/workspace/` - pure helpers: `tabMove.ts`, `tabMru.ts`, `dedupe.ts`, `colors.ts`, `focusByIndex.ts`.
@@ -25,15 +25,21 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 - `main.ts` adds the CSS class `mac` on macOS (`src/main.ts:57`).
 
 ## Window width
-The minimum window width is 480 px. Only the window width selects the form, in `@media` rules at the end of `src/style.css` and in `isSidebarNarrow` (`src/appSidebarResize.ts`).
+The minimum window width is 480 px. `isSidebarNarrow` (`src/appSidebarResize.ts`) selects the sidebar form. `@media` rules at the end of `src/style.css` select the status bar and title bar forms.
 
 | Window width | Sidebar | Toggle |
 |---|---|---|
-| under 600 px | hidden | opens the drawer |
-| 600 to 839 px | 52 px rail, or none if the user hid the sidebar | opens the drawer |
-| 840 px and up | full width | shows or hides it, and saves that |
+| under 840 px | 56 px strip | opens the drawer |
+| 840 px and up | full width, or the strip | changes between them, and saves that |
 
-- The rail shows the status, the color and the first character of each workspace (`data-initial`).
+- The sidebar never hides, because its toggle is in its own header. `settings.sidebarVisible: false` means the strip.
+- `applySidebarVisibility` sets the class `sidebar-strip` on `#main`. The CSS uses that class, not a media query.
+- The strip shows the icon of each workspace: its color, its code and its status. The open sidebar shows the same icon.
+- `workspaceCodes` (`src/workspace/codes.ts`) makes the codes, unique in sidebar order. A drag or a rename can change a code.
+- `wireSidebarTip` (`src/ui/sidebarTip.ts`) shows the name, the status and the branch beside a row of the strip. The label is in `#overlay-root`, because the sidebar clips its content. It removes the row `title` while it shows.
+- A rename in the strip shows its box beside the icon (`position: fixed`).
+- A change to the strip moves the focus out of the sidebar, to the open diff or else the terminal.
+- A rebuild of the rows gives the focus back to the row of the same workspace. WebKit sends no `focusout` for a removed element.
 - The drawer is the full sidebar over the editor: class `sidebar-open` on `#main`. It changes no setting and sends no `resize`.
 - These close the drawer: the toggle, Esc, a press on the scrim (`#main::before`), a workspace pick, and a change to 840 px or more.
 - A view that opens from the drawer also closes it: a diff, a file, kanban or Chat. One `focusin` listener on `#terminal-wrap` does that.
@@ -57,8 +63,7 @@ The minimum window width is 480 px. Only the window width selects the form, in `
 - The list gives the focus back to the terminal only if it held the focus (`dispose` in `openAgentPopover`). Focus on the terminal closes an open diff.
 - `notify_agent_done` takes `needs_you: Option<bool>` (JS key `needsYou`). `toast_text` writes `■ ws · tab` and `needs you` for `blocked`, else `✓ ws · tab` and `finished`. A `blocked` toast uses `needs_you_toast_limiter` (`src-tauri/src/commands.rs:77`), apart from `toast_limiter`. The `needsYou` toast skips `doneToastDedup`. `SemanticNotification` `NeedsAttention` stays ignored.
 - The status bar lists `blocked` first (`COUNT_ORDER`, `src/ui/statusbar.ts:37`). The `blocked` item has the class `is-warning`, with white text (`src/style.css:939-946`). The blocked card has an own tint (`src/style.css:1461`).
-- `.ws-chip` is a 3 px by 14 px bar (`src/style.css:426`). No status glyph is a bar.
 - `DEFAULT_WORKSPACE_PALETTE` has 7 entries (`src/themes/tokens.ts:148`). `WORKSPACE_PALETTE_SIZE` derives from it (`src/workspace/colors.ts:13`). Dark Modern repeats the 7 values as `herdr.workspace.1..7`. A saved index past the end counts as unassigned.
 - `Ctrl+Shift+J` (`agents.jumpToNextNeedingAttention`) calls `nextAttentionTarget` (`src/agents.ts:52`). It cycles `blocked` agents, then unseen `done` agents, each oldest first. The handler is `onJumpToNextNeedingAttention` (`src/appMenuBar.ts:144`).
-- `#sidebar-toggle-btn` (first child of `#tab-strip`) runs `onToggleSidebar`. `applySidebarVisibility` (`src/appSidebarResize.ts`) sets its `aria-pressed`, so the menu, the shortcut and Source Control keep it in step.
+- `#sidebar-toggle-btn` (sidebar header) runs `onToggleSidebar`. `applySidebarVisibility` (`src/appSidebarResize.ts`) sets its `aria-expanded` and its label, so the menu, the shortcut and Source Control keep it in step.
 - Tests: `tests/unit/workspace/`, `tests/unit/notifications/`, `tests/unit/ui/`.
