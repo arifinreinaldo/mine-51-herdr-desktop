@@ -2,9 +2,15 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-29 — message box in Chat
+
+- Chat has a message box that sends to Claude and takes dropped files. New op: `send_claude` of `herdr_cli`. It refuses if the terminal prompt has a draft. Page: `areas/chat.md`.
+- The messages use the full width of the pane. The terminal of a Claude pane has the `Chat | Terminal` switch too.
+- Fixed: Enter on a sidebar row also reached the terminal. Esc in a rename box saved the name in Chromium.
+
 ## 2026-12-29 — collapsing sidebar
 
-- The sidebar collapses to a 56 px strip of icons with unique codes, and does not hide. Hover or focus shows the name, the status and the branch. The toggle moved from the tab strip to the sidebar header. This replaces the 52 px rail and the color bar. Page: `areas/workspace-ui.md`.
+- The sidebar collapses to a 56 px strip of icons with unique codes, and does not hide. Hover or focus shows the name, the status and the branch. The toggle moved from the tab strip to the sidebar header. This replaces the 52 px rail and the color bar. The New Workspace button in the header is gone, because the footer has one. Page: `areas/workspace-ui.md`.
 
 ## 2026-12-29 — narrow windows
 

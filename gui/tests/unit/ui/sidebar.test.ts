@@ -256,8 +256,10 @@ describe("sidebar keyboard navigation (Ctrl+Shift+E)", () => {
     row2.tabIndex = 0;
     row2.focus();
 
-    row2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    row2.dispatchEvent(enter);
 
+    expect(enter.defaultPrevented).toBe(true); // else the terminal gets the Enter too
     expect(callbacks.onFocusWorkspace).toHaveBeenCalledWith("w2");
     expect(document.activeElement).toBe(captureEl);
   });

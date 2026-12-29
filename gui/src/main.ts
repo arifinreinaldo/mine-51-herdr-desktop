@@ -65,7 +65,6 @@ if (IS_MAC) document.documentElement.classList.add("mac");
 function applyShortcutHints(): void {
   const newWorkspace = shortcutDisplay("workspace.new") ?? "";
   const newTab = shortcutDisplay("tab.new") ?? "";
-  document.getElementById("sidebar-new-workspace-btn")?.setAttribute("title", `New Workspace… (${newWorkspace})`);
   document.getElementById("tab-plus")?.setAttribute("title", `New Tab (${newTab})`);
   const hint = document.querySelector(".sidebar-footer__hint");
   if (hint) hint.textContent = newWorkspace;

@@ -60,7 +60,8 @@ vi.mock("../../../src/paneChrome/paneChrome", () => ({
     listener([]);
   },
 }));
-vi.mock("../../../src/ui/chatView", () => ({
+vi.mock("../../../src/ui/chatView", async (original) => ({
+  ...(await original<typeof import("../../../src/ui/chatView")>()),
   createChatView: (callbacks: ChatCallbacks) => {
     const el = document.createElement("section");
     el.tabIndex = -1;
@@ -78,13 +79,20 @@ vi.mock("../../../src/ui/chatView", () => ({
         if (!box && el.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
       }),
       dispose: vi.fn(() => el.remove()),
+      focus: vi.fn(() => el.focus()),
+      draft: vi.fn(() => ""),
+      setDraft: vi.fn(),
+      insert: vi.fn(() => true),
+      setSending: vi.fn(),
+      sent: vi.fn(),
+      setNote: vi.fn(),
     };
     mocks.views.push(view);
     return view;
   },
 }));
 
-import { applyChatZoom, initChat, toggleChat } from "../../../src/appChat";
+import { addFilesToChat, applyChatZoom, initChat, toggleChat } from "../../../src/appChat";
 import { chatBtn, chatLayerEl, diffViewEl, fileViewerEl, kanbanViewEl, keyboardCapture, mainEl } from "../../../src/appDom";
 import { appState } from "../../../src/appState";
 import { sendTextCommit } from "../../../src/appTerminalInput";
@@ -560,6 +568,144 @@ describe("boxes and focus", () => {
     publish({ focused: "p2" });
     view().el.dispatchEvent(new Event("pointerdown"));
     expect(mocks.api).toHaveBeenCalledWith("pane.focus", { pane_id: "p1" });
+  });
+});
+
+describe("terminal switch", () => {
+  const tabs = (): HTMLElement[] => Array.from(chatLayerEl.querySelectorAll<HTMLElement>(".chat-corner button"));
+
+  it("shows on each Claude terminal without Chat and opens Chat for its pane", async () => {
+    publish({ panes: ["p1", "p2", "p3"], agents: { p1: {}, p2: {}, p3: { agent: "codex" } } });
+    boxesOf("p1", "p2", "p3");
+    expect(tabs().map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["Chat", "false"],
+      ["Terminal", "true"],
+      ["Chat", "false"],
+      ["Terminal", "true"],
+    ]);
+    tabs()[2].click();
+    await settle();
+    expect(mocks.api).toHaveBeenCalledWith("pane.focus", { pane_id: "p2" });
+    expect(appState.chatPanes.has("p2")).toBe(true);
+    expect(tabs()).toHaveLength(2);
+    view().callbacks.onTerminal();
+    expect(tabs()).toHaveLength(4);
+    publish({ agents: {} });
+    expect(tabs()).toHaveLength(0);
+    publish();
+    boxesOf();
+    expect(tabs()).toHaveLength(0);
+  });
+});
+
+describe("message box", () => {
+  const sends = (): unknown[] => mocks.invoke.mock.calls.filter(([cmd]) => cmd === "herdr_cli").map(([, args]) => args);
+  const answer = (send: () => Promise<unknown>): void => {
+    mocks.invoke.mockImplementation(async (cmd: string) => (cmd === "herdr_cli" ? send() : chunk([])));
+  };
+
+  it("sends once and empties the box", async () => {
+    const done = deferred<null>();
+    answer(() => done.promise);
+    await open();
+    view().callbacks.onSend("hello");
+    view().callbacks.onSend("hello");
+    expect(sends()).toEqual([{ op: { op: "send_claude", pane_id: "p1", text: "hello" } }]);
+    expect(view().setSending).toHaveBeenLastCalledWith(true);
+    expect(view().sent).not.toHaveBeenCalled();
+    done.resolve(null);
+    await settle();
+    expect(view().setSending).toHaveBeenLastCalledWith(false);
+    expect(view().sent.mock.calls).toEqual([["hello"]]);
+    expect(view().setNote).not.toHaveBeenCalled();
+  });
+
+  it("says that a message waits while Claude works", async () => {
+    publish({ agents: { p1: { status: "working" } } });
+    await open();
+    view().callbacks.onSend("next");
+    await settle();
+    expect(view().setNote).toHaveBeenLastCalledWith("Queued. Claude reads it next.");
+    publish({ agents: { p1: { status: "idle", seq: 2 } } });
+    expect(view().setNote).toHaveBeenLastCalledWith("");
+  });
+
+  it("keeps the text when the send fails", async () => {
+    await open();
+    for (const [code, note] of [
+      ["prompt_has_draft", /unsent text/],
+      ["prompt_not_sent", /still has text/],
+      ["send_unknown", /can't tell/],
+      ["constructor", /^Not sent\. Check the terminal/],
+    ] as const) {
+      answer(() => Promise.reject({ code, message: "x" }));
+      view().callbacks.onSend("hello");
+      await settle();
+      expect(view().setNote).toHaveBeenLastCalledWith(expect.stringMatching(note));
+    }
+    expect(view().sent).not.toHaveBeenCalled();
+  });
+
+  it("keeps the reason of a failed send when Claude stops, and adds no late queue note", async () => {
+    publish({ agents: { p1: { status: "working" } } });
+    await open();
+    answer(() => Promise.reject({ code: "prompt_has_draft" }));
+    view().callbacks.onSend("hello");
+    await settle();
+    publish({ agents: { p1: { status: "idle", seq: 2 } } });
+    expect(view().setNote).toHaveBeenLastCalledWith(expect.stringMatching(/unsent text/));
+    publish({ agents: { p1: { status: "working", seq: 3 } } });
+    const done = deferred<null>();
+    answer(() => done.promise);
+    view().setNote.mockClear();
+    view().callbacks.onSend("hello");
+    publish({ agents: { p1: { status: "idle", seq: 4 } } });
+    done.resolve(null);
+    await settle();
+    expect(view().setNote).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unsent message until the pane closes", async () => {
+    await open();
+    view().draft.mockReturnValue("half");
+    toggleChat();
+    await open();
+    expect(view(1).setDraft).toHaveBeenLastCalledWith("half");
+    view(1).draft.mockReturnValue("half");
+    publish({ focused: "p2", panes: ["p2"], agents: { p2: {} } });
+    publish({ focused: "p1", panes: ["p1", "p2"], agents: { p1: {}, p2: {} } });
+    await open();
+    expect(view(2).setDraft).toHaveBeenLastCalledWith("");
+  });
+
+  it("handles a Chat that closes during the send", async () => {
+    let done = deferred<null>();
+    answer(() => done.promise);
+    await open();
+    view().draft.mockReturnValue("hello");
+    view().callbacks.onSend("hello");
+    toggleChat();
+    await open();
+    expect(view(1).setSending).toHaveBeenLastCalledWith(true);
+    done.resolve(null);
+    await settle();
+    expect(view(1).sent).toHaveBeenCalledTimes(1);
+    done = deferred<null>();
+    answer(() => done.promise.then(() => Promise.reject({ code: "agent_blocked" })));
+    view(1).callbacks.onSend("again");
+    toggleChat();
+    done.resolve(null);
+    await settle();
+    expect(mocks.showInfoNotice).toHaveBeenCalledWith(expect.stringMatching(/waits for your answer/));
+  });
+
+  it("adds dropped files as mentions", async () => {
+    expect(addFilesToChat("p1", ["/a"])).toBe(false);
+    await open();
+    expect(addFilesToChat("p1", ["/a/b-1.txt", "/a/red box.png", "C:\\x\\y.md", '/a/"q".txt'])).toBe(true);
+    expect(view().insert).toHaveBeenCalledWith('@/a/b-1.txt @"/a/red box.png" @C:\\x\\y.md /a/"q".txt');
+    view().insert.mockReturnValue(false);
+    expect(addFilesToChat("p1", ["/a"])).toBe(false);
   });
 });
 

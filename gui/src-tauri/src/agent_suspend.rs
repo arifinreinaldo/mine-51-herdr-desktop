@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -32,6 +32,11 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RENAME_CHARS: usize = 100;
 /// Ctrl+U presses that empty Claude's prompt: `PROMPT_CLEAR_KEYS` in `src/agentSuspend.ts`.
 const PROMPT_CLEAR_KEYS: usize = 64;
+/// The longest Chat message, in chars. It is one CLI argument, and Windows allows 32,767 for a command line.
+const MAX_MESSAGE_CHARS: usize = 15_000;
+/// 2 s for Claude to take a Chat message out of its prompt.
+const SENT_POLL: Duration = Duration::from_millis(250);
+const SENT_POLLS: u32 = 8;
 
 /// The herdr binary, found once: `locate_herdr` runs `herdr --version` (up to
 /// 3 s) on every call, and one suspend makes three CLI calls.
@@ -70,6 +75,11 @@ pub enum HerdrCliOp {
         title: String,
         reuse: bool,
         session_id: Option<String>,
+    },
+    /// Send one message from the Chat view (`src/appChat.ts`). It never clears a draft.
+    SendClaude {
+        pane_id: String,
+        text: String,
     },
 }
 
@@ -162,6 +172,112 @@ pub fn exit_calls(pane_id: &str) -> Result<[Vec<String>; 2], String> {
             "/exit".into(),
         ],
     ])
+}
+
+/// The Chat message as Claude gets it, or why it is refused. herdr sends it as a bracketed paste, so
+/// the control characters go: ESC can end the paste.
+pub fn message_text(text: &str) -> Result<String, String> {
+    let text: String = text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect();
+    let mut text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("the message is empty".into());
+    }
+    if text.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(format!(
+            "the message is longer than {MAX_MESSAGE_CHARS} characters"
+        ));
+    }
+    // After `@path` at the end, Claude's file picker takes the Enter, and after `\` it is a new line.
+    if text.contains('@') || text.ends_with('\\') {
+        text.push(' ');
+    }
+    Ok(text)
+}
+
+/// What Claude's prompt holds, from the styled text of the pane.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PromptState {
+    Empty,
+    Draft,
+    /// No prompt on the screen: a dialog, the shell mode or a new Claude layout.
+    Unknown,
+}
+
+/// Reads the box between two rules, `❯` first. Claude's own hint in it is dim, a draft is not.
+pub fn prompt_state(screen: &str) -> PromptState {
+    let lines: Vec<Vec<(char, bool)>> = screen.lines().map(styled_chars).collect();
+    // From the first column: a table in a draft has an indent or the `❯` before it.
+    let is_rule =
+        |line: &[(char, bool)]| line.len() >= 4 && line[..4].iter().all(|(c, _)| *c == '─');
+    let Some(first) = lines
+        .iter()
+        .rposition(|line| line.first().is_some_and(|(c, _)| *c == '❯'))
+    else {
+        return PromptState::Unknown;
+    };
+    let below = &lines[first..];
+    let Some(end) = below.iter().position(|line| is_rule(line)) else {
+        return PromptState::Unknown;
+    };
+    if first == 0 || !is_rule(&lines[first - 1]) {
+        return PromptState::Unknown;
+    }
+    let typed = below[..end]
+        .iter()
+        .flatten()
+        .skip(1)
+        .any(|(c, dim)| !dim && !c.is_whitespace());
+    if typed {
+        PromptState::Draft
+    } else {
+        PromptState::Empty
+    }
+}
+
+/// The characters of one line, each with its dim state (SGR 2). Other escape sequences are dropped.
+fn styled_chars(line: &str) -> Vec<(char, bool)> {
+    let mut out = Vec::new();
+    let mut dim = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push((c, dim));
+            continue;
+        }
+        if chars.next() != Some('[') {
+            continue;
+        }
+        let mut params = String::new();
+        let last = chars.by_ref().find(|c| {
+            let ends = ('\u{40}'..='\u{7e}').contains(c);
+            if !ends {
+                params.push(*c);
+            }
+            ends
+        });
+        if last != Some('m') {
+            continue;
+        }
+        let mut codes = params.split(';');
+        while let Some(code) = codes.next() {
+            match code {
+                "" | "0" | "22" => dim = false,
+                "2" => dim = true,
+                // A color: its mode and values are not styles.
+                "38" | "48" | "58" => {
+                    let values = if codes.next() == Some("2") { 3 } else { 1 };
+                    codes.by_ref().take(values).for_each(drop);
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 /// Why the rename keys must not go to `pane_id`, from the `agent list`
@@ -339,6 +455,18 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<Vec<String>>, String>
             reuse,
             session_id,
         } => run_calls(pane_id, card_id, title, *reuse, session_id.as_deref(), name).map(Vec::from),
+        HerdrCliOp::SendClaude { pane_id, text } => {
+            if !valid_pane_id(pane_id) {
+                return Err(format!("invalid pane id: {pane_id}"));
+            }
+            let text = message_text(text)?;
+            Ok(vec![vec![
+                "agent".into(),
+                "prompt".into(),
+                pane_id.clone(),
+                text,
+            ]])
+        }
     }
 }
 
@@ -388,6 +516,69 @@ async fn herdr_path() -> Result<PathBuf, ApiError> {
 }
 
 async fn run_herdr(args: Vec<String>, timeout: Duration) -> Result<Value, ApiError> {
+    let output = herdr_output(args, timeout).await?;
+    parse_cli_output(output.status.success(), &output.stdout, &output.stderr)
+}
+
+/// The state of Claude's prompt in `pane_id`. `recent` ignores the scroll place of the user, and
+/// `detection` has no styles.
+async fn read_prompt(pane_id: &str) -> Result<PromptState, ApiError> {
+    let args = [
+        "agent", "read", pane_id, "--source", "recent", "--lines", "80", "--format", "ansi",
+    ];
+    let output = herdr_output(args.map(String::from).to_vec(), QUERY_TIMEOUT).await?;
+    if !output.status.success() {
+        return parse_cli_output(false, &[], &output.stderr).map(|_| PromptState::Unknown);
+    }
+    Ok(prompt_state(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Why no Chat message may go to a prompt in this state: `agent prompt` types after a draft, and its
+/// Enter would send both.
+fn check_prompt(state: PromptState) -> Result<(), ApiError> {
+    let (code, message) = match state {
+        PromptState::Empty => return Ok(()),
+        PromptState::Draft => ("prompt_has_draft", "Claude's prompt has a draft"),
+        PromptState::Unknown => ("agent_not_ready", "Claude shows no prompt"),
+    };
+    Err(ApiError {
+        code: code.into(),
+        message: message.into(),
+    })
+}
+
+/// herdr finishes a send that it started, also after a timeout here. Without a clear refusal, nobody
+/// knows if Claude got the message, and a second send could double it.
+fn send_error(mut err: ApiError) -> ApiError {
+    let refused = [
+        "agent_blocked",
+        "agent_not_ready",
+        "agent_not_found",
+        "not_installed",
+    ];
+    if !refused.contains(&err.code.as_str()) {
+        err.code = "send_unknown".into();
+    }
+    err
+}
+
+async fn send_message(pane_id: &str, prompt: Vec<String>) -> Result<Value, ApiError> {
+    check_prompt(read_prompt(pane_id).await?)?;
+    let result = run_herdr(prompt, QUERY_TIMEOUT).await.map_err(send_error)?;
+    for _ in 0..SENT_POLLS {
+        tokio::time::sleep(SENT_POLL).await;
+        // herdr took the message, so a failed read is not a failed send.
+        if !matches!(read_prompt(pane_id).await, Ok(PromptState::Draft)) {
+            return Ok(result);
+        }
+    }
+    Err(ApiError {
+        code: "prompt_not_sent".into(),
+        message: "Claude's prompt still has text".into(),
+    })
+}
+
+async fn herdr_output(args: Vec<String>, timeout: Duration) -> Result<Output, ApiError> {
     let path = herdr_path().await?;
     // Inherits HERDR_SESSION / HERDR_SOCKET_PATH, so it reaches the GUI's server.
     let mut cmd = AsyncCommand::new(path);
@@ -396,13 +587,12 @@ async fn run_herdr(args: Vec<String>, timeout: Duration) -> Result<Value, ApiErr
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     apply_no_window(&mut cmd);
-    let output = run_output_with_timeout(cmd, timeout)
+    run_output_with_timeout(cmd, timeout)
         .await
         .map_err(|message| ApiError {
             code: "herdr_cli_failed".into(),
             message,
-        })?;
-    parse_cli_output(output.status.success(), &output.stdout, &output.stderr)
+        })
 }
 
 /// `herdr agent list`, `herdr agent start ... -- --resume <id>`, or
@@ -414,14 +604,18 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let calls = cli_args(&op, &resume_agent_name(now_ms)).map_err(|message| ApiError {
+    let mut calls = cli_args(&op, &resume_agent_name(now_ms)).map_err(|message| ApiError {
         code: "invalid_argument".into(),
         message,
     })?;
+    if let HerdrCliOp::SendClaude { pane_id, .. } = &op {
+        return send_message(pane_id, calls.swap_remove(0)).await;
+    }
     let timeout = match op {
-        HerdrCliOp::AgentList | HerdrCliOp::RenameClaude { .. } | HerdrCliOp::ExitClaude { .. } => {
-            QUERY_TIMEOUT
-        }
+        HerdrCliOp::SendClaude { .. }
+        | HerdrCliOp::AgentList
+        | HerdrCliOp::RenameClaude { .. }
+        | HerdrCliOp::ExitClaude { .. } => QUERY_TIMEOUT,
         HerdrCliOp::ResumeClaude { .. }
         | HerdrCliOp::PlanCard { .. }
         | HerdrCliOp::RunCard { .. } => START_TIMEOUT,
@@ -805,6 +999,97 @@ mod tests {
         assert!(rename_calls("w1:p1", "a\nb").is_err());
         assert!(rename_calls("-x", "ok").is_err());
         assert!(cli_args(&rename("w1:p1", ""), "n").is_err());
+    }
+
+    #[test]
+    fn message_text_cleans_and_refuses() {
+        assert_eq!(message_text(" a\r\nb\rc\td \n").unwrap(), "a\nb\nc\td");
+        assert_eq!(message_text("x\u{1b}[201~\u{7}y").unwrap(), "x[201~y");
+        assert_eq!(message_text("read @/a/b.txt").unwrap(), "read @/a/b.txt ");
+        assert_eq!(message_text("in C:\\tmp\\").unwrap(), "in C:\\tmp\\ ");
+        assert!(message_text(" \u{1b}\n").is_err());
+        assert!(message_text(&"é".repeat(MAX_MESSAGE_CHARS)).is_ok());
+        assert!(message_text(&"é".repeat(MAX_MESSAGE_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn send_argv_is_exact() {
+        let op = |pane_id: &str, text: &str| HerdrCliOp::SendClaude {
+            pane_id: pane_id.into(),
+            text: text.into(),
+        };
+        assert_eq!(
+            cli_args(&op("w1:p2", "--fix\nit"), "n").unwrap(),
+            [["agent", "prompt", "w1:p2", "--fix\nit"]]
+        );
+        assert!(cli_args(&op("-w1", "x"), "n").is_err());
+        assert!(cli_args(&op("w1:p2", " "), "n").is_err());
+        let json = r#"{"op":"send_claude","pane_id":"w1:p2","text":"hi"}"#;
+        assert!(matches!(
+            serde_json::from_str(json).unwrap(),
+            HerdrCliOp::SendClaude { .. }
+        ));
+    }
+
+    #[test]
+    fn prompt_state_tells_a_draft_from_a_hint() {
+        let rule = "\u{1b}[0m\u{1b}[38;5;7m────────\u{1b}[0m";
+        let screen =
+            |prompt: &str| format!("❯ old message\n\n{rule}\n{prompt}\n{rule}\n  auto mode");
+        for empty in [
+            "❯\u{a0}",
+            "❯\u{a0}\u{1b}[0m\u{1b}[2mTry \"fix lint errors\"\u{1b}[0m",
+            "\u{1b}[0m\u{1b}[2m\u{1b}[38;5;7m❯\u{a0}\u{1b}[0m\u{1b}[2mPress up\u{1b}[0m",
+            "❯\u{a0}\u{1b}[2;38;2;0;22;0mhint",
+        ] {
+            assert_eq!(
+                prompt_state(&screen(empty)),
+                PromptState::Empty,
+                "{empty:?}"
+            );
+        }
+        for draft in [
+            "❯\u{a0}half typed",
+            "❯\u{a0}\n  second line",
+            "❯\u{a0}[Pasted text #1 +59 lines]",
+            "❯\u{a0}┌──────┬────┐\n  │ a │ b │",
+            "❯\u{a0}──── section ────",
+            "❯\u{a0}\n  ├──────┤ note",
+            "❯\u{a0}\n  ──────",
+            "❯\u{a0}\u{1b}[38;5;2mgreen",
+            "❯\u{a0}\u{1b}[2mhint\u{1b}[22m typed",
+        ] {
+            assert_eq!(
+                prompt_state(&screen(draft)),
+                PromptState::Draft,
+                "{draft:?}"
+            );
+        }
+        for unknown in ["!\u{a0}ls", "  Select model\n  ❯ 5. Haiku", ""] {
+            assert_eq!(
+                prompt_state(&screen(unknown)),
+                PromptState::Unknown,
+                "{unknown:?}"
+            );
+        }
+        assert!(check_prompt(PromptState::Empty).is_ok());
+        let code = |state| check_prompt(state).unwrap_err().code;
+        assert_eq!(code(PromptState::Draft), "prompt_has_draft");
+        assert_eq!(code(PromptState::Unknown), "agent_not_ready");
+        for (from, to) in [
+            ("agent_blocked", "agent_blocked"),
+            ("herdr_cli_failed", "send_unknown"),
+            ("herdr_cli_output", "send_unknown"),
+            ("agent_prompt_failed", "send_unknown"),
+        ] {
+            let err = send_error(ApiError {
+                code: from.into(),
+                message: String::new(),
+            });
+            assert_eq!(err.code, to);
+        }
+        assert_eq!(prompt_state(""), PromptState::Unknown);
+        assert_eq!(prompt_state("❯ "), PromptState::Unknown);
     }
 
     #[test]

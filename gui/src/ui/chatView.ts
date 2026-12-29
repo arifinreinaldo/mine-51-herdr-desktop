@@ -19,6 +19,8 @@ export interface ChatCallbacks {
   onResume(): void;
   onOlder(): void;
   onNewest(): void;
+  /** Call `setSending` and then `sent` or `setNote`. */
+  onSend(text: string): void;
   /** Both give a data URL. A failure rejects with the `ApiError` of the command. */
   loadImage(image: ChatImage): Promise<string>;
   loadImageFile(path: string): Promise<string>;
@@ -33,6 +35,16 @@ export interface ChatView {
   setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean }): void;
   /** `null` hides the view. */
   place(box: PaneBox | null): void;
+  /** Focuses the message box, or the view when the box does not show. */
+  focus(): void;
+  draft(): string;
+  setDraft(text: string): void;
+  /** Adds text at the cursor of the message box. False: the box does not show. */
+  insert(text: string): boolean;
+  setSending(sending: boolean): void;
+  /** Takes the sent text out of the box and goes to the newest message. */
+  sent(text: string): void;
+  setNote(text: string): void;
   dispose(): void;
 }
 
@@ -47,8 +59,8 @@ const REDRAW_FACTOR = 1.25;
 const PREVIEW_BESIDE = "(min-width: 1500px)";
 const CANT_SHOW = "Can't show this image";
 
-const FOOTERS: Record<ChatFooter, { icon: string; text: string; button: string }> = {
-  normal: { icon: "terminal", text: "Type to Claude in the terminal.", button: "Open Terminal" },
+/** `normal` shows the message box in place of the footer. */
+const FOOTERS: Record<Exclude<ChatFooter, "normal">, { icon: string; text: string; button: string }> = {
   blocked: { icon: "question", text: "Claude is waiting for your answer", button: "Answer in Terminal" },
   suspended: {
     icon: "debug-pause",
@@ -63,7 +75,7 @@ const FOOTERS: Record<ChatFooter, { icon: string; text: string; button: string }
 };
 
 const STATES: Record<Exclude<ChatStatus, "ready">, { icon: string; title: string; text: string }> = {
-  empty: { icon: "comment-discussion", title: "Nothing here yet", text: "Start in the terminal." },
+  empty: { icon: "comment-discussion", title: "Nothing here yet", text: "Your messages and the answers show here." },
   loading: { icon: "loading codicon-modifier-spin", title: "Opening the chat", text: "The newest messages show first." },
   unreadable: {
     icon: "warning",
@@ -123,6 +135,41 @@ interface Held {
   node: HTMLElement;
 }
 
+function createSwitch(active: "Chat" | "Terminal", onChat: () => void, onTerminal: () => void): HTMLElement {
+  const switcher = el("div", "chat__switch");
+  switcher.setAttribute("role", "group");
+  switcher.setAttribute("aria-label", "View");
+  const tab = (name: "Chat" | "Terminal", onClick: () => void): HTMLElement => {
+    const node = button(name === active ? "is-active" : "", name, onClick);
+    node.setAttribute("aria-pressed", String(name === active));
+    return node;
+  };
+  switcher.append(tab("Chat", onChat), tab("Terminal", onTerminal));
+  return switcher;
+}
+
+/** The same switch over the terminal of a Claude pane, at the same place as in the Chat header. */
+export function createTerminalSwitch(onChat: () => void): { el: HTMLElement; place(box: PaneBox): void } {
+  const corner = el("div", "chat-corner");
+  const switcher = createSwitch("Terminal", onChat, () => {});
+  // The terminal keeps the focus, and gets no press for its selection.
+  switcher.addEventListener("mousedown", (event) => event.preventDefault());
+  switcher.addEventListener("pointerdown", (event) => event.stopPropagation());
+  corner.append(switcher);
+  return {
+    el: corner,
+    place({ left, top, width, height, pillWidth }) {
+      Object.assign(corner.style, { left, top, width, height });
+      corner.style.setProperty("--chat-pill", `${pillWidth}px`);
+    },
+  };
+}
+
+/** The user can type on during a send. That text stays. */
+export function withoutSent(value: string, sent: string): string {
+  return value.startsWith(sent) ? value.slice(sent.length) : value;
+}
+
 export function createChatView(callbacks: ChatCallbacks): ChatView {
   let disposed = false;
 
@@ -140,14 +187,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const titleEl = el("span", "chat__title");
   const wordEl = el("span", "chat__word");
   const ageEl = el("span", "chat__age");
-  const switcher = el("div", "chat__switch");
-  switcher.setAttribute("role", "group");
-  switcher.setAttribute("aria-label", "View");
-  const chatTab = button("is-active", "Chat", () => root.focus());
-  chatTab.setAttribute("aria-pressed", "true");
-  const terminalTab = button("", "Terminal", () => callbacks.onTerminal());
-  terminalTab.setAttribute("aria-pressed", "false");
-  switcher.append(chatTab, terminalTab);
+  const switcher = createSwitch("Chat", focus, () => callbacks.onTerminal());
   header.append(dot, titleEl, wordEl, ageEl, el("span", "chat__spacer"), switcher);
 
   const body = el("div", "chat__body");
@@ -163,12 +203,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const stateEl = el("div", "chat__state");
   const pillText = el("span");
   const pill = button("chat__pill", "", () => {
-    atBottom = true;
-    unseen = 0;
-    if (newer) callbacks.onNewest();
-    restorePlace();
-    updatePill();
-    root.focus();
+    goToEnd();
+    focus();
   });
   pill.append(pillText, icon("chevron-down"));
   pill.hidden = true;
@@ -178,11 +214,31 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   const footer = el("div", "chat__footer");
   footer.setAttribute("role", "status");
-  root.append(header, body, footer);
+
+  const composer = el("div", "chat__composer");
+  const input = el("textarea");
+  input.rows = 1;
+  input.placeholder = "Message Claude";
+  input.setAttribute("aria-label", "Message Claude");
+  const note = el("span", "chat__note");
+  note.setAttribute("role", "status");
+  const terminalButton = button("icon-btn", "", () => callbacks.onTerminal());
+  terminalButton.title = "Open Terminal";
+  terminalButton.setAttribute("aria-label", "Open Terminal");
+  terminalButton.append(icon("terminal"));
+  const sendButton = button("btn btn--primary", "Send", send);
+  const actions = el("div", "chat__actions");
+  actions.append(note, terminalButton, sendButton);
+  composer.append(input, actions);
+  root.append(header, body, footer, composer);
 
   // The view has the focus, not the log, so the scroll keys need help.
   root.addEventListener("keydown", (event) => {
-    if (event.target !== root || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const inBox = event.target === input && (event.key === "PageUp" || event.key === "PageDown");
+    if (event.target !== root && !inBox) return;
+    // After a click on a message, a typed character still goes to the box.
+    if (event.key.length === 1) return focus();
     const page = log.clientHeight * 0.9;
     const steps: Record<string, number> = {
       ArrowUp: -LINE_SCROLL_PX,
@@ -618,6 +674,49 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     updatePill();
   }
 
+  // --- Message box ---
+
+  let sending = false;
+  /** The box had the focus when a footer replaced it. */
+  let boxHadFocus = false;
+
+  function focus(): void {
+    (composer.hidden ? root : input).focus({ preventScroll: true });
+  }
+
+  function goToEnd(): void {
+    atBottom = true;
+    unseen = 0;
+    if (newer) callbacks.onNewest();
+    restorePlace();
+    updatePill();
+  }
+
+  /** The box grows with its text. The CSS has the limit. */
+  function fitInput(): void {
+    input.style.height = "auto";
+    if (input.scrollHeight > 0) input.style.height = `${input.scrollHeight}px`;
+    restorePlace(); // the measure makes the log higher for a moment, and that moves its scroll place
+  }
+
+  function onDraft(): void {
+    sendButton.disabled = sending || input.value.trim() === "";
+    setText(note, "");
+    fitInput();
+  }
+
+  function send(): void {
+    if (!sending && input.value.trim() !== "") callbacks.onSend(input.value);
+  }
+
+  input.addEventListener("input", onDraft);
+  input.addEventListener("keydown", (event) => {
+    // 229: WebKit sends the Enter that ends an IME composition after `compositionend`.
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) send();
+  });
+
   // --- Status, header, footer ---
 
   let status: ChatStatus | null = null;
@@ -642,6 +741,22 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   function setFooter(next: ChatFooter): void {
     if (next === footerState) return;
     footerState = next;
+    const withFocus = document.activeElement;
+    if (next === "normal") {
+      footer.hidden = true;
+      composer.hidden = false;
+      fitInput();
+      if (footer.contains(withFocus) || (boxHadFocus && withFocus === root)) focus();
+      boxHadFocus = false;
+      return;
+    }
+    composer.hidden = true;
+    footer.hidden = false;
+    // A hidden element loses the focus, and the keys must stay in Chat.
+    if (composer.contains(withFocus)) {
+      boxHadFocus = true;
+      focus();
+    }
     const { icon: name, text, button: label } = FOOTERS[next];
     footer.className = `chat__footer is-${next}`;
     footer.replaceChildren(
@@ -666,6 +781,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   setStatus("loading");
   setFooter("normal");
+  onDraft();
 
   return {
     el: root,
@@ -673,13 +789,41 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     setFooter,
     setStatus,
     setItems,
+    focus,
+    draft: () => input.value,
+    setDraft(text) {
+      input.value = text;
+      onDraft();
+    },
+    insert(text) {
+      if (composer.hidden) return false;
+      const { selectionStart: from, selectionEnd: to, value } = input;
+      const space = from > 0 && !/\s/.test(value[from - 1]) ? " " : "";
+      input.setRangeText(`${space}${text} `, from, to, "end");
+      onDraft();
+      focus();
+      return true;
+    },
+    setSending(next) {
+      sending = next;
+      setText(sendButton, next ? "Sending" : "Send");
+      onDraft();
+    },
+    sent(text) {
+      input.value = withoutSent(input.value, text);
+      onDraft();
+      goToEnd();
+    },
+    setNote: (text) => setText(note, text),
     place(box) {
+      const shows = root.hidden && box !== null;
       root.hidden = box === null;
       if (!box) return;
       const { left, top, width, height } = box;
       Object.assign(root.style, { left, top, width, height });
       root.classList.toggle("is-single", box.single);
       root.style.setProperty("--chat-pill", `${box.pillWidth}px`);
+      if (shows) fitInput(); // a hidden box has no height
     },
     dispose() {
       disposed = true;

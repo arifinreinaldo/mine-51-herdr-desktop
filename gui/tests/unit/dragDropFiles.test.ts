@@ -4,8 +4,55 @@
 // `appApi.ts`/`appDom.ts`'s top-level `document.getElementById(...)`
 // lookups.
 
-import { describe, expect, it } from "vitest";
-import { pathsToPasteText, quotePathForPowerShell } from "../../src/dragDropFiles";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  addFilesToChat: vi.fn(),
+  api: vi.fn(),
+  invokeSafe: vi.fn(),
+  showInfoNotice: vi.fn(),
+  drop: { current: (_: unknown): void => {} },
+}));
+vi.mock("../../src/appChat", () => ({ addFilesToChat: mocks.addFilesToChat }));
+vi.mock("../../src/appApi", () => ({ api: mocks.api, invokeSafe: mocks.invokeSafe, showInfoNotice: mocks.showInfoNotice }));
+vi.mock("../../src/appDom", () => ({ canvas: document.createElement("canvas") }));
+vi.mock("../../src/appState", () => ({
+  appState: { renderer: { getCellSizeDevicePx: () => ({ width: 10, height: 10 }) }, chatPanes: new Set(["chat"]) },
+}));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent: (listener: typeof mocks.drop.current) => (mocks.drop.current = listener) }),
+}));
+
+import { pathsToPasteText, quotePathForPowerShell, wireDragDropFiles } from "../../src/dragDropFiles";
+
+describe("a drop", () => {
+  const drop = async (paneId: string): Promise<void> => {
+    mocks.invokeSafe.mockImplementation(async (cmd: string) => (cmd === "pane_mouse_hit" ? { pane_id: paneId } : undefined));
+    wireDragDropFiles();
+    mocks.drop.current({ payload: { type: "drop", paths: ["/a b"], position: { x: 5, y: 5 } } });
+    await vi.waitFor(() => expect(mocks.api.mock.calls.length + mocks.showInfoNotice.mock.calls.length).toBe(1));
+  };
+  const input = (): unknown[] => mocks.invokeSafe.mock.calls.filter(([cmd]) => cmd === "send_input");
+  beforeEach(() => vi.clearAllMocks());
+
+  it("goes to the terminal of a pane without Chat", async () => {
+    await drop("term");
+    expect(input()).toEqual([["send_input", { paneId: "term", events: [{ Paste: "'/a b'" }] }]]);
+    expect(mocks.addFilesToChat).not.toHaveBeenCalled();
+  });
+
+  it("goes to the message box of a pane with Chat, never to its terminal", async () => {
+    mocks.addFilesToChat.mockReturnValue(true);
+    await drop("chat");
+    expect(mocks.addFilesToChat).toHaveBeenCalledWith("chat", ["/a b"]);
+    expect(mocks.api).toHaveBeenCalledWith("pane.focus", { pane_id: "chat" });
+    mocks.api.mockClear();
+    mocks.addFilesToChat.mockReturnValue(false);
+    await drop("chat");
+    expect(mocks.showInfoNotice).toHaveBeenCalledTimes(1);
+    expect(input()).toEqual([]);
+  });
+});
 
 describe("quotePathForPowerShell", () => {
   it("wraps a plain path in single quotes", () => {

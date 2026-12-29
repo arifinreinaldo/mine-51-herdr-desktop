@@ -94,6 +94,7 @@ beforeEach(() => {
     onResume: vi.fn(),
     onOlder: vi.fn(),
     onNewest: vi.fn(),
+    onSend: vi.fn(),
     loadImage: vi.fn((i: ChatImage) => Promise.resolve(`data:${i.name}`)),
     loadImageFile: vi.fn((path: string) => Promise.resolve(`data:${path}`)),
   };
@@ -522,7 +523,6 @@ describe("frame", () => {
       ["blocked", "Claude is waiting for your answer", "Answer in Terminal", "onTerminal"],
       ["suspended", "Suspended to save memory. The chat is safe. Resume to continue.", "Resume", "onResume"],
       ["ended", "Claude has exited. You can still read and copy this chat.", "Open Terminal", "onTerminal"],
-      ["normal", "Type to Claude in the terminal.", "Open Terminal", "onTerminal"],
     ] as const;
     for (const [footer, copy, label, callback] of cases) {
       view.setFooter(footer);
@@ -534,9 +534,68 @@ describe("frame", () => {
     }
   });
 
+  it("sends with Enter, but not with Shift, a repeat, an IME or an empty box", () => {
+    view.setFooter("normal");
+    const box = one(".chat__composer textarea") as HTMLTextAreaElement;
+    const press = (init: KeyboardEventInit): boolean => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+    press({});
+    view.setDraft("  \n");
+    press({});
+    expect((one(".chat__actions .btn") as HTMLButtonElement).disabled).toBe(true);
+    view.setDraft("hello");
+    expect(press({ shiftKey: true })).toBe(true); // the new line is the default action
+    press({ repeat: true });
+    press({ isComposing: true });
+    press({ keyCode: 229 });
+    expect(callbacks.onSend).not.toHaveBeenCalled();
+    expect(press({})).toBe(false);
+    expect(callbacks.onSend.mock.calls).toEqual([["hello"]]);
+    view.setSending(true);
+    press({});
+    one(".chat__actions .btn").click();
+    expect(callbacks.onSend).toHaveBeenCalledTimes(1);
+    view.setSending(false);
+    view.setNote("Not sent.");
+    expect([view.draft(), one(".chat__note").textContent]).toEqual(["hello", "Not sent."]);
+    view.setDraft("hello and more"); // typed during the send
+    view.sent("hello");
+    expect([view.draft(), one(".chat__note").textContent]).toEqual([" and more", ""]);
+    view.sent("not in the box");
+    expect(view.draft()).toBe(" and more");
+    one(".chat__actions .icon-btn").click();
+    expect(callbacks.onTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the text and the focus over another footer", () => {
+    view.focus();
+    const box = one(".chat__composer textarea") as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box);
+    view.setDraft("half");
+    view.setFooter("blocked");
+    expect([one(".chat__composer").hidden, one(".chat__footer").hidden]).toEqual([true, false]);
+    expect(document.activeElement).toBe(view.el);
+    expect(view.insert("@/a")).toBe(false);
+    view.setFooter("normal");
+    expect(document.activeElement).toBe(box);
+    expect(view.draft()).toBe("half");
+  });
+
+  it("adds a file at the cursor and takes the keys typed on the messages", () => {
+    const box = one(".chat__composer textarea") as HTMLTextAreaElement;
+    view.setDraft("see this");
+    box.setSelectionRange(3, 3);
+    expect(view.insert("@/a.txt")).toBe(true);
+    expect(view.draft()).toBe("see @/a.txt  this");
+    view.el.focus();
+    view.el.dispatchEvent(new KeyboardEvent("keydown", { key: "c", metaKey: true }));
+    expect(document.activeElement).toBe(view.el);
+    view.el.dispatchEvent(new KeyboardEvent("keydown", { key: "h" }));
+    expect(document.activeElement).toBe(box);
+  });
+
   it("shows each status in place of the log", () => {
     const cases = [
-      ["empty", "Nothing here yet", "Start in the terminal."],
+      ["empty", "Nothing here yet", "Your messages and the answers show here."],
       ["loading", "Opening the chat", "The newest messages show first."],
       ["unreadable", "Cowbell can't read this chat", "Claude Code may have changed its file format. The terminal still works."],
     ] as const;

@@ -123,7 +123,9 @@ describe("tab strip render guard (finding #5)", () => {
     expect(isRenderGuarded(TAB_RENDER_GUARD_REGION)).toBe(true);
 
     const input = listEl.querySelector<HTMLInputElement>(".tab-rename-input")!;
+    input.value = "not wanted";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    input.dispatchEvent(new FocusEvent("blur")); // Chromium sends it when the input leaves the page
 
     expect(callbacks.onRenameTab).not.toHaveBeenCalled();
     expect(isRenderGuarded(TAB_RENDER_GUARD_REGION)).toBe(false);

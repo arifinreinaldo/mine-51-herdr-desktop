@@ -1,5 +1,6 @@
 // The Chat view of Claude panes: which panes have one, the transcript polling, and the focus.
-// The transcript is only read. Everything here is in memory and goes when the Chat closes.
+// The transcript is only read. Everything here is in memory. It goes when the Chat closes, but an
+// unsent message stays until its pane closes.
 // Open: the pane has an entry in `chats`. Visible: the pane also has a box now. `appState.chatPanes`
 // holds the visible ones, and the input guard reads it (`focusedPaneShowsChat`).
 
@@ -23,7 +24,7 @@ import { onPaneBoxes, type PaneBox } from "./paneChrome/paneChrome";
 import { DEFAULT_FONT_SIZE_PX } from "./render/renderer";
 import { shortcutDisplay } from "./shortcuts";
 import { subscribeSnapshot } from "./snapshotBus";
-import { createChatView, type ChatFooter, type ChatStatus, type ChatView } from "./ui/chatView";
+import { createChatView, createTerminalSwitch, withoutSent, type ChatFooter, type ChatStatus, type ChatView } from "./ui/chatView";
 import { closeFindBar } from "./ui/findBar";
 import { toDataUrl } from "./ui/screenshotPanel";
 
@@ -65,11 +66,29 @@ interface Chat {
   /** Claude works, so a tool call without a result still runs. */
   live: boolean;
   reading: boolean;
+  /** The note says that a message waits in Claude's queue. */
+  queued: boolean;
   /** A read that waits for the current one. */
   next: ReadKind | null;
 }
 
+/** The code of a failed send. The message stays in the box. */
+const SEND_ERRORS = new Map(Object.entries({
+  prompt_has_draft: "Not sent. The terminal prompt has unsent text. Send or clear it there first.",
+  prompt_not_sent: "Claude's prompt still has text. Check the terminal before you send again.",
+  send_unknown: "Cowbell can't tell if Claude got the message. Check the terminal before you send again.",
+  agent_blocked: "Not sent. Claude waits for your answer in the terminal.",
+  agent_not_ready: "Not sent. Claude is not at its prompt. Check the terminal.",
+  invalid_argument: "Not sent. The message is empty or longer than 15,000 characters.",
+}));
+
 const chats = new Map<string, Chat>();
+/** The unsent text of closed Chats, by pane. */
+const drafts = new Map<string, string>();
+/** The panes with a send that has no answer yet. */
+const sending = new Set<string>();
+/** The view switch over each Claude terminal that shows no Chat, by pane. */
+const switches = new Map<string, ReturnType<typeof createTerminalSwitch>>();
 let boxes: readonly PaneBox[] = [];
 let timer: number | undefined;
 let listing = false;
@@ -130,6 +149,8 @@ function updateFrame(chat: Chat): void {
   const live = status === "working" || status === "blocked";
   if (live === chat.live) return;
   chat.live = live;
+  if (!live && chat.queued) chat.view.setNote("");
+  chat.queued = false;
   draw(chat);
 }
 
@@ -137,6 +158,32 @@ function updateButton(): void {
   const paneId = focusedPaneId();
   chatBtn.hidden = !canShowChat(paneId);
   chatBtn.setAttribute("aria-pressed", String(paneId !== undefined && chats.has(paneId)));
+}
+
+function syncSwitches(): void {
+  const shown = new Set<string>();
+  for (const box of boxes) {
+    const { paneId } = box;
+    if (chats.has(paneId) || !canShowChat(paneId)) continue;
+    shown.add(paneId);
+    let item = switches.get(paneId);
+    if (!item) {
+      item = createTerminalSwitch(() => {
+        closeFindBar();
+        openChat(paneId);
+        if (paneId !== focusedPaneId()) void api("pane.focus", { pane_id: paneId });
+      });
+      switches.set(paneId, item);
+      chatLayerEl.append(item.el);
+      applyChatZoom();
+    }
+    item.place(box);
+  }
+  for (const [paneId, item] of Array.from(switches)) {
+    if (shown.has(paneId)) continue;
+    item.el.remove();
+    switches.delete(paneId);
+  }
 }
 
 /** The only place that shows or hides a view, so `chatPanes` always agrees with the screen. */
@@ -267,6 +314,53 @@ function checkSession(chat: Chat): boolean {
   return seq !== undefined && seq !== chat.listedSeq;
 }
 
+// --- Messages to Claude ---
+
+async function sendMessage(paneId: string, text: string): Promise<void> {
+  if (sending.has(paneId)) return;
+  sending.add(paneId);
+  const live = chats.get(paneId)?.live;
+  chats.get(paneId)?.view.setSending(true);
+  let error: string | null = null;
+  try {
+    await invoke("herdr_cli", { op: { op: "send_claude", pane_id: paneId, text } });
+  } catch (err) {
+    const code = String((err as { code?: unknown } | null)?.code);
+    error = SEND_ERRORS.get(code) ?? "Not sent. Check the terminal, then try again.";
+  }
+  sending.delete(paneId);
+  // The Chat can be closed or new by now.
+  const chat = chats.get(paneId);
+  chat?.view.setSending(false);
+  if (chat) chat.queued = false;
+  if (error !== null) {
+    if (chat) chat.view.setNote(error);
+    else showInfoNotice(error);
+    return;
+  }
+  if (!chat) {
+    drafts.set(paneId, withoutSent(drafts.get(paneId) ?? "", text));
+    return;
+  }
+  chat.view.sent(text);
+  if (live && chat.live) {
+    chat.queued = true;
+    chat.view.setNote("Queued. Claude reads it next.");
+  }
+  if (!chat.newer) void read(chat, "follow");
+}
+
+/** The path as Claude reads a file mention. */
+function fileMention(path: string): string {
+  if (/^[\w./\\:~-]+$/.test(path)) return `@${path}`;
+  return /["\n\r]/.test(path) ? path : `@"${path}"`;
+}
+
+/** Adds dropped files to the message box of a visible Chat. False: the Chat has no box now. */
+export function addFilesToChat(paneId: string, paths: readonly string[]): boolean {
+  return chats.get(paneId)?.view.insert(paths.map(fileMention).join(" ")) ?? false;
+}
+
 // --- Open and close ---
 
 function tick(): void {
@@ -287,6 +381,7 @@ function openChat(paneId: string): void {
     onResume: () => void requestResume(paneId),
     onOlder: () => void read(chat, "older"),
     onNewest: () => void read(chat, "newest"),
+    onSend: (text) => void sendMessage(paneId, text),
     loadImage: ({ offset, index }) => invoke<string>("transcript_image", { sessionId: chat.sessionId, offset, index }),
     loadImageFile: async (path) => toDataUrl(await invoke<ArrayBuffer>("chat_image_file", { root: chat.cwd ?? "", path })),
   });
@@ -306,6 +401,7 @@ function openChat(paneId: string): void {
     answered: false,
     live: false,
     reading: false,
+    queued: false,
     next: null,
   };
   view.el.addEventListener("pointerdown", () => {
@@ -315,9 +411,12 @@ function openChat(paneId: string): void {
   chatLayerEl.append(view.el);
   applyChatZoom();
   updateFrame(chat);
+  view.setDraft(drafts.get(paneId) ?? "");
+  if (sending.has(paneId)) view.setSending(true);
   place(chat);
-  if (chat.visible) view.el.focus({ preventScroll: true });
+  if (chat.visible) view.focus();
   updateButton();
+  syncSwitches();
   timer ??= window.setInterval(tick, POLL_MS);
   if (suspendedIn(paneId)) checkSession(chat);
   else void listSessions();
@@ -326,6 +425,7 @@ function openChat(paneId: string): void {
 function dropChat(chat: Chat): void {
   chats.delete(chat.paneId);
   appState.chatPanes.delete(chat.paneId);
+  drafts.set(chat.paneId, chat.view.draft());
   chat.view.dispose();
   if (chats.size > 0) return;
   window.clearInterval(timer);
@@ -335,6 +435,7 @@ function dropChat(chat: Chat): void {
 function closeChat(chat: Chat): void {
   dropChat(chat);
   updateButton();
+  syncSwitches();
   focusKeyboardCapture();
 }
 
@@ -352,7 +453,7 @@ export function toggleChat(): void {
   closeKanban();
   closeFindBar();
   if (!chat) openChat(paneId);
-  else if (chat.visible) chat.view.el.focus({ preventScroll: true });
+  else if (chat.visible) chat.view.focus();
 }
 
 /** App zoom: the Chat text grows as the terminal text does. */
@@ -371,7 +472,7 @@ function syncFocus(): void {
   if (!lost && active !== keyboardCapture) return;
   const chat = chats.get(focusedPaneId() ?? "");
   if (chat?.visible) {
-    if (!chat.view.el.contains(active)) chat.view.el.focus({ preventScroll: true });
+    if (!chat.view.el.contains(active)) chat.view.focus();
   } else if (lost) focusKeyboardCapture();
 }
 
@@ -389,8 +490,12 @@ function onSnapshot(snapshot: RawSnapshot): void {
     updateFrame(chat);
     list = checkSession(chat) || list;
   }
+  for (const paneId of Array.from(drafts.keys())) {
+    if (!snapshot.panes.some((p) => p.pane_id === paneId)) drafts.delete(paneId);
+  }
   if (list) void listSessions();
   updateButton();
+  syncSwitches();
   if (dropped || (moved && chats.size > 0)) syncFocus();
 }
 
@@ -402,6 +507,7 @@ function onBoxes(next: readonly PaneBox[]): void {
     changed = true;
     if (chat.visible && !chat.newer) void read(chat, "follow");
   }
+  syncSwitches();
   if (changed) syncFocus();
 }
 

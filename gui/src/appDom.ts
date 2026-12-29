@@ -7,7 +7,6 @@ export const overlayRoot = document.getElementById("overlay-root") as HTMLDivEle
 export const bannerEl = document.getElementById("banner") as HTMLDivElement;
 export const mainEl = document.getElementById("main") as HTMLDivElement;
 export const sidebarEl = document.getElementById("sidebar-list") as HTMLDivElement;
-export const sidebarNewWorkspaceBtn = document.getElementById("sidebar-new-workspace-btn") as HTMLButtonElement;
 export const sidebarFooterEl = document.getElementById("sidebar-footer") as HTMLDivElement;
 export const sidebarResizeHandleEl = document.getElementById("sidebar-resize-handle") as HTMLDivElement;
 export const sourceControlEl = document.getElementById("source-control") as HTMLElement;

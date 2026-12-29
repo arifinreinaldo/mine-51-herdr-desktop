@@ -323,7 +323,7 @@ button {
   border-right: 1px solid var(--sideBar-border);
 }
 
-.sidebar-strip :is(#source-control, #sidebar-new-workspace-btn, .ws-chevron, .ws-meta, .ws-close, .ws-files, .sidebar-header__chevron, .sidebar-header__label, .sidebar-header__spacer, .sidebar-footer span) {
+.sidebar-strip :is(#source-control, .ws-chevron, .ws-meta, .ws-close, .ws-files, .sidebar-header__chevron, .sidebar-header__label, .sidebar-header__spacer, .sidebar-footer span) {
   display: none;
 }
 
@@ -4429,6 +4429,20 @@ div.kanban-card--movable:focus-visible {
   flex: 1;
 }
 
+/* Over the terminal of a Claude pane: only the switch takes the mouse. */
+.chat-corner {
+  position: absolute;
+  pointer-events: none;
+  container: chat / inline-size;
+}
+
+.chat-corner .chat__switch {
+  position: absolute;
+  top: 4px;
+  right: calc(16px + var(--chat-pill, 0px));
+  pointer-events: auto;
+}
+
 .chat__switch {
   display: flex;
   flex-shrink: 0;
@@ -4476,9 +4490,7 @@ div.kanban-card--movable:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 800px;
-  margin: 0 auto;
-  padding: 24px 24px 28px;
+  padding: 20px 16px 28px;
   font-size: calc(14px * var(--chat-zoom, 1));
   line-height: 1.6;
 }
@@ -4540,13 +4552,72 @@ div.kanban-card--movable:focus-visible {
   background: linear-gradient(var(--list-hoverBackground), var(--list-hoverBackground)) var(--sideBar-background);
 }
 
+.chat__composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  width: calc(100% - 32px);
+  max-height: 60%; /* the messages stay in view in a low pane */
+  margin: 0 auto 16px;
+  padding: 10px 10px 8px 14px;
+  border: 1px solid var(--sideBar-border);
+  border-radius: 8px;
+  font-size: calc(13px * var(--chat-zoom, 1));
+}
+
+.chat__composer:focus-within {
+  border-color: var(--focusBorder);
+}
+
+.chat__footer[hidden],
+.chat__composer[hidden] {
+  display: none;
+}
+
+.chat__composer textarea {
+  flex: 0 1 auto;
+  min-height: 1.5em;
+  max-height: 180px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+}
+
+.chat__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat__note {
+  flex: 1;
+  min-width: 0;
+  color: var(--descriptionForeground);
+  font-size: calc(12px * var(--chat-zoom, 1));
+}
+
+.chat__actions .btn {
+  flex-shrink: 0;
+}
+
+.chat__actions .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  filter: none;
+}
+
 .chat__footer {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-  width: calc(100% - 48px);
-  max-width: 752px;
+  width: calc(100% - 32px);
   margin: 0 auto 16px;
   padding: 10px 10px 10px 14px;
   border: 1px solid var(--sideBar-border);
@@ -4601,7 +4672,6 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat-text p {
-  max-width: 72ch;
   white-space: pre-line;
 }
 
@@ -4952,7 +5022,8 @@ div.kanban-card--movable:focus-visible {
   .chat__column {
     padding: 14px 12px 20px;
   }
-  .chat__footer {
+  .chat__footer,
+  .chat__composer {
     width: calc(100% - 24px);
     margin-bottom: 12px;
   }
@@ -4962,6 +5033,9 @@ div.kanban-card--movable:focus-visible {
 }
 
 @container chat (max-width: 300px) {
+  .chat-corner .chat__switch {
+    display: none;
+  }
   .chat__word {
     display: none;
   }
@@ -5021,11 +5095,12 @@ div.kanban-card--movable:focus-visible {
     border-left: 1px solid var(--sideBar-border);
     background: var(--sideBar-background);
   }
-  /* The pill and the footer stay in the middle of the log. */
+  /* The pill, the footer and the message box stay under the log. */
   .chat.is-single.has-preview .chat__pill { left: 29%; }
-  .chat.is-single.has-preview .chat__footer {
-    width: calc(58% - 48px);
-    margin-left: calc(29% - min(376px, 29% - 24px));
+  .chat.is-single.has-preview .chat__footer,
+  .chat.is-single.has-preview .chat__composer {
+    width: calc(58% - 32px);
+    margin-left: 16px;
   }
 }
 

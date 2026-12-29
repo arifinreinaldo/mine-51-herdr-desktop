@@ -5,9 +5,11 @@
 // server adds bracketed paste like every other paste path. Cowbell installs
 // no APK: a dropped APK is pasted like any file. scrcpy installs an APK that is
 // dropped on its own window (`mirror_tools::follow_scrcpy_log` shows that).
+// A pane that shows Chat takes the files in its message box.
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, invokeSafe, showInfoNotice } from "./appApi";
+import { addFilesToChat } from "./appChat";
 import { canvas } from "./appDom";
 import { appState } from "./appState";
 import { pixelToCell } from "./mouse/geometry";
@@ -41,7 +43,8 @@ async function onDrop(paths: string[], position: { x: number; y: number }): Prom
   const hit = await invokeSafe<PaneMouseHitLike | null>("pane_mouse_hit", { col: cell.col, row: cell.row });
   if (!hit) return;
   if (appState.chatPanes.has(hit.pane_id)) {
-    showInfoNotice("Open Terminal to drop files into Claude.");
+    if (!addFilesToChat(hit.pane_id, paths)) return showInfoNotice("Claude can't take files now. Open Terminal to check.");
+    void api("pane.focus", { pane_id: hit.pane_id });
     return;
   }
   void api("pane.focus", { pane_id: hit.pane_id });

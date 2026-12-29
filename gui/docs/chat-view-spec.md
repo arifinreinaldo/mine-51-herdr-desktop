@@ -128,9 +128,9 @@ A Markdown library (`marked` plus a sanitizer). It produces HTML strings, so it 
 |---|---|
 | Header | min-height 40px, padding 0 16px, gap 10px, bottom border 1px, 13px. Status dot, title 600 with ellipsis, status word and age 12px dim, spacer, Chat/Terminal control |
 | Chat/Terminal control | gap 2px, padding 2px, radius 6px, side background, 1px border. Buttons 12px, radius 4px, padding 3px 12px, min-height 24px. Active button uses `--button-background` |
-| Column | max-width 800px, centred, padding 24px 24px 28px, gap 18px |
+| Column | full width (since 2026-12-29), padding 20px 16px 28px, gap 18px |
 | User message | hover background, radius 8px, padding 10px 14px, 14px/1.55, plain text with `pre-wrap` |
-| Paragraph | 14px/1.6, max-width 72ch. Inline code 12.5px, padding 1px 5px, radius 3px |
+| Paragraph | 14px/1.6, full width. Inline code 12.5px, padding 1px 5px, radius 3px |
 | Tool row | min-height 28px, gap 8px, 13px dim; 12px chevron, verb in foreground, detail mono 12px ellipsis, state 12px on the right. Body padding-left 44px, mono 12px/22px |
 | Code card | 1px border, radius 6px, side background. Header min-height 34px, padding 0 4px 0 12px, 12px dim language, Copy. Body mono 13px/20px, padding 10px 0, horizontal scroll |
 | Table | header 600, cells padding 7px 12px, 13px, horizontal scroll |
@@ -143,11 +143,11 @@ A Markdown library (`marked` plus a sanitizer). It produces HTML strings, so it 
 
 | State | Copy |
 |---|---|
-| Footer, normal | "Type to Claude in the terminal." + **Open Terminal** |
+| Footer, normal | "Type to Claude in the terminal." + **Open Terminal**. A message box replaced it on 2026-12-29: see `llm_wiki/areas/chat.md` |
 | Footer, blocked | "Claude is waiting for your answer" + **Answer in Terminal** |
 | Footer, suspended | "Suspended to save memory. The chat is safe. Resume to continue." + **Resume** |
 | Footer, ended | "Claude has exited. You can still read and copy this chat." + **Open Terminal** |
-| Nothing yet | "Nothing here yet" / "Start in the terminal." |
+| Nothing yet | "Nothing here yet" / "Your messages and the answers show here." |
 | Loading | "Opening the chat" / "The newest messages show first." |
 | Unreadable | "Cowbell can't read this chat" / "Claude Code may have changed its file format. The terminal still works." + **Open Terminal** |
 | Not a Claude pane | button hidden. The shortcut shows the notice "Chat works in panes that run Claude Code." |

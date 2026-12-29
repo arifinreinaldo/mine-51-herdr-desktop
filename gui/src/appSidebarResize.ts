@@ -8,7 +8,6 @@ import {
   overlayRoot,
   sidebarEl,
   sidebarFooterEl,
-  sidebarNewWorkspaceBtn,
   sidebarResizeHandleEl,
   sidebarToggleBtn,
   terminalWrapEl,
@@ -171,10 +170,6 @@ export function wireNewWorkspaceControls(): void {
   // `pick_workspace_folder`/`workspace.create` round trip -- must not fire
   // while herdr is not connected, same as every other sidebar/tab-strip
   // click (spec §4 "not interactive ... A click shows the notice").
-  sidebarNewWorkspaceBtn.addEventListener("click", () => {
-    if (!requireConnected()) return;
-    void newWorkspaceFlow();
-  });
   sidebarFooterEl.addEventListener("click", () => {
     if (!requireConnected()) return;
     void newWorkspaceFlow();

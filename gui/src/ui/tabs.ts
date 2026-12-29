@@ -103,7 +103,11 @@ export function startInlineRename(
   input.focus();
   input.select();
 
+  // Chromium sends `blur` when the input leaves the page, so a cancel must not end in a commit.
+  let finished = false;
   const commit = () => {
+    if (finished) return;
+    finished = true;
     const value = input.value.trim();
     input.replaceWith(labelEl);
     // An empty name reverts (spec §6 "Mouse": "an empty name reverts").
@@ -113,6 +117,8 @@ export function startInlineRename(
     releaseOnce();
   };
   const cancel = () => {
+    if (finished) return;
+    finished = true;
     input.replaceWith(labelEl);
     releaseOnce();
   };

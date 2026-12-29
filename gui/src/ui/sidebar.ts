@@ -359,6 +359,7 @@ function renderRow(
       const rect = row.getBoundingClientRect();
       openContextMenu(rect.left, rect.bottom);
     } else if (event.key === "Enter") {
+      event.preventDefault(); // the focus moves to the terminal now, and the Enter must not go there
       // Keyboard shortcuts feature (Ctrl+Shift+E "focus sidebar"): Enter
       // on a row focuses that workspace, then returns keyboard focus to
       // the terminal capture -- the row keeps only a roving `tabindex`,
