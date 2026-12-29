@@ -618,6 +618,11 @@ button {
   stroke-linecap: round;
 }
 
+/* The Claude orange, not a theme color. "Needs you" is the orange square on the badge. */
+.ws .ws-claude.is-working {
+  stroke: #d97757;
+}
+
 .ws:is(.is-selected, .is-blocked) .ws-name {
   font-weight: 600;
 }

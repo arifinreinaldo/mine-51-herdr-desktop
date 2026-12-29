@@ -680,4 +680,13 @@ describe("renderSidebar Claude mark", () => {
     const marked = Array.from(listEl.querySelectorAll(".ws")).map((row) => row.querySelector(".ws-name-row .ws-claude") !== null);
     expect(marked).toEqual(rows.map((w) => w.hasClaude));
   });
+
+  it("is orange only while a Claude works", () => {
+    const listEl = document.createElement("div");
+    const rows = workspaces().map((w, i) => ({ ...w, hasClaude: true, claudeWorking: i === 0 }));
+    renderSidebar(listEl, document.createElement("div"), rows, new Map(), {}, DARK_MODERN_COLORS, makeCallbacks());
+    const marks = Array.from(listEl.querySelectorAll(".ws-claude"));
+    expect(marks.map((m) => m.classList.contains("is-working"))).toEqual(rows.map((w) => w.claudeWorking));
+    expect(marks.map((m) => m.getAttribute("aria-label"))).toEqual(rows.map((w) => (w.claudeWorking ? "Claude working" : "Claude")));
+  });
 });

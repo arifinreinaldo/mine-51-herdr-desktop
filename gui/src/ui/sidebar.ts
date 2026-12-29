@@ -68,6 +68,8 @@ export interface SidebarWorkspace {
   filesExpanded?: boolean;
   /** A tab of this workspace has a running Claude CLI, in any status. */
   hasClaude?: boolean;
+  /** One of those Claudes works now. The mark is orange then, and gray if not. */
+  claudeWorking?: boolean;
 }
 
 export interface WorkspaceAgentCounts {
@@ -173,13 +175,13 @@ function isolateFilesElement(el: HTMLElement): HTMLElement {
 }
 
 /** A starburst: codicons has no Claude glyph. */
-function createClaudeMark(): SVGSVGElement {
+function createClaudeMark(working: boolean): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "ws-claude");
+  svg.setAttribute("class", working ? "ws-claude is-working" : "ws-claude");
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Claude running");
+  svg.setAttribute("aria-label", working ? "Claude working" : "Claude");
   const rays = document.createElementNS(ns, "path");
   rays.setAttribute("d", "M8 1v14M1 8h14M3 3l10 10M13 3L3 13");
   svg.appendChild(rays);
@@ -239,7 +241,7 @@ function renderRow(
   name.className = "ws-name";
   name.textContent = workspace.label;
   nameRow.appendChild(name);
-  if (workspace.hasClaude) nameRow.appendChild(createClaudeMark());
+  if (workspace.hasClaude) nameRow.appendChild(createClaudeMark(workspace.claudeWorking === true));
   row.appendChild(nameRow);
 
   const meta = document.createElement("div");

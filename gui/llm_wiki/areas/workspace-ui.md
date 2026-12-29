@@ -59,7 +59,7 @@ The look follows the chat (`docs/sidebar-polish-spec.md`). The rules are under `
 - `.ws-files` has negative margins that reach the edges of the sidebar. They depend on the row margin and padding.
 
 ## Edges
-- `renderSidebarNow` sets `hasClaude` when a snapshot agent of the workspace has `agent === "claude"`, in any status. `renderSidebar` then draws the `.ws-claude` mark after the name.
+- `renderSidebarNow` sets `hasClaude` when a snapshot agent of the workspace has `agent === "claude"`, in any status. `renderSidebar` then draws the `.ws-claude` mark after the name. `claudeWorking` makes the mark orange while one of these agents has the status `working`. In all other states the mark is gray.
 - A render guard defers tab and sidebar redraws during an inline rename or tab drag (`src/ui/renderGuard.ts:1-7`, `src/main.ts:140-141`). The release callbacks call `renderTabsNow(true)` and `renderSidebarNow(true)`.
 - `renderTabsNow` and `renderSidebarNow` keep a JSON key of what they draw (rows, ages, seen-done dots; workspaces, agent lines, workspace colors, theme colors, `filesExpanded`) and return early when it is unchanged. `force=true` skips that check.
 - One Tauri `snapshot` listener lives in `src/appEvents.ts`. It calls `publishSnapshot` (`src/snapshotBus.ts`); `appFiles`, `appSourceControl`, `appFlutterRun` and `appTabStrip` use `subscribeSnapshot`. A throwing subscriber is logged and does not stop the others.
