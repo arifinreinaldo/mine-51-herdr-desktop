@@ -58,6 +58,8 @@ const MAX_IMAGE = 20 * 1024 * 1024;
 /** The most lines in memory for one Chat. When it follows the end, it then keeps the newest `KEEP_LINES`. */
 const MAX_LINES = 600;
 const KEEP_LINES = 400;
+/** A Chat that is not on the screen keeps less. */
+const HIDDEN_LINES = 200;
 const DIALOGS = ".modal-backdrop, .wizard-backdrop";
 /** After `/clear` or a picked `/resume`, the session id changes while the status stays `idle`. So Chat lists for this time. */
 const CLEAR_CHECKS = 5;
@@ -469,7 +471,16 @@ function place(chat: Chat): boolean {
   else appState.chatPanes.delete(chat.paneId);
   chat.view.place(box);
   syncLiveTimer();
+  if (changed && !box) trimHidden(chat);
   return changed;
+}
+
+/** Not during a read, and not with a window of old lines: both would leave a gap in the lines. */
+function trimHidden(chat: Chat): void {
+  if (chat.reading || chat.newer || chat.lines.length <= HIDDEN_LINES) return;
+  chat.lines = chat.lines.slice(-HIDDEN_LINES);
+  chat.older = true;
+  draw(chat);
 }
 
 // --- Transcript ---

@@ -268,7 +268,8 @@ Claude Code 2.1.358 writes these lines. `classify` in `transcript.rs` hides all 
 ## Limits
 - A message has at most 15,000 characters, with its quote. The box has no menu for `@`.
 - A user who types in the same pane from another herdr client during a send can mix the two texts.
-- Memory: at most 600 lines for each Chat. A Chat that follows the end then keeps the newest 400. The buttons load older messages and go back to the newest.
+- Memory: at most 600 lines for each Chat. A Chat that follows the end then keeps the newest 400. A Chat that leaves the screen keeps the newest 200. The buttons load older messages and go back to the newest.
+- Memory: a thumbnail stays drawn during a scroll. A hidden Chat frees its thumbnails.
 - A text value over 256 KiB is cut, with a note.
 - Images over 20 MB or 50 megapixels do not show.
 - A message with more than 20 images shows the others after a click.

@@ -722,7 +722,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
         if (!tile) continue;
         tile.inView = entry.isIntersecting;
         if (tile.inView) queueDraw(tile);
-        else clearTile(tile);
+        else if (root.hidden) clearTile(tile); // a drawn tile is small: a scroll must not load its image again
       }
     },
     { root: log, rootMargin: `${VIEW_MARGIN_PX}px 0px` },

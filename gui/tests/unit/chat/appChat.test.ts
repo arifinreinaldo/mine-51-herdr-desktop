@@ -291,6 +291,16 @@ describe("polling", () => {
     expect(view().setItems.mock.calls).toHaveLength(draws);
   });
 
+  it("keeps only the newest lines of a hidden Chat", async () => {
+    mocks.invoke.mockResolvedValueOnce(chunk(range(1000, 1300)));
+    await open();
+    expect(drawn()).toHaveLength(300);
+    boxesOf();
+    expect(drawn()).toHaveLength(200);
+    expect([drawn()[0], drawn()[199]]).toEqual(["m1100", "m1299"]);
+    expect(flags()).toMatchObject({ older: true, newer: false });
+  });
+
   it("keeps the memory bounded in both directions", async () => {
     mocks.invoke.mockResolvedValueOnce(chunk(range(1000, 1590)));
     await open();

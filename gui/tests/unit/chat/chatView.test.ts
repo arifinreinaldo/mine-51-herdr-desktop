@@ -1006,7 +1006,7 @@ describe("images", () => {
     expect(all(".chat-tile")[24].getAttribute("aria-label")).toBe("Enlarge image 25 of 25");
   });
 
-  it("draws a tile once at its own size, and frees it when it leaves", async () => {
+  it("draws a tile once, keeps it on a scroll, and frees it when the Chat hides", async () => {
     show(images(3));
     await flush();
     expect(callbacks.loadImage).not.toHaveBeenCalled();
@@ -1019,6 +1019,11 @@ describe("images", () => {
     expect([canvasOf(tile).width, canvasOf(tile).height]).toEqual([200, 125]); // 100 x 62.5 at DPR 2
     const source = drawImage.mock.calls[0][0] as HTMLImageElement;
     expect(source.hasAttribute("src")).toBe(false);
+    leave(tile);
+    enter(tile);
+    await flush();
+    expect([canvasOf(tile).width, drawImage.mock.calls.length]).toEqual([200, 1]);
+    view.place(null);
     leave(tile);
     expect([canvasOf(tile).width, canvasOf(tile).height]).toEqual([0, 0]);
     enter(tile);

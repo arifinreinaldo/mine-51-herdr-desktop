@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-31 — less Chat memory
+
+- A hidden Chat keeps the newest 200 lines. A scroll does not load a thumbnail again. See [[chat]].
+
 ## 2026-12-30 — `/resume` in Chat
 
 - `/resume` from Chat shows the earlier sessions in Chat, and a row switches Claude. See [[chat]].
