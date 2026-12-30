@@ -6,6 +6,7 @@
 
 - Chat shows the options of Claude as buttons, only when the screen shows the same request. See [[chat]].
 - A kanban card moves to its new column with a short motion. Only live work has colour. See [[kanban]].
+- Chat shows a card for a commit and a push of Claude. See [[chat]].
 
 ## 2026-12-30 — Chat is easier to read
 

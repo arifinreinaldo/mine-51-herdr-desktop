@@ -6,6 +6,7 @@ import type { AgentStatus } from "../agents";
 import { allCommands, commandName, exactCommand, waitsForClaude, type Command, type Skill } from "../chat/commands";
 import { copyOnClick, imagePaths, renderMarkdown, shortened } from "../chat/markdown";
 import { canMention, fileName, joinDraft, mentionParts, shortMentions, splitDraft, withoutSent, type Draft } from "../chat/mentions";
+import type { GitCard, GitStep } from "../chat/gitCard";
 import type { LiveState } from "../chat/live";
 import type { Effort } from "../chat/model";
 import type { ChatImage, ChatItem, ToolState } from "../chat/transcript";
@@ -39,6 +40,10 @@ export interface ChatCallbacks {
   onSend(text: string): void;
   /** Stops the present turn of Claude. */
   onStop(): void;
+  /** The user closed the card of a failed commit or push. */
+  onCloseGit(key: string): void;
+  /** And here the user also sends `text` to Claude. */
+  onFixGit(key: string, text: string): void;
   /** These take the id of a message in the queue. */
   onSendNow(id: number): void;
   onUnqueue(id: number): void;
@@ -90,6 +95,8 @@ export interface ChatView {
   setFacts(facts: TurnFacts | null): void;
   /** The line above the message box. `still`: the window is hidden, so nothing moves. */
   setLive(state: LiveState | null, still: boolean): void;
+  /** The card of a commit and a push. `null` hides it. `canAsk`: Claude can take a message. */
+  setGit(card: GitCard | null, canAsk: boolean): void;
   setQueue(queue: QueueState): void;
   /** The model label next to Send. */
   setModel(state: ModelLabelState): void;
@@ -408,6 +415,10 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   const factsEl = el("div", "chat__facts");
   factsEl.hidden = true;
+  const gitEl = el("div", "chat-git");
+  gitEl.hidden = true;
+  const gitSay = el("span", "shot-sr chat-git__say");
+  gitSay.setAttribute("role", "status");
   const liveEl = el("div", "chat__live");
   liveEl.hidden = true;
   const liveMark = el("span", "chat__live-mark");
@@ -485,7 +496,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const stateHint = el("span");
   const keyHint = el("span", "chat__keys");
   foot.append(stateHint, keyHint);
-  root.append(header, body, factsEl, liveEl, queueEl, footer, composer, foot, liveSay);
+  root.append(header, body, factsEl, gitEl, liveEl, queueEl, footer, composer, foot, liveSay, gitSay);
   const slash = createSlashMenu({
     input,
     root,
@@ -1596,6 +1607,78 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     setText(liveTotal, next?.total ?? "");
   }
 
+  let git: GitCard | null = null;
+  let gitSig = "";
+  let gitTime = el("span", "chat-git__time");
+  function setGit(next: GitCard | null, canAsk: boolean): void {
+    // The time changes each second. A new card would start the motion again.
+    const sig = next === null ? "" : JSON.stringify([{ ...next, time: "" }, canAsk]);
+    if (sig === gitSig) return setText(gitTime, next?.time ?? "");
+    const before = git?.key === next?.key ? git : null;
+    const height = gitEl.offsetHeight;
+    const hadFocus = gitEl.contains(document.activeElement);
+    gitSig = sig;
+    git = next;
+    gitEl.hidden = next === null;
+    gitTime = el("span", "chat-git__time", next?.time ?? "");
+    gitEl.replaceChildren(...(next ? gitParts(next, before, canAsk) : []));
+    gitEl.className = `chat-git is-${next?.kind}`;
+    setText(gitSay, next?.title ?? "");
+    if (hadFocus) focus();
+    if (gitEl.offsetHeight !== height) restorePlace();
+  }
+
+  function gitParts(card: GitCard, before: GitCard | null, canAsk: boolean): HTMLElement[] {
+    const { key, kind, title, detail, steps, error } = card;
+    const top = el("div", "chat-git__top");
+    const words = el("div", "chat-git__words");
+    words.append(el("div", "chat-git__title", title));
+    if (detail !== "") {
+      const about = el("div", "chat-git__detail", detail);
+      about.title = detail;
+      words.append(about);
+    }
+    // A tick draws only when the user saw the work before it.
+    top.append(gitMark(kind, kind === "ok" && before !== null), words, gitTime);
+    const parts: HTMLElement[] = [top];
+    if (steps.length > 0) {
+      const row = el("div", "chat-git__steps");
+      for (const { label, state } of steps) {
+        const step = el("div", `chat-git__step is-${state}`);
+        const track = el("div", "chat-git__track");
+        track.append(el("i"));
+        const name = el("span", "chat-git__name");
+        if (state === "wait") name.append(el("i", "chat-git__square"));
+        else if (GIT_ICONS[state]) name.append(icon(GIT_ICONS[state]));
+        name.append(label);
+        const word = GIT_WORDS[state];
+        name.append(el("span", "shot-sr", `, ${word}`));
+        step.append(track, name);
+        row.append(step);
+      }
+      parts.push(row);
+    }
+    if (error !== "") parts.push(el("pre", "chat-git__error", error));
+    const bar = el("div", "chat-git__bar");
+    if (kind === "wait") {
+      bar.append(
+        button("btn", "Show the question", () => {
+          const request = footer.querySelector<HTMLElement>(".chat-request") ?? footer.querySelector<HTMLElement>("button");
+          request?.focus();
+        }),
+      );
+    }
+    if (kind === "bad") {
+      if (canAsk) {
+        const text = `${title.split(".")[0]}. Find the cause and fix it, then try again. Do not force push.`;
+        bar.append(button("btn", "Ask Claude to fix it", () => callbacks.onFixGit(key, text)));
+      }
+      bar.append(button("btn", "Close", () => callbacks.onCloseGit(key)));
+    }
+    if (bar.childElementCount > 0) parts.push(bar);
+    return parts;
+  }
+
   function setHeader(next: AgentStatus, title: string, age: string): void {
     if (next !== dotStatus) {
       const newDot = createStatusDotOrSlot(next);
@@ -1619,6 +1702,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     setFooter,
     setFacts,
     setLive,
+    setGit,
     setQueue,
     setModel: modelLabel.set,
     setStatus,
@@ -1713,6 +1797,26 @@ function stateText(state: ToolState, item: { command: boolean; exitCode: number 
     case "none":
       return "";
   }
+}
+
+const GIT_ICONS: Record<GitStep["state"], string> = { todo: "", run: "", wait: "", ok: "check", bad: "close", unknown: "question" };
+const GIT_WORDS: Record<GitStep["state"], string> = { todo: "not started", run: "running", wait: "waits for you", ok: "done", bad: "failed", unknown: "not known" };
+
+function gitMark(kind: GitCard["kind"], draws: boolean): HTMLElement {
+  const mark = el("span", draws ? "chat-git__mark is-new" : "chat-git__mark");
+  mark.setAttribute("aria-hidden", "true");
+  if (kind === "run") mark.append(el("i", "chat-git__spin"));
+  else if (kind === "wait") mark.append(el("i", "chat-git__square"));
+  else if (kind === "ok") {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("pathLength", "1");
+    path.setAttribute("d", "M3 8.5l3.2 3.2L13 4.8");
+    svg.append(path);
+    mark.append(svg);
+  } else mark.append(icon(kind === "bad" ? "close" : "info"));
+  return mark;
 }
 
 /** The mark of the live line. A star moves while Claude works. */

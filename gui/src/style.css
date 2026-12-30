@@ -4859,6 +4859,7 @@ button.kanban-card:active {
 /* The width of the messages: all, or the part beside an enlarged image. */
 .chat__composer,
 .chat__live,
+.chat-git,
 .chat__foot,
 .chat__footer {
   width: calc(var(--chat-width, 100%) - 2 * var(--chat-gutter));
@@ -4935,6 +4936,93 @@ button.kanban-card:active {
   }
 }
 
+/* The card of a commit and a push. Only `transform`, `opacity` and the stroke of the tick move. */
+.chat-git {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  max-height: 50%;
+  margin-top: 6px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--chat-line);
+  border-radius: 10px;
+  background: var(--chat-raised);
+  font-size: calc(13px * var(--chat-zoom, 1));
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-git__top { display: flex; align-items: center; gap: 10px; }
+.chat-git__words { flex: 1; min-width: 0; }
+.chat-git__title { font-weight: 600; overflow-wrap: anywhere; }
+.chat-git__detail { overflow: hidden; color: var(--chat-dim); font-size: 0.93em; text-overflow: ellipsis; white-space: nowrap; }
+.chat-git__time { flex: none; color: var(--chat-dim); font-size: 0.93em; }
+
+.chat-git__mark { display: grid; flex: none; place-items: center; width: 20px; height: 20px; color: var(--chat-dim); }
+.chat-git__mark svg { width: 18px; height: 18px; fill: none; stroke: var(--chat-done); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.chat-git__mark path { stroke-dasharray: 1; }
+.chat-git__mark.is-new path { animation: chat-git-draw 320ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+.chat-git.is-bad .chat-git__mark .codicon { color: var(--chat-error); font-size: 18px; }
+.chat-git__square { width: 10px; height: 10px; flex: none; border-radius: 2px; background: var(--herdr-status-blocked); }
+
+.chat-git__spin {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 2px solid var(--chat-line);
+  border-top-color: var(--herdr-status-working);
+  border-radius: 50%;
+  animation: chat-git-spin 1s linear infinite;
+}
+
+.chat-git__steps { display: flex; gap: 6px; margin-top: 10px; }
+.chat-git__step { flex: 1; min-width: 0; }
+.chat-git__track { height: 4px; overflow: hidden; border-radius: 2px; background: var(--chat-line); }
+.chat-git__track i { display: block; height: 100%; border-radius: 2px; transform: translateX(-101%); }
+.chat-git__name { display: flex; align-items: center; gap: 4px; margin-top: 5px; color: var(--chat-dim); font-size: 0.93em; white-space: nowrap; }
+.chat-git__name .codicon { font-size: 12px; }
+
+.chat-git__step.is-run .chat-git__track i { width: 40%; background: var(--herdr-status-working); animation: chat-git-slide 1.5s ease-in-out infinite; }
+.chat-git__step.is-ok .chat-git__track i { background: var(--chat-done); transform: none; }
+.chat-git__step.is-ok .codicon { color: var(--chat-done); }
+.chat-git__step.is-wait .chat-git__track i { background: var(--herdr-status-blocked); transform: none; }
+.chat-git__step.is-bad .chat-git__track i { background: var(--errorForeground); transform: none; }
+.chat-git__step.is-bad .codicon { color: var(--chat-error); }
+.chat-git__step:is(.is-run, .is-wait, .is-bad) .chat-git__name { color: var(--foreground); }
+
+.chat-git__error {
+  max-height: calc(120px * var(--chat-zoom, 1));
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--terminal-background);
+  color: var(--chat-error);
+  font-family: "SF Mono", Menlo, "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 0.93em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-git__bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+@keyframes chat-git-draw { from { stroke-dashoffset: 1; } }
+@keyframes chat-git-spin { to { transform: rotate(1turn); } }
+@keyframes chat-git-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-git__spin,
+  .chat-git__mark.is-new path,
+  .chat-git__step.is-run .chat-git__track i {
+    animation: none;
+  }
+  .chat-git__step.is-run .chat-git__track i { width: 100%; opacity: 0.55; transform: none; }
+}
+
 /* A tray sits on the top edge of the message box. */
 .chat__queue,
 .chat__footer.is-blocked {
@@ -4986,6 +5074,7 @@ button.kanban-card:active {
 
 .chat__facts[hidden],
 .chat__live[hidden],
+.chat-git[hidden],
 .chat__queue[hidden],
 .chat-fact[hidden],
 .chat__footer[hidden],

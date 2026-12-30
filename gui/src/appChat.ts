@@ -19,6 +19,7 @@ import { appState, persistSettings, seenDoneTabs, statusAge } from "./appState";
 import type { RawAgent, RawSnapshot } from "./appTypes";
 import { modelLabel } from "./claudeModels";
 import { commandName, waitsForClaude, withRecent, type Skill } from "./chat/commands";
+import { gitCard, type GitCard } from "./chat/gitCard";
 import { liveState, type LiveState } from "./chat/live";
 import { fileMention, fileName, withoutSent } from "./chat/mentions";
 import { modelUse, toEffort, type ModelUse } from "./chat/model";
@@ -90,6 +91,11 @@ interface Chat {
   workingSince: number | null;
   /** The live line on the screen. */
   live: LiveState | null;
+  /** The card of a commit and a push on the screen. */
+  git: GitCard | null;
+  /** The rows of the failed card that the user saw, and of the one that the user closed. */
+  gitKept: string | null;
+  gitClosed: string | null;
   /** The live line has a time that runs. */
   ticking: boolean;
   /** The last known model. Old lines (`newer`) do not change it. */
@@ -270,8 +276,26 @@ function drawLive(chat: Chat): void {
   });
   chat.live = next;
   chat.view.setLive(next, document.hidden);
+  drawGit(chat);
   chat.ticking = next !== null && ["tool", "working", "quiet", "background"].includes(next.kind);
   syncLiveTimer();
+}
+
+function drawGit(chat: Chat): void {
+  // During a read, the card on the screen stays: the lines in memory can be old.
+  const connected = appState.lastConnectionStatus === "connected";
+  if (chat.fresh || chat.newer || chat.failed || !connected) {
+    const { items, gitKept: kept, gitClosed: closed } = chat;
+    chat.git = chat.newer || chat.failed ? null : gitCard({ items, connected, now: Date.now(), kept, closed });
+    if (chat.git?.kind === "bad") chat.gitKept = chat.git.key;
+  }
+  chat.view.setGit(chat.git, chat.footer === "normal");
+}
+
+function closeGit(chat: Chat, key: string): void {
+  chat.gitClosed = key;
+  chat.git = null;
+  drawGit(chat);
 }
 
 /** It runs only while a Chat on the screen has a time that counts. */
@@ -505,7 +529,7 @@ function store(chat: Chat, kind: ReadKind, chunk: TranscriptChunk): void {
 function useSession(chat: Chat, sessionId: string, cwd: string | null): void {
   chat.cwd = cwd ?? chat.cwd;
   if (sessionId === chat.sessionId) return;
-  Object.assign(chat, { sessionId, lines: [], live: null, use: null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
+  Object.assign(chat, { sessionId, lines: [], live: null, git: null, gitKept: null, gitClosed: null, use: null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
   chat.next = null;
   draw(chat);
   void read(chat, "follow"); // behind a read of the old session, it waits in `next`
@@ -960,6 +984,11 @@ function openChat(paneId: string, focus = true): void {
     onOlder: () => void read(chat, "older"),
     onNewest: () => void read(chat, "newest"),
     onSend: (text) => void sendMessage(paneId, text),
+    onCloseGit: (key) => closeGit(chat, key),
+    onFixGit: (key, text) => {
+      addToQueue(paneId, text);
+      closeGit(chat, key);
+    },
     onSendNow: (id) => void sendQueued(paneId, id),
     onStop: () => void stopClaude(paneId),
     onEdit: (id) => {
@@ -1022,6 +1051,9 @@ function openChat(paneId: string, focus = true): void {
     items: [],
     workingSince: null,
     live: null,
+    git: null,
+    gitKept: null,
+    gitClosed: null,
     ticking: false,
     use: null,
     end: null,

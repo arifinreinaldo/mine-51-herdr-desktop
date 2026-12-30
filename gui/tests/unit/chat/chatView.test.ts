@@ -6,6 +6,7 @@ vi.mock("../../../src/appApi", () => ({ invokeSafe: vi.fn() }));
 vi.mock("../../../src/paneActions", () => ({ writeToClipboard: vi.fn(async () => true) }));
 vi.mock("../../../src/keyboard/focusCapture", () => ({ focusKeyboardCapture: vi.fn() }));
 
+import type { GitCard } from "../../../src/chat/gitCard";
 import { liveState, type LiveState } from "../../../src/chat/live";
 import { modelUse } from "../../../src/chat/model";
 import { turnFacts } from "../../../src/chat/turn";
@@ -106,6 +107,8 @@ beforeEach(() => {
     onOlder: vi.fn(),
     onNewest: vi.fn(),
     onSend: vi.fn(),
+    onCloseGit: vi.fn(),
+    onFixGit: vi.fn(),
     onSendNow: vi.fn(),
     onUnqueue: vi.fn(),
     onStop: vi.fn(),
@@ -661,7 +664,7 @@ describe("send button and the line under the box", () => {
 
   it("has the queue, then the request, then the box, then the line", () => {
     const parts = Array.from(view.el.children, (n) => n.classList[0]);
-    expect(parts).toEqual(["chat__header", "chat__body", "chat__facts", "chat__live", "chat__queue", "chat__footer", "chat__composer", "chat__foot", "shot-sr", "chat-slash"]);
+    expect(parts).toEqual(["chat__header", "chat__body", "chat__facts", "chat-git", "chat__live", "chat__queue", "chat__footer", "chat__composer", "chat__foot", "shot-sr", "shot-sr", "chat-slash"]);
   });
 });
 
@@ -1468,6 +1471,50 @@ describe("frame", () => {
     await flush();
     expect(drawImage).not.toHaveBeenCalled();
     expect(view.el.isConnected).toBe(false);
+  });
+});
+
+describe("git card", () => {
+  const card = (over: Partial<GitCard> = {}): GitCard => ({ key: "1:0", kind: "run", title: "Pushing", detail: "", steps: [{ label: "Push", state: "run" }], error: "", time: "0:01", ...over });
+
+  it("changes only the time while the step runs, so its motion goes on", () => {
+    view.setGit(card(), true);
+    const spin = one(".chat-git__spin");
+    view.setGit(card({ time: "0:02" }), true);
+    expect(one(".chat-git__spin")).toBe(spin);
+    expect([one(".chat-git__time").textContent, one(".chat-git__say").textContent]).toEqual(["0:02", "Pushing"]);
+  });
+
+  it("draws the tick once, and only after the work was on the screen", () => {
+    const ok = card({ kind: "ok", title: "Pushed", steps: [] });
+    view.setGit(ok, true);
+    expect(all(".chat-git__mark.is-new")).toHaveLength(0);
+    view.setGit(card(), true);
+    view.setGit(ok, true);
+    expect(all(".chat-git__mark.is-new")).toHaveLength(1);
+    view.setGit(null, true);
+    expect([one(".chat-git").hidden, one(".chat-git__say").textContent]).toEqual([true, ""]);
+  });
+
+  it("shows an error as text, with its two actions", () => {
+    const bad = card({ kind: "bad", title: "Push failed. Your commit is safe on this computer.", error: HTML });
+    view.setGit(bad, true);
+    expect(one(".chat-git__error").textContent).toBe(HTML);
+    expect(all(".chat-git img, .chat-git b")).toEqual([]);
+    const [ask, close] = all(".chat-git button");
+    ask.click();
+    expect(callbacks.onFixGit).toHaveBeenCalledWith("1:0", "Push failed. Find the cause and fix it, then try again. Do not force push.");
+    close.click();
+    expect(callbacks.onCloseGit).toHaveBeenCalledWith("1:0");
+    view.setGit(bad, false);
+    expect(all(".chat-git button").map((b) => b.textContent)).toEqual(["Close"]);
+  });
+
+  it("goes to the question that a push waits for", () => {
+    view.setFooter("blocked", { title: "Run?", calls: [{ title: "Run?", parts: [{ kind: "code", text: "git push" }] }] });
+    view.setGit(card({ kind: "wait" }), false);
+    one(".chat-git button").click();
+    expect(document.activeElement).toBe(one(".chat-request"));
   });
 });
 

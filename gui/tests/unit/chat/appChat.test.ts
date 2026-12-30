@@ -74,6 +74,7 @@ vi.mock("../../../src/ui/chatView", async (original) => ({
       setFooter: vi.fn(),
       setFacts: vi.fn(),
       setLive: vi.fn(),
+      setGit: vi.fn(),
       setQueue: vi.fn(),
       setModel: vi.fn(),
       setStatus: vi.fn(),
@@ -1718,6 +1719,38 @@ describe("header and footer", () => {
     applyChatZoom();
     expect(chatLayerEl.style.getPropertyValue("--chat-zoom")).toBe("1.5");
     appState.settings.fontSize = 14;
+  });
+});
+
+describe("git card", () => {
+  const shown = (): { kind: string; key: string } | null => view().setGit.mock.lastCall?.[0] ?? null;
+  const lines = [
+    { offset: 0, entry: { type: "user", message: { role: "user", content: "push" } } },
+    { offset: 1, entry: { type: "assistant", message: { content: [{ type: "tool_use", id: "t", name: "Bash", input: { command: "git push" } }] } } },
+    {
+      offset: 2,
+      entry: { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", is_error: true, content: "Exit code 1\n ! [rejected] a -> a (fetch first)" }] } },
+    },
+  ];
+
+  it("keeps a failed push after the next message, until the user closes it", async () => {
+    mocks.invoke.mockResolvedValueOnce({ ...chunk([0]), end: 3, lines });
+    await open();
+    expect(shown()?.kind).toBe("bad");
+    mocks.invoke.mockResolvedValueOnce(chunk([3]));
+    await settle(1500);
+    expect(shown()?.kind).toBe("bad");
+    view().callbacks.onCloseGit(shown()!.key);
+    expect(shown()).toBeNull();
+  });
+
+  it("asks Claude through the queue, and closes the card", async () => {
+    mocks.invoke.mockResolvedValueOnce({ ...chunk([0]), end: 3, lines });
+    await open();
+    view().callbacks.onFixGit(shown()!.key, "Fix it");
+    expect(shown()).toBeNull();
+    const queues = view().setQueue.mock.calls.map(([q]) => (q as QueueState).messages.map((m) => m.text));
+    expect(queues).toContainEqual(["Fix it"]);
   });
 });
 

@@ -15,6 +15,8 @@ The user answers the questions and the permission prompts of Claude with buttons
 - `src/chat/turn.ts` - pure: `pendingRequests` (what Claude waits for), `turnFacts`, `textRoles` (remark or answer), `rowMarks` (heads and day lines).
 - `src/chat/answer.ts` - pure: `answerOf`, the options that Chat offers for the request on the screen.
 - `src-tauri/src/claude_menu.rs` - `parse_menu`: the options on the screen of a Claude that waits.
+- `src/chat/gitCard.ts` - pure: `gitCard`, the card of a commit and a push.
+- `src/chat/shellSplit.ts` - pure: `splitShell`, the simple commands of a shell command.
 - `src/chat/commands.ts` - pure: the built-in commands of the "/" menu, `menuGroups`, `waitsForClaude`.
 - `src/chat/screenWatch.ts` - pure: `createScreenWatch`, the check after a "/" command.
 - `src/ui/slashMenu.ts` - `createSlashMenu`: the "/" menu and its keys.
@@ -123,6 +125,14 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 - A new question takes no click for 400 ms (`ARM_MS`), so a double click does not answer two questions.
 - Claude Code did not always write the waiting call to the transcript (seen with `--setting-sources project`). Then the card says "can't see".
 - The screens in `src-tauri/tests/fixtures/claude_menu` are from Claude Code 2.1.358.
+
+## Commit and push card
+- The card reads only the command and its result in the transcript. Cowbell runs no git and does not poll the repository.
+- The result comes at the end of the whole command. So `git commit && git push` shows one step until then.
+- "Done" needs a proof: a line of git, or exit code 0 when no pipe, `;` or `||` can hide a failure. `git push | tail` ends with 0 also after a rejected push. Without a proof, the card says "not known".
+- `splitShell` gives `null` for a command that it cannot read. Then no card shows. A git command in a loop, a condition or a function has no card.
+- The card goes with the next message of the user. A failed card stays until the user closes it, or until a new commit or push.
+- "Ask Claude to fix it" puts a message in the queue.
 
 ## Facts line
 - It shows above the message box when Claude is idle or done: files edited, failures not fixed, start of the answer. Each one scrolls to its row.
