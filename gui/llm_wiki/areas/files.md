@@ -8,7 +8,7 @@ The sidebar shows a file tree per workspace. A viewer shows files over the termi
 - `src-tauri/src/files.rs:127` - `confine` keeps every path inside the workspace root.
 - `src/files/filesApi.ts` - typed wrappers (line 44 onward). `fuzzy.ts` - `rankPaths` (line 76), `makeRanker` (line 88), `MAX_RESULTS` = 50 (line 3). `highlight.ts` - lexical tokenizer.
 - `src/ui/fileTree.ts` - `renderFileTree` (line 108). `src/ui/fileViewer.ts` - virtual-row viewer. `src/ui/quickOpen.ts` - `openQuickOpen` (line 48). `src/ui/viewerFind.ts` - find bar in the viewer.
-- `src/appFiles.ts` - state and wiring: `initFiles` (line 183), `openFindFile` (line 388), `findInFileViewer` (line 382), `fileTabAction` (line 401).
+- `src/appFiles.ts` - state and wiring: `initFiles` (line 184), `findInFileViewer` (line 389), `openFindFile` (line 407), `fileTabAction` (line 429).
 
 ## Limits (Rust)
 - Files of 8 MiB or more open in paged mode (`src-tauri/src/files.rs:14`).
@@ -26,12 +26,19 @@ The sidebar shows a file tree per workspace. A viewer shows files over the termi
 - A hit opens the file with `onOpenAt` (`appFiles.ts`). The viewer scrolls to the line after the read.
 - A grep error stays silent. The file-name results still show.
 
+## Markdown preview
+- A `.md` or `.markdown` file opens as a formatted page (`renderPreview` in `src/ui/fileViewer.ts`). It uses `renderMarkdown` of [[chat]] and the `.chat-*` styles.
+- "Show source" in the breadcrumb changes the view of the tab (`TabView.source`). It is not saved.
+- Find and a hit of the content search show the source, because they work on lines.
+- A link to a workspace file opens that file (`linkedFile`). A picture shows as a link. HTML shows as text.
+- A file of more than 256 K characters shows its source only (`MAX_PREVIEW_CHARS`).
+
 ## Limits (viewer)
-- Row overscan 20 (`src/ui/fileViewer.ts:12`). Page size 500 lines, 8 cached pages (`src/ui/fileViewer.ts:16-17`).
+- Row overscan 20 (`OVERSCAN` in `src/ui/fileViewer.ts`). Page size 500 lines, 8 cached pages (`PAGE_LINES`, `MAX_PAGES`).
 - A file text and name are untrusted. The viewer uses `textContent` only (`src/ui/fileViewer.ts:1-4`).
 
 ## Edges
 - Open tabs are viewer state in `appFiles.ts`. herdr does not know them.
-- Markers: [[shortcut-markers]] (`fuzzy.ts:75`, `highlight.ts:3`, `fileViewer.ts:219`).
+- Markers: [[shortcut-markers]] (`fuzzy.ts:75`, `highlight.ts:3`, `fileViewer.ts:276`).
 - Tests: `tests/unit/files/`, Rust tests in `src-tauri/src/files.rs:618` onward.
 - Specs: `docs/file-viewer-spec.md`, `docs/file-viewer-paged-spec.md`.

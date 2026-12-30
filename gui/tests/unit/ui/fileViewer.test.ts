@@ -4,12 +4,15 @@ import { absolutePath } from "../../../src/ui/fileTree";
 import {
   closeTab,
   cycleTab,
+  hasPreview,
+  linkedFile,
   openTab,
   renderFileTabs,
   renderFileViewer,
   viewOf,
   type FileViewerCallbacks,
   type FileViewerModel,
+  type MarkdownActions,
   type TabState,
   type TabView,
   type ViewerContent,
@@ -28,7 +31,7 @@ function callbacks(): FileViewerCallbacks & { activated: string[]; closed: strin
 }
 
 function render(
-  opts: { tabs?: string[]; active?: string | null; content?: ViewerContent; view?: TabView; cb?: FileViewerCallbacks } = {},
+  opts: { tabs?: string[]; active?: string | null; content?: ViewerContent; view?: TabView; cb?: FileViewerCallbacks; md?: MarkdownActions } = {},
 ): HTMLElement {
   const root = document.createElement("div");
   const tabs = opts.tabs ?? ["a.ts"];
@@ -43,6 +46,7 @@ function render(
       view: opts.view ?? { topLine: 0, currentLine: null },
     },
     13,
+    opts.md ?? { onSwitch: () => {}, onOpen: () => {} },
   );
   // The tab strip renders apart from the viewer (the page's bottom strip); kept in one root for the queries.
   const strip = document.createElement("div");
@@ -399,5 +403,63 @@ describe("tab view (W3)", () => {
 
   it("does not throw when no tab is active", () => {
     expect(() => render({ tabs: [], active: null, content: { kind: "loading" } })).not.toThrow();
+  });
+});
+
+describe("Markdown preview", () => {
+  const text = "---\nid: k1\n---\n# Title\n\nsee [the plan](../plans/a%20b.md#x), [top](#top) and ![pic](img/p.png)\n";
+  const md = () => ({ onSwitch: vi.fn(), onOpen: vi.fn() });
+
+  it("shows a Markdown file formatted, and its source after the switch", () => {
+    const view: TabView = { topLine: 0, currentLine: null };
+    const actions = md();
+    const draw = () => render({ tabs: ["docs/x.md"], content: { kind: "text", text }, view, md: actions });
+    let root = draw();
+    expect(root.querySelector(".fv-md h1")?.textContent).toBe("Title");
+    expect(root.querySelector(".fv-md .chat-code__body")?.textContent).toBe("id: k1");
+    expect(root.querySelector(".fv-line")).toBeNull();
+    root.querySelector<HTMLButtonElement>(".fv-switch")!.click();
+    expect(actions.onSwitch).toHaveBeenCalledOnce();
+    root = draw();
+    expect(root.querySelector(".fv-md")).toBeNull();
+    expect(root.querySelector(".fv-line__text")?.textContent).toBe("---");
+    root.querySelector<HTMLButtonElement>(".fv-switch")!.click();
+    expect(draw().querySelector(".fv-md")).not.toBeNull();
+  });
+
+  it("opens a link to a file, and shows an anchor as text", () => {
+    const actions = md();
+    const root = render({ tabs: ["docs/x.md"], content: { kind: "text", text }, md: actions });
+    const links = Array.from(root.querySelectorAll<HTMLElement>(".fv-md .chat-link"));
+    links.forEach((link) => link.click());
+    expect(links.map((link) => link.textContent)).toEqual(["the plan", "pic"]);
+    expect(actions.onOpen.mock.calls).toEqual([["plans/a b.md"], ["docs/img/p.png"]]);
+    expect(root.querySelector(".fv-md p")?.textContent).toBe("see the plan, top and pic");
+  });
+
+  it("makes no element from HTML and no link from another scheme", () => {
+    const root = render({ tabs: ["x.md"], content: { kind: "text", text: "<img src=x onerror=a()> [x](javascript:a()) [y](file:///etc/hosts)" } });
+    expect(root.querySelector(".fv-md :is(img, a, .chat-link)")).toBeNull();
+  });
+
+  it("keeps the preview scroll place", () => {
+    const view: TabView = { topLine: 0, currentLine: null, previewTop: 40 };
+    const root = render({ tabs: ["x.md"], content: { kind: "text", text }, view });
+    expect(root.querySelector(".fv-body")?.scrollTop).toBe(40);
+  });
+
+  it("only previews Markdown text of a normal size", () => {
+    const small: ViewerContent = { kind: "text", text: "a" };
+    expect(["a.md", "A.MARKDOWN", "a.ts", "md", null].map((rel) => hasPreview(rel, small))).toEqual([true, true, false, false, false]);
+    expect(hasPreview("a.md", { kind: "text", text: "a".repeat(256 * 1024 + 1) })).toBe(false);
+    expect(hasPreview("a.md", { kind: "binary" })).toBe(false);
+    expect(render({ tabs: ["a.ts"] }).querySelector(".fv-switch")).toBeNull();
+  });
+
+  it("keeps a linked file in the workspace", () => {
+    const from = "a/b/x.md";
+    expect(["c.md", "./c.md", "../c.md", "/c.md", "c%.md", "#top", "../../..", "../../../c.md"].map((t) => linkedFile(from, t))).toEqual([
+      "a/b/c.md", "a/b/c.md", "a/c.md", "c.md", "a/b/c%.md", null, null, null,
+    ]);
   });
 });

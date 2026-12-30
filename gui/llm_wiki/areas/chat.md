@@ -23,7 +23,7 @@ The user answers the questions and the permission prompts of Claude in the termi
 - `src/chat/reply.ts` - pure: the string form of a quote (`makeQuote`, `quoteForm`, `splitQuote`).
 - `src-tauri/src/agent_suspend.rs` - `herdr_cli` with `send_claude` (`message_text`, `prompt_state`), `claude_ready` (`ClaudeRules`) and `stop_claude` (`is_returned`). See [[agent-suspend]].
 - `src-tauri/src/folder_picker.rs` - `pick_files`, the file dialog of the add button.
-- `src/chat/markdown.ts` - `renderMarkdown`, `codeCard`, `shortened`, `imagePaths`.
+- `src/chat/markdown.ts` - `renderMarkdown`, `codeCard`, `shortened`, `imagePaths`. The file viewer uses it too, with `onFileLink` for links to files. See [[files]].
 - `src/ui/chatView.ts` - `createChatView`: header, messages, facts line, live line, queue, footer, message box, scroll place, image tiles.
 - `src/chat/model.ts` - `modelUse` (the model and the effort from the transcript), `modelGroups`, `hasEffort`.
 - `src/ui/modelMenu.ts` - `createModelLabel`: the label next to Send and its menu.

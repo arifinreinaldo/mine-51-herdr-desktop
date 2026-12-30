@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-30 — the file viewer formats Markdown
+
+- A Markdown file opens as a formatted page, with a switch to its source. See [[files]].
+
 ## 2026-12-29 — "/context" and an unknown command show in Chat
 
 - Chat shows the report of `/context` and "Unknown command". The scan for skills has one limit for all folders. See [[chat]].

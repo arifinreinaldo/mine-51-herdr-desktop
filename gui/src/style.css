@@ -4150,6 +4150,25 @@ body.db-inspector ::selection {
   overflow: auto;
 }
 
+/* The preview of a Markdown file. Its parts have the `.chat-*` styles of the Markdown in Chat. */
+.fv-body--preview {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fv-md {
+  box-sizing: border-box;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  font-size: calc(14px * var(--chat-zoom, 1));
+  line-height: 1.6;
+}
+
+.fv-md > * {
+  flex-shrink: 0;
+}
+
 /* The spacer of the virtual rows (fileViewer.ts renderRows): JS sets its height and, as wide rows paint, its width. */
 .fv-lines {
   position: relative;
@@ -4221,7 +4240,26 @@ body.db-inspector ::selection {
 }
 
 .fv-readonly {
+  display: flex;
+  gap: 12px;
   margin-left: auto;
+}
+
+.fv-switch {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.fv-switch:hover {
+  text-decoration: underline;
+}
+
+.fv-switch:focus-visible {
+  outline: 1px solid var(--focusBorder);
 }
 
 /* Find in the file viewer (src/ui/viewerFind.ts): the terminal find bar's look, at the viewer's top-right. */
@@ -4481,7 +4519,8 @@ div.kanban-card--movable:focus-visible {
 
 /* Mixes of theme colours: they show on each other in dark and light themes, and text keeps a contrast of 4.5:1.
    The errors and the links of a theme are often too dark for a raised part. */
-.chat {
+.chat,
+.fv-md {
   --chat-raised: color-mix(in srgb, var(--foreground) 5%, var(--terminal-background));
   --chat-tray: color-mix(in srgb, var(--foreground) 3%, var(--terminal-background));
   --chat-line: color-mix(in srgb, var(--foreground) 16%, var(--terminal-background));

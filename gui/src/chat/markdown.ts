@@ -33,9 +33,18 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?
   return node;
 }
 
-export function renderMarkdown(source: string): DocumentFragment {
+/** Set only while `renderMarkdown` runs. Null in Chat: a link to a file shows as it is written. */
+let fileLink: ((target: string) => (() => void) | null) | null = null;
+
+/** `onFileLink` is for a Markdown file: it gives the action of a link that has no web address, or null for plain text. */
+export function renderMarkdown(source: string, onFileLink: typeof fileLink = null): DocumentFragment {
   const out = document.createDocumentFragment();
-  blocks(source.replace(/\r\n?/g, "\n").split("\n"), out, 0);
+  fileLink = onFileLink;
+  try {
+    blocks(source.replace(/\r\n?/g, "\n").split("\n"), out, 0);
+  } finally {
+    fileLink = null;
+  }
   return out;
 }
 
@@ -233,12 +242,15 @@ function closingMark(text: string, mark: string, from: number): number {
 }
 
 function webLink(label: string, url: string): HTMLElement {
+  return linkSpan(label, url, () => void invokeSafe("open_external_url", { url }));
+}
+
+function linkSpan(label: string, title: string, open: () => void): HTMLElement {
   // A span, not a button: a button does not wrap with the text around it. No `href`: the URL is untrusted.
   const link = el("span", "chat-link", label);
   link.setAttribute("role", "link");
   link.tabIndex = 0;
-  link.title = url;
-  const open = (): void => void invokeSafe("open_external_url", { url });
+  link.title = title;
   link.addEventListener("click", open);
   link.addEventListener("keydown", (event) => {
     if (event.key === "Enter") open();
@@ -316,8 +328,15 @@ function inline(text: string, parent: Node, depth: number): void {
       LINK.lastIndex = i;
       const link = LINK.exec(text);
       if (link) {
-        if (WEB_URL.test(link[2])) add(webLink(link[1] || link[2], link[2]));
-        else plain += link[0];
+        const label = link[1] || link[2];
+        const isWeb = WEB_URL.test(link[2]);
+        const isFile = fileLink !== null && link[2] !== "" && !/^[a-z][a-z\d+.-]*:/i.test(link[2]);
+        // A picture in a file shows as a link to it, without its `!`.
+        if (fileLink && (isWeb || isFile) && plain.endsWith("!")) plain = plain.slice(0, -1);
+        const open = isFile ? fileLink?.(link[2]) : null;
+        if (isWeb) add(webLink(label, link[2]));
+        else if (open) add(linkSpan(label, link[2], open));
+        else plain += isFile ? label : link[0];
         i += link[0].length;
         continue;
       }

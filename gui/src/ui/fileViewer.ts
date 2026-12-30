@@ -3,6 +3,7 @@
 // hide rules live in `appFiles.ts`. File text and names come from disk and are
 // untrusted, so all text uses `textContent`.
 
+import { codeCard, renderMarkdown } from "../chat/markdown";
 import type { SearchResult } from "../files/filesApi";
 import { languageFor, tokenizeLine, type Language, type LineState } from "../files/highlight";
 import { FONT_STACK } from "../render/renderer";
@@ -19,6 +20,8 @@ const MAX_PAGES = 8;
 const MAX_SPACER_PX = 16_000_000;
 /** The body font is `13px/1.4` (style.css). A row is that height in whole pixels, so the rows do not drift from the spacer. */
 const LINE_HEIGHT = 1.4;
+// ponytail: a larger Markdown file shows its source, because the preview has no virtual rows. Render in parts if people miss it.
+const MAX_PREVIEW_CHARS = 256 * 1024;
 
 /** Paged mode (8 MiB and more): the lines stay on disk. `appFiles.ts` binds these functions to the backend commands. */
 export interface PagedFile {
@@ -43,6 +46,10 @@ export interface TabView {
   /** The widest row this tab painted, in px. The scroll width never shrinks under `scrollLeft`. */
   widest?: number;
   currentLine: number | null;
+  /** A Markdown file shows its source, not the preview. */
+  source?: boolean;
+  /** The scrollTop of the preview. */
+  previewTop?: number;
 }
 
 /** The lines of the last text or paged render, for find in the file (viewerFind.ts). */
@@ -84,6 +91,56 @@ export interface FileViewerModel {
   content: ViewerContent;
   /** The view of the active tab. The render's listeners change it in place. */
   view: TabView;
+}
+
+/** Actions of a Markdown file. */
+export interface MarkdownActions {
+  /** The switch in the breadcrumb: `view.source` changed. */
+  onSwitch(): void;
+  /** A link to a file of the workspace. */
+  onOpen(rel: string): void;
+}
+
+/** True when the preview can show this file. */
+export function hasPreview(rel: string | null, content: ViewerContent): boolean {
+  return rel !== null && /\.(?:md|markdown)$/i.test(rel) && content.kind === "text" && content.text.length <= MAX_PREVIEW_CHARS;
+}
+
+/** The workspace path of a link in the file `from`. Null: only an anchor, or a place outside the workspace. */
+export function linkedFile(from: string, target: string): string | null {
+  let path = target.replace(/[?#].*$/, "");
+  if (path === "") return null;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Not an encoded name: use it as it is.
+  }
+  const parts = path.startsWith("/") ? [] : from.split("/").slice(0, -1);
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") parts.push(part);
+    else if (parts.pop() === undefined) return null;
+  }
+  return parts.join("/") || null;
+}
+
+function renderPreview(body: HTMLElement, rel: string, text: string, view: TabView, fontSizePx: number, onOpen: (rel: string) => void): void {
+  body.classList.add("fv-body--preview");
+  body.style.setProperty("--chat-zoom", String(fontSizePx / 13));
+  const page = el("div", "fv-md chat-text");
+  // Front matter is data: a code card keeps its lines.
+  const front = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (front) page.appendChild(codeCard(front[1], "yaml"));
+  page.appendChild(
+    renderMarkdown(front ? text.slice(front[0].length) : text, (target) => {
+      const file = linkedFile(rel, target);
+      return file === null ? null : () => onOpen(file);
+    }),
+  );
+  body.appendChild(page);
+  body.addEventListener("scroll", () => {
+    view.previewTop = body.scrollTop;
+  });
 }
 
 export interface FileViewerCallbacks {
@@ -367,6 +424,7 @@ export function renderFileViewer(
   rootEl: HTMLElement,
   model: FileViewerModel,
   fontSizePx: number,
+  actions?: MarkdownActions,
 ): void {
   // A refresh keeps the find bar (viewerFind.ts) in place, so its input keeps focus. All else is built again.
   for (const child of Array.from(rootEl.children)) if (!child.classList.contains("fv-find-bar")) child.remove();
@@ -379,8 +437,11 @@ export function renderFileViewer(
   const lang = languageFor(active === null ? "" : fileName(active));
   const rowPx = Math.round(fontSizePx * LINE_HEIGHT);
 
+  const canPreview = hasPreview(active, content);
+  const isPreview = canPreview && !view.source;
+
   const body = el("div", "fv-body");
-  body.style.fontFamily = FONT_STACK;
+  if (!isPreview) body.style.fontFamily = FONT_STACK;
   body.style.fontSize = `${fontSizePx}px`;
   let rows: Rows | null = null;
   switch (content.kind) {
@@ -397,6 +458,10 @@ export function renderFileViewer(
       body.appendChild(el("div", "fv-notice", content.message));
       break;
     case "text": {
+      if (isPreview && active !== null) {
+        renderPreview(body, active, content.text, view, fontSizePx, (rel) => actions?.onOpen(rel));
+        break;
+      }
       const source = textSource(content.text, lang);
       rows = renderRows(body, source, lang, view, rowPx);
       shownText = { lines: source.lines, search: null, scrollToLine: rows.scrollToLine };
@@ -419,7 +484,18 @@ export function renderFileViewer(
     if (i > 0) crumb.appendChild(el("span", "fv-breadcrumb__sep", " › "));
     crumb.appendChild(el("span", "fv-breadcrumb__seg", segment));
   });
-  crumb.appendChild(el("span", "fv-readonly", "Read-only"));
+  const end = el("span", "fv-readonly");
+  if (canPreview) {
+    const button = el("button", "fv-switch", isPreview ? "Show source" : "Show preview");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      view.source = isPreview;
+      actions?.onSwitch();
+    });
+    end.appendChild(button);
+  }
+  end.appendChild(el("span", "", "Read-only"));
+  crumb.appendChild(end);
   rootEl.appendChild(crumb);
 
   // Last: the breadcrumb changes the body height (edge case 31), and the first paint needs the final height.
@@ -427,5 +503,5 @@ export function renderFileViewer(
   if (rows) {
     rows.place();
     body.scrollLeft = view.scrollLeft ?? 0;
-  }
+  } else if (isPreview) body.scrollTop = view.previewTop ?? 0;
 }

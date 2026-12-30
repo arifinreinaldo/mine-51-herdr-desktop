@@ -10,7 +10,7 @@ A `// shortcut:` comment marks a deliberate simplification. The text states the 
 | `src/appSourceControl.ts:183` | `new_workspace_cwd` follows a `cd` only after herdr learns the cwd | shell-integration hint |
 | `src/dbInspector.ts:100` | closing the window drops unpushed edits | needs `capabilities/db-inspector.json` with `core:event:allow-listen` and `core:window:allow-destroy` |
 | `src/ui/sourceControl.ts:148` | no virtual list; over 500 changes per group | add a virtual list |
-| `src/ui/fileViewer.ts:219` | each page tokenizes from a null state; block comments across pages get wrong colors | carry state across pages |
+| `src/ui/fileViewer.ts:276` | each page tokenizes from a null state; block comments across pages get wrong colors | carry state across pages |
 | `src/files/highlight.ts:3` | lexical only; PHP heredoc and regex literals can mis-color | none stated (spec section 8.4) |
 | `src/files/fuzzy.ts:75` | first keystroke and non-append edits rank every path (appends reuse survivors; `quickOpen.ts` debounces 30 ms) | worker or index if 50,000 files lag |
 | `src/git/diffParse.ts:9` | combined conflict diffs (`@@@`) render as meta rows | parse them |

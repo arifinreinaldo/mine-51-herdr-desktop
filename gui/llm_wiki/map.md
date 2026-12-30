@@ -13,7 +13,7 @@
 | A key does the wrong thing. Where do shortcuts and double-Shift live? | [[keyboard]] |
 | Terminal colors, canvas drawing, themes, ANSI 0-15 | [[render-themes]] |
 | Sidebar, tabs, workspaces, menu bar, title bar | [[workspace-ui]] |
-| File tree, file viewer, Find File, big-file paging | [[files]] |
+| File tree, file viewer, Markdown preview, Find File, big-file paging | [[files]] |
 | Kanban board button, columns, cards, Blocked badge | [[kanban]] |
 | Chat view of a Claude pane: transcript, messages, images, focus | [[chat]] |
 | Source Control panel, diff view, stage and commit | [[source-control]] |

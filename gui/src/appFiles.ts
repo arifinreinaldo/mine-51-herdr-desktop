@@ -9,7 +9,7 @@ import type { RawSnapshot } from "./appTypes";
 import { fsListDir, fsOpenPaged, fsReadLines, fsReadText, fsSearch, fsStat, type DirEntry } from "./files/filesApi";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import { renderFileTree } from "./ui/fileTree";
-import { closeTab, cycleTab, openTab, renderFileTabs, renderFileViewer, viewerText, viewOf, type TabView, type ViewerContent } from "./ui/fileViewer";
+import { closeTab, cycleTab, hasPreview, openTab, renderFileTabs, renderFileViewer, viewerText, viewOf, type TabView, type ViewerContent } from "./ui/fileViewer";
 import { closeFindBar } from "./ui/findBar";
 import { subscribeSnapshot } from "./snapshotBus";
 import { openQuickOpen } from "./ui/quickOpen";
@@ -186,7 +186,7 @@ export async function initFiles(): Promise<void> {
     // Ctrl+F (Cmd+F on macOS): find in the file. Ctrl+Shift+F reaches the same bar through `pane.find`.
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === "KeyF") {
       event.preventDefault();
-      openViewerFind(fileViewerEl);
+      openFind();
       return;
     }
     if (event.key !== "Escape") return;
@@ -255,6 +255,7 @@ function renderViewer(keepFind = false): void {
     fileViewerEl,
     { root: current.root, tabs: current.tabs, active: current.active, content, view: viewOf(current, current.active) },
     appState.renderer?.getFontSizePx() ?? appState.settings.fontSize,
+    { onSwitch: () => renderViewer(), onOpen: openFileInViewer },
   );
   // Esc, Ctrl+F and the file-tab keys (routing.ts) work only while focus is inside the viewer.
   if (hadFocus && !fileViewerEl.contains(document.activeElement)) fileViewerEl.focus();
@@ -387,8 +388,20 @@ export function hideFileViewer(): void {
 /** `pane.find` while the viewer shows: search the file, not the terminal under it. Returns false when hidden. */
 export function findInFileViewer(): boolean {
   if (fileViewerEl.hidden) return false;
-  openViewerFind(fileViewerEl);
+  openFind();
   return true;
+}
+
+/** Find works on lines, so the preview of a Markdown file changes to its source first. */
+function openFind(): void {
+  if (current && current.active !== null && hasPreview(current.active, content)) {
+    const view = viewOf(current, current.active);
+    if (!view.source) {
+      view.source = true;
+      renderViewer();
+    }
+  }
+  openViewerFind(fileViewerEl);
 }
 
 export function openFindFile(): void {
@@ -405,7 +418,9 @@ export function openFindFile(): void {
     onOpenAt: (rel, line) => {
       if (ws !== current) return;
       openFileInViewer(rel);
-      viewOf(ws, rel).currentLine = line - 1;
+      const view = viewOf(ws, rel);
+      view.currentLine = line - 1;
+      view.source = true; // the preview has no lines
       pendingScroll = { rel, line: line - 1 };
     },
   });
