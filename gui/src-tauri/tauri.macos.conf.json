@@ -17,5 +17,10 @@
         "backgroundThrottling": "disabled"
       }
     ]
+  },
+  "bundle": {
+    "macOS": {
+      "hardenedRuntime": false
+    }
   }
 }

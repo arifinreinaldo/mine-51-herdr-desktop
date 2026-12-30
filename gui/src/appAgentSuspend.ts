@@ -204,8 +204,8 @@ export async function requestResume(paneId: string): Promise<boolean> {
   }
 }
 
-/** Exit Claude and keep its pane: the Sessions centre's Close on the workspace's last pane. */
-export async function requestExitClaude(paneId: string): Promise<void> {
+/** Exit Claude and keep its pane: the Sessions centre's Close on the workspace's last pane, and the × of Chat. `onStart` runs when `/exit` goes to the pane, not when it is refused. */
+export async function requestExitClaude(paneId: string, onStart?: () => void): Promise<void> {
   if (!requireConnected()) return;
   if (busy.has(paneId) || exitTimers.has(paneId) || resuming.has(paneId)) {
     showInfoNotice("Claude is busy with another action in this pane");
@@ -217,6 +217,7 @@ export async function requestExitClaude(paneId: string): Promise<void> {
     return;
   }
   busy.add(paneId);
+  onStart?.();
   try {
     // The CLI, as in `renameTab`: the pane can be in a tab the GUI does not view.
     await invoke("herdr_cli", { op: { op: "exit_claude", pane_id: paneId } });

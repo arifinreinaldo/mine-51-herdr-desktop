@@ -197,3 +197,11 @@ describe("imagePaths", () => {
     expect(imagePaths("1.png 2.png 3.png 4.png 5.png 6.png")).toHaveLength(5);
   });
 });
+
+describe("a diff block", () => {
+  it("marks the added and the removed lines", () => {
+    const card = codeCard("--- a/x\n@@ -1 +1 @@\n-old\n+new\n\nsame", "diff");
+    const rows = Array.from(card.querySelectorAll("code > span")).map((row) => row.className);
+    expect(rows).toEqual(["diff-row--meta", "diff-row--hunk", "diff-row--del", "diff-row--add", "", ""]);
+  });
+});

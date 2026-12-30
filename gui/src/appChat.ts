@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AgentStatus } from "./agents";
 import { visibleSuspendedPaneIds, type CliAgent, type SuspendedAgent } from "./agentSuspend";
 import { agentTaskTitle } from "./agentText";
-import { claimPane, requestResume } from "./appAgentSuspend";
+import { claimPane, requestExitClaude, requestResume } from "./appAgentSuspend";
 import { api, invokeSafe, showInfoNotice } from "./appApi";
 import { chatLayerEl, diffViewEl, fileViewerEl, kanbanViewEl, keyboardCapture, mainEl } from "./appDom";
 import { hideFileViewer } from "./appFiles";
@@ -59,7 +59,7 @@ const MAX_IMAGE = 20 * 1024 * 1024;
 const MAX_LINES = 600;
 const KEEP_LINES = 400;
 const DIALOGS = ".modal-backdrop, .wizard-backdrop";
-/** After `/clear`, the session id changes while the status stays `idle`. So Chat lists for this time. */
+/** After `/clear` or a picked `/resume`, the session id changes while the status stays `idle`. So Chat lists for this time. */
 const CLEAR_CHECKS = 5;
 const WAIT_NOTE = "Wait until Claude finishes.";
 
@@ -79,6 +79,10 @@ interface Chat {
   view: ChatView;
   visible: boolean;
   sessionId: string | null;
+  /** A `/clear` from Chat waits for its new session. */
+  clearing: boolean;
+  /** The session comes from a `/clear`, and it has no read yet. */
+  cleared: boolean;
   cwd: string | null;
   /** `state_change_seq` of the agent at the start of the last list call. */
   listedSeq: number | undefined;
@@ -151,6 +155,8 @@ const drafts = new Map<string, string>();
 const terminals = new Set<string>();
 /** The panes with a send that has no answer yet. */
 const sending = new Set<string>();
+/** The session of a pane at a `/resume` from Chat. The picker drops the Chat, so this is not in `Chat`. */
+const resuming = new Map<string, string | null>();
 /** The panes where Enter waits for the answer if Claude is ready. */
 const asking = new Set<string>();
 /** The panes with a stop that has no answer yet. */
@@ -230,18 +236,25 @@ function isOpen(chat: Chat): boolean {
 function statusOf(chat: Chat, items: ReturnType<typeof parseTranscript>): ChatStatus {
   if (items.length > 0) return items.every((item) => item.kind === "unknown") ? "unreadable" : "ready";
   if (chat.sessionId === null) return ({ waiting: "loading", none: "empty", failed: "unreadable" } as const)[chat.listed];
-  if (!chat.answered) return "loading";
+  if (!chat.answered) return chat.cleared ? "cleared" : "loading";
   return chat.failed ? "unreadable" : "empty";
 }
 
 function draw(chat: Chat): void {
   const { status, footer, newer, fresh } = chat;
   const live = isLive(status);
-  const items = parseTranscript(chat.lines, live, status === "blocked");
+  let items = parseTranscript(chat.lines, live, status === "blocked");
+  // A new session after `/clear` holds only that command.
+  const cleared = items.length === 1 && items[0].kind === "user" && items[0].text === "/clear";
+  if (cleared) items = [];
   chat.items = items;
   drawLive(chat);
   chat.view.setItems(items, { older: chat.older, newer, live });
-  chat.view.setStatus(statusOf(chat, items));
+  chat.view.setStatus(cleared ? "cleared" : statusOf(chat, items));
+  if (items.length > 0 && resuming.has(chat.paneId) && chat.sessionId !== resuming.get(chat.paneId)) {
+    resuming.delete(chat.paneId);
+    chat.view.reveal();
+  }
   if (!newer) chat.use = modelUse(chat.lines) ?? chat.use;
   drawModel(chat);
   // Old lines and old messages (`newer`) must not name a request or a fact.
@@ -529,6 +542,9 @@ function store(chat: Chat, kind: ReadKind, chunk: TranscriptChunk): void {
 function useSession(chat: Chat, sessionId: string, cwd: string | null): void {
   chat.cwd = cwd ?? chat.cwd;
   if (sessionId === chat.sessionId) return;
+  chat.cleared = chat.clearing;
+  chat.clearing = false;
+  if (chat.cleared) chat.view.wipe();
   Object.assign(chat, { sessionId, lines: [], live: null, git: null, gitKept: null, gitClosed: null, use: null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
   chat.next = null;
   draw(chat);
@@ -584,11 +600,17 @@ function checkSession(chat: Chat): boolean {
 // --- Messages to Claude ---
 
 /** Sends one message. The answer is the reason of a failure, or `null`. `id`: the message is in the queue. */
-async function deliver(paneId: string, id: number | null, text: string): Promise<string | null> {
+async function deliver(paneId: string, id: number | null, text: string, picked = false): Promise<string | null> {
   sending.add(paneId);
   queue.setStatus(paneId, statusIn(paneId));
   queue.begin(paneId, id, text);
   let error: string | null = null;
+  const name = commandName(text);
+  const chat = chats.get(paneId);
+  if (chat && name === "clear") chat.clearing = true; // the new session can show before the send ends
+  // A later send ends a `/resume` that the user cancelled.
+  if (chat && name === "resume") resuming.set(paneId, chat.sessionId);
+  else resuming.delete(paneId);
   try {
     await invoke("herdr_cli", { op: { op: "send_claude", pane_id: paneId, text: fixMentions(text) } });
   } catch (err) {
@@ -597,22 +619,24 @@ async function deliver(paneId: string, id: number | null, text: string): Promise
   }
   sending.delete(paneId);
   queue.end(paneId, error);
-  const name = commandName(text);
   // A screen with a list can look like a prompt with text, so a failed send of this kind counts too.
   if (name !== null && (error === null || error === SEND_ERRORS.get("prompt_not_sent"))) {
-    screens.start(paneId);
-    if (name === "clear") void followClear(paneId);
-  }
+    if (!picked) screens.start(paneId);
+    // Both change the session while the status stays `idle`.
+    if (picked || name === "clear") void followSession(paneId);
+  } else if (chat) chat.clearing = false;
   return error;
 }
 
-async function followClear(paneId: string): Promise<void> {
+async function followSession(paneId: string): Promise<void> {
   const before = chats.get(paneId)?.sessionId;
   for (let i = 0; i <= CLEAR_CHECKS; i++) {
     if (i > 0) await new Promise((resolve) => window.setTimeout(resolve, LIVE_MS));
     if (chats.get(paneId)?.sessionId !== before || !chats.has(paneId)) return;
     await listSessions();
   }
+  const chat = chats.get(paneId);
+  if (chat) chat.clearing = false; // a later change of the session is not from this `/clear`
 }
 
 /** A command opened a screen of Claude. It is not a choice of the user, so `terminals` stays as it is. */
@@ -625,8 +649,24 @@ function showScreen(paneId: string): boolean {
   return true;
 }
 
-/** Enter in the message box. The message waits if Claude is busy or another message goes first. */
-async function sendMessage(paneId: string, text: string): Promise<void> {
+/** `/resume` with no argument: Chat shows the list itself, so Claude opens no screen for it. */
+async function showSessions(paneId: string): Promise<void> {
+  const chat = chats.get(paneId);
+  if (!chat) return;
+  let list: { id: string; title: string; modified: number }[];
+  try {
+    list = await invoke("transcript_sessions", { sessionId: chat.sessionId, cwd: chat.cwd });
+  } catch {
+    return chat.view.setNote("Can't list the sessions.");
+  }
+  if (!isOpen(chat)) return;
+  const rows = list.map(({ id, title, modified }) => ({ id, title, age: formatAge(Date.now() - modified) }));
+  chat.view.showSessions(rows, (id) => void sendMessage(paneId, `/resume ${id}`, true));
+}
+
+/** Enter in the message box. The message waits if Claude is busy or another message goes first.
+ * `picked`: a row of the session list, so Claude switches with no screen. */
+async function sendMessage(paneId: string, text: string, picked = false): Promise<void> {
   // The text of a send that did not wait is still in the box.
   if (asking.has(paneId) || (sending.has(paneId) && queue.sendingId(paneId) === null)) return;
   let ready = false;
@@ -648,8 +688,12 @@ async function sendMessage(paneId: string, text: string): Promise<void> {
     if (waitsForClaude(text)) return chats.get(paneId)?.view.setNote(WAIT_NOTE);
     return addToQueue(paneId, text);
   }
+  if (text.trim() === "/resume") {
+    chats.get(paneId)?.view.sent(text);
+    return showSessions(paneId);
+  }
   chats.get(paneId)?.view.setSending(true);
-  const error = await deliver(paneId, null, text);
+  const error = await deliver(paneId, null, text, picked);
   // The Chat can be closed or new by now.
   const chat = chats.get(paneId);
   chat?.view.setSending(false);
@@ -769,6 +813,18 @@ const ANSWER_ERRORS = new Map(Object.entries({
   menu_changed: "Not sent. Claude shows another question now.",
   answer_unknown: "Cowbell can't tell if Claude got the answer. Check the terminal.",
 }));
+
+function toTerminal(chat: Chat): void {
+  closeChat(chat);
+  if (chat.paneId !== focusedPaneId()) void api("pane.focus", { pane_id: chat.paneId });
+}
+
+/** The × of Chat: exits Claude and shows the terminal. A Claude that cannot exit now keeps its Chat. */
+function closeClaude(chat: Chat): void {
+  if (!claudeIn(chat.paneId)) return toTerminal(chat);
+  // At once: `/exit` can open a question, and only the terminal shows it.
+  void requestExitClaude(chat.paneId, () => toTerminal(chat));
+}
 
 /** Chooses an option. `herdr_cli` sends the key only if the terminal still shows the same question. */
 async function answerClaude(chat: Chat, { dialog }: Answer, number: number | null): Promise<void> {
@@ -975,10 +1031,8 @@ function openChat(paneId: string, focus = true): void {
   terminals.delete(paneId);
   screens.cancel(paneId); // the user or the watch chose Chat
   const view = createChatView({
-    onTerminal: () => {
-      closeChat(chat);
-      if (paneId !== focusedPaneId()) void api("pane.focus", { pane_id: paneId });
-    },
+    onTerminal: () => toTerminal(chat),
+    onClose: () => closeClaude(chat),
     onAnswer: (answer, number) => void answerClaude(chat, answer, number),
     onResume: () => void requestResume(paneId),
     onOlder: () => void read(chat, "older"),
@@ -1044,6 +1098,8 @@ function openChat(paneId: string, focus = true): void {
     view,
     visible: false,
     sessionId: null,
+    clearing: false,
+    cleared: false,
     cwd: null,
     listedSeq: undefined,
     listed: "waiting",

@@ -102,6 +102,7 @@ beforeEach(() => {
 
   callbacks = {
     onTerminal: vi.fn(),
+    onClose: vi.fn(),
     onAnswer: vi.fn(),
     onResume: vi.fn(),
     onOlder: vi.fn(),
@@ -1809,5 +1810,23 @@ describe("lines of Claude Code without a turn", () => {
       liveState({ connected: true, footer: "normal", status: "idle", items: of, lines: lines.slice(0, n), current: true, reading: false, previous: null, ready: false, background: false, busy: false, workingSince: null, now: 0 });
     expect(live(items, lines.length)).toEqual(live(before, 4));
     expect(live(items, lines.length)?.text).toBe("Worked for 0:30");
+  });
+});
+
+describe("the session list", () => {
+  it("picks a row with the arrows and Enter, and shows titles as text", () => {
+    const chat = createChatView(callbacks);
+    document.body.append(chat.el);
+    chat.place({ left: "0", top: "0", width: "100%", height: "100%", single: true, pillWidth: 0 } as never);
+    const pick = vi.fn();
+    chat.showSessions([{ id: "a", title: "<b>A</b>", age: "1m" }, { id: "b", title: "B", age: "2h" }], pick);
+    expect(document.querySelector(".chat-sessions b")).toBeNull();
+    for (const key of ["ArrowDown", "Enter"]) document.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    expect(pick).toHaveBeenCalledWith("b");
+    chat.showSessions([], pick);
+    expect(document.querySelector(".chat-sessions")?.textContent).toContain("No earlier sessions");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(document.querySelector(".chat-sessions")).toBeNull();
+    chat.dispose();
   });
 });

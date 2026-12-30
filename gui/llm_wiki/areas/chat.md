@@ -243,7 +243,9 @@ Claude Code opens its own screen for commands such as `/resume`. herdr can say `
 - After 10 minutes, the pane stays in the terminal (`terminals`).
 - No queued message goes while the check runs.
 - A permission request that shows during the first 5 checks, with no turn before it, also opens the terminal.
-- After `/clear`, the session id changes while the status stays `idle`. `followClear` lists the sessions once a second for 5 s.
+- `/resume` with no argument does not go to Claude. `showSessions` reads `transcript_sessions(sessionId, cwd)` (the other `.jsonl` files of the folder, newest first, at most 50) and shows them over the message box. A title comes from the last 256 KB of the file.
+- A row sends `/resume <id>`, which switches with no screen, so no watch starts. `/resume <text>` that the user types keeps the watch.
+- After `/clear` or a row, the session id changes while the status stays `idle`. `followSession` lists the sessions once a second for 5 s.
 
 ## Lines without a turn
 Claude Code 2.1.358 writes these lines. `classify` in `transcript.rs` hides all other meta and system lines.

@@ -26,11 +26,13 @@ import { createSlashMenu } from "./slashMenu";
 import { createStatusDotOrSlot, statusWord } from "./statusDot";
 import { createZoomImage } from "./zoomImage";
 
-export type ChatStatus = "empty" | "loading" | "unreadable" | "ready";
+export type ChatStatus = "empty" | "cleared" | "loading" | "unreadable" | "ready";
 export type ChatFooter = "normal" | "blocked" | "suspended" | "ended";
 
 export interface ChatCallbacks {
   onTerminal(): void;
+  /** Exits Claude and goes back to the terminal. */
+  onClose(): void;
   /** The user chose an option of Claude. `null`: the end of a question with checkboxes. */
   onAnswer(answer: Answer, number: number | null): void;
   onResume(): void;
@@ -101,6 +103,12 @@ export interface ChatView {
   /** The model label next to Send. */
   setModel(state: ModelLabelState): void;
   setStatus(status: ChatStatus): void;
+  /** Wipes the messages on the screen away, from the bottom up. Call it before the new items. */
+  wipe(): void;
+  /** Shows the messages from the top down. Call it after the new items. */
+  reveal(): void;
+  /** The list of `/resume`, over the message box. A title is untrusted: the menu shows it as text. */
+  showSessions(rows: readonly { id: string; title: string; age: string }[], onPick: (id: string) => void): void;
   /** `older`: the file has lines before these items. `newer`: the items do not reach the end of the file.
    * `live`: Claude did not end the last turn. */
   setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean; live?: boolean }): void;
@@ -139,6 +147,7 @@ const ERROR_LINES = 3;
 /** How long a found message has its highlight. */
 const FOUND_MS = 1500;
 const RESIZE_MS = 200;
+const WIPE_MS = 420;
 /** A tile that grows past this factor draws again. A smaller one only scales in CSS. */
 const REDRAW_FACTOR = 1.25;
 /** The same width as the `.chat-preview` rule in `style.css`. */
@@ -176,6 +185,7 @@ const FOOTERS: Record<Exclude<ChatFooter, "normal">, { icon: string; text: strin
 
 const STATES: Record<Exclude<ChatStatus, "ready">, { icon: string; title: string; text: string }> = {
   empty: { icon: "comment-discussion", title: "Nothing here yet", text: "Your messages and the answers show here." },
+  cleared: { icon: "check", title: "Cleared", text: "/resume brings it back." },
   loading: { icon: "loading codicon-modifier-spin", title: "Opening the chat", text: "The newest messages show first." },
   unreadable: {
     icon: "warning",
@@ -389,7 +399,11 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const wordEl = el("span", "chat__word");
   const ageEl = el("span", "chat__age");
   const switcher = createSwitch("Chat", focus, () => callbacks.onTerminal());
-  header.append(titleEl, dot, wordEl, ageEl, el("span", "chat__spacer"), switcher);
+  const close = button("icon-btn chat__close", "", () => callbacks.onClose());
+  close.title = "Close Claude";
+  close.setAttribute("aria-label", "Close Claude");
+  close.append(icon("close"));
+  header.append(titleEl, dot, wordEl, ageEl, el("span", "chat__spacer"), switcher, close);
 
   const body = el("div", "chat__body");
   const log = el("div", "chat__log");
@@ -1444,6 +1458,58 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     }
   }
 
+  const noSweep = (): boolean => disposed || root.hidden || log.hidden || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+  function reveal(): void {
+    if (noSweep()) return;
+    const line = el("div", "chat__wipe");
+    body.append(line);
+    if (!line.animate) return line.remove();
+    line.animate([{ top: "0%" }, { top: "100%" }], WIPE_MS).onfinish = () => line.remove();
+    log.animate([{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0 0 0 0)" }], WIPE_MS);
+  }
+
+  let closeSessions = (): void => {};
+
+  function showSessions(rows: Parameters<ChatView["showSessions"]>[0], onPick: (id: string) => void): void {
+    closeSessions();
+    if (disposed || root.hidden || composer.hidden) return;
+    const layer = document.getElementById("overlay-root") ?? document.body;
+    const items: MenuItemSpec[] = rows.map(({ id, title, age }) => ({ id, label: title, shortcut: age, onSelect: () => onPick(id) }));
+    if (items.length === 0) items.push({ id: "none", label: "No earlier sessions", disabled: true });
+    const box = composer.getBoundingClientRect();
+    closeSessions = openMenu(layer, { left: box.left, top: box.top }, items, { heading: "Resume", returnFocusTo: input });
+    const menu = layer.lastElementChild as HTMLElement;
+    menu.classList.add("chat-sessions");
+    menu.style.width = `${box.width}px`;
+    menu.style.maxHeight = `${Math.max(0, Math.min(box.top - 12, 320))}px`;
+    menu.style.top = `${Math.max(4, box.top - menu.offsetHeight - 6)}px`;
+    // With no row, the menu takes the focus: Esc in the message box can stop Claude.
+    if (rows.length === 0) {
+      menu.tabIndex = -1;
+      menu.focus();
+    }
+  }
+
+  // A copy of the old messages goes away. The real log changes below it at once.
+  function wipe(): void {
+    if (noSweep()) return;
+    const ghost = log.cloneNode(true) as HTMLElement;
+    ghost.classList.add("chat__ghost");
+    ghost.inert = true;
+    ghost.setAttribute("aria-hidden", "true");
+    const line = el("div", "chat__wipe");
+    body.append(ghost, line);
+    ghost.scrollTop = log.scrollTop;
+    const done = (): void => {
+      ghost.remove();
+      line.remove();
+    };
+    if (!ghost.animate) return done();
+    line.animate([{ top: "100%" }, { top: "0%" }], WIPE_MS);
+    ghost.animate([{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 0 100% 0)" }], { duration: WIPE_MS, fill: "forwards" }).onfinish = done;
+  }
+
   /** The state and the request of the footer on the screen. */
   let footerSig = "";
   /** The question on the screen, and when it came. */
@@ -1706,6 +1772,9 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     setQueue,
     setModel: modelLabel.set,
     setStatus,
+    wipe,
+    reveal,
+    showSessions,
     setItems,
     focus,
     draft: () => joinDraft(beforeEdit ?? content()),
@@ -1759,7 +1828,10 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     place(box) {
       const shows = root.hidden && box !== null;
       root.hidden = box === null;
-      if (!box) return modelLabel.close(); // the menu is outside the view
+      if (!box) {
+        closeSessions();
+        return modelLabel.close(); // these menus are outside the view
+      }
       const { left, top, width, height } = box;
       Object.assign(root.style, { left, top, width, height });
       root.classList.toggle("is-single", box.single);
@@ -1768,6 +1840,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     },
     dispose() {
       disposed = true;
+      closeSessions();
       closePreview();
       modelLabel.close();
       for (const tile of Array.from(tiles.values())) dropTile(tile);

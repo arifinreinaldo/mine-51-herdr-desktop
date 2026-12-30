@@ -380,6 +380,12 @@ export function codeCard(code: string, label: string): HTMLElement {
   const body = shortened(code.split("\n"), (lines) => {
     const pre = el("pre", "chat-code__body");
     const text = el("code");
+    if (name === "diff" || name === "patch") {
+      // The newline stays in the row: an empty line keeps its height, and a selection keeps the lines.
+      text.append(...lines.map((line) => el("span", diffRow(line), `${line}\n`)));
+      pre.appendChild(text);
+      return pre;
+    }
     let state: LineState = null;
     lines.forEach((line, i) => {
       if (i > 0) text.append("\n");
@@ -394,6 +400,13 @@ export function codeCard(code: string, label: string): HTMLElement {
   });
   card.append(header, body);
   return card;
+}
+
+function diffRow(line: string): string {
+  if (/^(\+\+\+|---) /.test(line)) return "diff-row--meta";
+  if (line.startsWith("+")) return "diff-row--add";
+  if (line.startsWith("-")) return "diff-row--del";
+  return line.startsWith("@@") ? "diff-row--hunk" : "";
 }
 
 function copyButton(code: string): HTMLElement {

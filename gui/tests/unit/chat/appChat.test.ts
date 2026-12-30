@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   showInfoNotice: vi.fn(),
   listAgents: vi.fn(),
   requestResume: vi.fn(async () => true),
+  requestExitClaude: vi.fn(),
   release: vi.fn(),
   claimPane: vi.fn((): (() => void) | null => null),
   closeDiff: vi.fn(),
@@ -47,7 +48,7 @@ vi.mock("../../../src/appKanban", () => ({ closeKanban: mocks.closeKanban }));
 vi.mock("../../../src/ui/findBar", () => ({ closeFindBar: mocks.closeFindBar }));
 vi.mock("../../../src/ui/screenshotPanel", () => ({ toDataUrl: async (b: unknown) => `url:${String(b)}` }));
 vi.mock("../../../src/kanbanPlan", () => ({ listAgents: mocks.listAgents }));
-vi.mock("../../../src/appAgentSuspend", () => ({ claimPane: mocks.claimPane, requestResume: mocks.requestResume }));
+vi.mock("../../../src/appAgentSuspend", () => ({ claimPane: mocks.claimPane, requestResume: mocks.requestResume, requestExitClaude: mocks.requestExitClaude }));
 vi.mock("../../../src/appTerminalMouse", () => ({ clearSelectionOnInput: vi.fn() }));
 vi.mock("../../../src/appState", () => ({
   appState: { snapshot: null, lastConnectionStatus: "connected", settings: { suspendedAgents: {}, fontSize: 14 }, chatPanes: new Set<string>(), renderer: null },
@@ -78,6 +79,9 @@ vi.mock("../../../src/ui/chatView", async (original) => ({
       setQueue: vi.fn(),
       setModel: vi.fn(),
       setStatus: vi.fn(),
+      wipe: vi.fn(),
+      reveal: vi.fn(),
+      showSessions: vi.fn(),
       setItems: vi.fn(),
       // jsdom keeps the focus on a hidden element; a browser moves it to `body`.
       place: vi.fn((box: PaneBox | null) => {
@@ -1866,6 +1870,23 @@ describe("live line", () => {
   });
 });
 
+describe("the close button", () => {
+  it.each([[true, 1], [false, 0]])("closes the Chat only when Claude exits: %s", async (exits, closed) => {
+    publish({ panes: ["p1"], agents: { p1: {} } });
+    boxesOf("p1");
+    await open();
+    // The exit does not end: a question on exit holds it.
+    mocks.requestExitClaude.mockImplementation((_: string, onStart: () => void) => {
+      if (exits) onStart();
+      return new Promise(() => {});
+    });
+    view().callbacks.onClose();
+    await settle();
+    expect(mocks.requestExitClaude).toHaveBeenCalledWith("p1", expect.any(Function));
+    expect(view().dispose).toHaveBeenCalledTimes(closed);
+  });
+});
+
 describe("a command that opens a screen", () => {
   let screen: string;
   const ops = (name: string): number => mocks.invoke.mock.calls.filter(([, a]) => (a as { op?: { op: string } })?.op?.op === name).length;
@@ -1895,7 +1916,7 @@ describe("a command that opens a screen", () => {
 
   it("goes to Terminal, and comes back when the prompt is there again", async () => {
     screen = "screen";
-    await send("/resume");
+    await send("/resume work");
     expect(chatLayerEl.contains(view().el)).toBe(true);
     await settle(1000);
     expect(view().dispose).toHaveBeenCalled();
@@ -1910,6 +1931,45 @@ describe("a command that opens a screen", () => {
     const asked = ops("claude_screen");
     await settle(10_000);
     expect(ops("claude_screen")).toBe(asked);
+  });
+
+  it.each([["s-old", 1], ["s-p1", 0]])("reveals after /resume only for another session: %s", async (picked, times) => {
+    let id = "s-p1";
+    mocks.listAgents.mockImplementation(async () => [session("p1", id)]);
+    mocks.invoke.mockImplementation(async (cmd: string, args: { op?: { op: string } }) => {
+      if (cmd !== "herdr_cli") return chunk([], { end: 1, lines: [user(0, "earlier message")] });
+      return args.op?.op === "claude_screen" ? screen : null;
+    });
+    screen = "screen";
+    await send("/resume work");
+    await settle(1000);
+    id = picked;
+    screen = "prompt";
+    await settle(5000);
+    expect(reopened()).toBe(true);
+    expect(view(1).reveal).toHaveBeenCalledTimes(times);
+  });
+
+  it("lists the sessions for /resume, and a row switches with no screen", async () => {
+    let id = "s-p1";
+    mocks.listAgents.mockImplementation(async () => [session("p1", id)]);
+    mocks.invoke.mockImplementation(async (cmd: string, args: { op?: { op: string; text?: string } }) => {
+      if (cmd === "transcript_sessions") return [{ id: "s-old", title: "Old", modified: Date.now() }];
+      if (cmd !== "herdr_cli") return chunk([], { end: 1, lines: [user(0, "earlier message")] });
+      if (args.op?.op === "send_claude") id = "s-old";
+      return args.op?.op === "claude_screen" ? "screen" : null;
+    });
+    await send("/resume");
+    await settle();
+    expect(ops("send_claude")).toBe(0);
+    const [rows, pick] = view().showSessions.mock.calls[0] as [{ id: string }[], (id: string) => void];
+    expect(rows.map((r) => r.id)).toEqual(["s-old"]);
+    pick("s-old");
+    await settle(5000);
+    expect(mocks.invoke).toHaveBeenCalledWith("herdr_cli", { op: { op: "send_claude", pane_id: "p1", text: "/resume s-old" } });
+    expect(ops("claude_screen")).toBe(0);
+    expect(views()).toHaveLength(1);
+    expect(view().reveal).toHaveBeenCalledTimes(1);
   });
 
   it.each(["prompt", "turn"])("stops to check when no screen opens: %s", async (word) => {
@@ -2020,6 +2080,35 @@ describe("a command that opens a screen", () => {
     expect(reads().at(-1)).toMatchObject({ sessionId: "s-new" });
     await settle(10_000);
     expect(mocks.listAgents.mock.calls.length - lists).toBeLessThanOrEqual(3);
+  });
+
+  it("wipes one time for /clear, and shows Cleared", async () => {
+    let id = "s-p1";
+    mocks.listAgents.mockImplementation(async () => [session("p1", id)]);
+    mocks.invoke.mockImplementation(async (cmd: string, args?: { after?: number | null }) =>
+      cmd === "transcript_read" && id === "s-new" && !args?.after
+        ? chunk([], { end: 1, lines: [user(0, "<command-name>/clear</command-name>")] })
+        : chunk([], { end: 1 }),
+    );
+    await send("/clear");
+    expect(view().wipe).not.toHaveBeenCalled();
+    id = "s-new";
+    await settle(3000);
+    expect(view().wipe).toHaveBeenCalledTimes(1);
+    expect(drawn()).toEqual([]);
+    expect(status()).toBe("cleared");
+  });
+
+  it("does not wipe for a session change that comes long after /clear", async () => {
+    let id = "s-p1";
+    mocks.listAgents.mockImplementation(async () => [session("p1", id)]);
+    await send("/clear");
+    await settle(30_000);
+    id = "s-new";
+    publish({ agents: { p1: { status: "idle", seq: 9 } } });
+    await settle(1000);
+    expect(reads().at(-1)).toMatchObject({ sessionId: "s-new" });
+    expect(view().wipe).not.toHaveBeenCalled();
   });
 
   it("lists for 5 s after /clear, not longer", async () => {

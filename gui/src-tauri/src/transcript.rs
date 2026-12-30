@@ -5,7 +5,7 @@
 //! before IPC: the page gets image positions, not image bytes.
 
 use std::collections::VecDeque;
-use std::io::{self, BufRead, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -234,6 +234,114 @@ fn find_transcript(projects: &Path, session_id: &str) -> Result<PathBuf, ApiErro
     newest
         .map(|(_, path)| path)
         .ok_or_else(|| api_error("not_found", "No transcript for this session"))
+}
+
+/// The most rows of the `/resume` list.
+const MAX_SESSIONS: usize = 50;
+/// Claude writes the title of a session again and again, so the end of the file has it.
+const TITLE_TAIL: u64 = 256 * 1024;
+const MAX_TITLE_CHARS: usize = 120;
+
+#[derive(Debug, Serialize)]
+pub struct SessionRow {
+    id: String,
+    title: String,
+    /// Milliseconds since 1970.
+    modified: u64,
+}
+
+/// The title from the last lines: the name from `/rename`, else Claude's title, else the last prompt.
+fn session_title(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let start = file.metadata().ok()?.len().saturating_sub(TITLE_TAIL);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    file.take(TITLE_TAIL).read_to_end(&mut tail).ok()?;
+    let mut found: [Option<String>; 3] = Default::default();
+    // A line that the window cuts is not JSON, so it drops out.
+    for line in tail.rsplit(|&b| b == b'\n') {
+        if !line.starts_with(br#"{"type":""#) {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let (rank, key) = match entry["type"].as_str() {
+            Some("custom-title") => (0, "customTitle"),
+            Some("ai-title") => (1, "aiTitle"),
+            Some("last-prompt") => (2, "lastPrompt"),
+            _ => continue,
+        };
+        if found[rank].is_none() {
+            found[rank] = entry[key]
+                .as_str()
+                .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|t| !t.is_empty() && t != "/clear")
+                .map(|t| t.chars().take(MAX_TITLE_CHARS).collect());
+        }
+        if found[0].is_some() {
+            break;
+        }
+    }
+    found.into_iter().flatten().next()
+}
+
+/// The other sessions in the folder of `session_id`, newest first. A Claude with no transcript
+/// yet has only its `cwd`.
+fn list_sessions(
+    projects: &Path,
+    session_id: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<Vec<SessionRow>, ApiError> {
+    let found = match session_id.map(|id| find_transcript(projects, id)) {
+        Some(Ok(path)) => path.parent().and_then(Path::file_name).map(PathBuf::from),
+        Some(Err(e)) if e.code != "not_found" => return Err(e),
+        _ => None,
+    };
+    // ponytail: Claude shortens the folder name of a very long `cwd`; such a list is empty until
+    // the session has a file.
+    let folder = found.or_else(|| {
+        cwd.filter(|c| !c.is_empty()).map(|c| {
+            c.chars()
+                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+                .collect::<String>()
+                .into()
+        })
+    });
+    let Some(folder) = folder else {
+        return Ok(Vec::new());
+    };
+    let entries = match std::fs::read_dir(projects.join(&folder)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(read_error(e)),
+    };
+    let root = projects.to_string_lossy();
+    let mut files: Vec<(SystemTime, String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let id = name.to_str()?.strip_suffix(".jsonl")?;
+            if !is_valid_session_id(id) || session_id == Some(id) {
+                return None;
+            }
+            // Not a link out of the projects folder.
+            let (path, meta) = regular_file(&root, &folder.join(&name).to_string_lossy()).ok()?;
+            Some((meta.modified().ok()?, id.to_string(), path))
+        })
+        .collect();
+    files.sort_by(|a, b| b.cmp(a));
+    Ok(files
+        .into_iter()
+        .filter_map(|(modified, id, path)| {
+            Some(SessionRow {
+                title: session_title(&path)?,
+                id,
+                modified: modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64,
+            })
+        })
+        .take(MAX_SESSIONS)
+        .collect())
 }
 
 /// The last `PAGE_LINES` wanted lines after `after` and before `before`.
@@ -619,6 +727,21 @@ pub async fn transcript_read(
 }
 
 #[tauri::command]
+pub async fn transcript_sessions(
+    session_id: Option<String>,
+    cwd: Option<String>,
+) -> Result<Vec<SessionRow>, ApiError> {
+    blocking(move || {
+        list_sessions(
+            &default_projects_dir(),
+            session_id.as_deref(),
+            cwd.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn transcript_image(
     session_id: String,
     offset: u64,
@@ -709,6 +832,40 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn lists_the_other_sessions_of_the_folder_newest_first() {
+        let projects = temp_root("sessions");
+        let folder = projects.join("-a-b");
+        std::fs::create_dir_all(&folder).unwrap();
+        let line = |kind: &str, key: &str, text: &str| {
+            format!("{{\"type\":\"{kind}\",\"{key}\":\"{text}\"}}\n")
+        };
+        let put = |id: &str, text: String, age: u64| {
+            let path = folder.join(format!("{id}.jsonl"));
+            std::fs::write(&path, text).unwrap();
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+        };
+        put("now", line("ai-title", "aiTitle", "Current"), 0);
+        let named =
+            line("custom-title", "customTitle", "Named") + &line("ai-title", "aiTitle", "Auto");
+        put("old", named, 100);
+        put("new", line("last-prompt", "lastPrompt", "fix  it"), 10);
+        put("cleared", line("last-prompt", "lastPrompt", "/clear"), 5);
+        put("bad.id", line("ai-title", "aiTitle", "Bad"), 1);
+        let rows = |id, cwd| -> Vec<(String, String)> {
+            let list = list_sessions(&projects, id, cwd).unwrap();
+            list.into_iter().map(|r| (r.id, r.title)).collect()
+        };
+        let want = [("new", "fix it"), ("old", "Named")].map(|(a, b)| (a.into(), b.into()));
+        assert_eq!(rows(Some("now"), None), want);
+        // No file for the session yet: the folder comes from the `cwd`.
+        assert_eq!(rows(Some("none"), Some("/a/b")).len(), 3);
+        assert!(rows(None, Some("/x")).is_empty());
+        assert!(list_sessions(&projects, Some("../x"), None).is_err());
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {

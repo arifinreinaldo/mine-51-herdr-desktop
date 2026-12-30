@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-30 — `/resume` in Chat
+
+- `/resume` from Chat shows the earlier sessions in Chat, and a row switches Claude. See [[chat]].
+
 ## 2026-12-30 — answers in Chat, and a calmer kanban board
 
 - Chat shows the options of Claude as buttons, only when the screen shows the same request. See [[chat]].

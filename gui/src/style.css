@@ -4936,6 +4936,23 @@ button.kanban-card:active {
   }
 }
 
+/* The list of `/resume`. */
+.menu.chat-sessions { box-sizing: border-box; overflow-y: auto; }
+.chat-sessions .menu-item__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-sessions .menu-item__key { flex-shrink: 0; }
+
+/* The old messages after `/clear`: a copy that a line wipes away. */
+.chat__ghost { position: absolute; inset: 0; background: var(--terminal-background); pointer-events: none; }
+.chat__wipe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--focusBorder);
+  box-shadow: 0 0 12px 2px var(--focusBorder);
+  pointer-events: none;
+}
+
 /* The card of a commit and a push. Only `transform`, `opacity` and the stroke of the tick move. */
 .chat-git {
   flex-shrink: 0;
@@ -6216,6 +6233,17 @@ button.kanban-card:active {
 
 .chat-copy.is-error {
   color: var(--errorForeground);
+}
+
+/* The rows of a `diff` block. A tint covers the full width of the scroll. */
+.chat-code__body [class^="diff-row"] {
+  display: block;
+}
+
+.chat-code__body code:has(> [class^="diff-row"]) {
+  display: block;
+  width: max-content;
+  min-width: 100%;
 }
 
 .chat-code__body {
