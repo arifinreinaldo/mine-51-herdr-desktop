@@ -1621,6 +1621,19 @@ describe("header and footer", () => {
     expect(view().setHeader).toHaveBeenLastCalledWith("working", "Fix the build", "3m");
   });
 
+  it("shows the name that the user gave the tab, when the pane is alone in it", async () => {
+    await open();
+    const name = (panes: string[], custom_label: boolean): unknown => {
+      const snapshot = { ...appState.snapshot!, panes: panes.map((pane_id) => ({ pane_id, tab_id: "t" })), tabs: [{ tab_id: "t", label: "My tab", custom_label }] };
+      appState.snapshot = snapshot as never;
+      publishSnapshot(snapshot as never);
+      return view().setHeader.mock.lastCall?.[1];
+    };
+    expect(name(["p1"], true)).toBe("My tab");
+    expect(name(["p1"], false)).toBe("Fix the build");
+    expect(name(["p1", "p2"], true)).toBe("Fix the build");
+  });
+
   it("follows the state of the pane", async () => {
     await open();
     expect(footer()).toBe("normal");

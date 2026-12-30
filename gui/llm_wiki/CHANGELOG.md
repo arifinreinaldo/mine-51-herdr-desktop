@@ -2,6 +2,10 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-30 — Chat is easier to read
+
+- The text column has a limit of 680 px. Answers have larger text and more space between points. "Reply" and "Copy" sit above the message. The header shows the name of the tab. See [[chat]].
+
 ## 2026-12-30 — the file viewer formats Markdown
 
 - A Markdown file opens as a formatted page, with a switch to its source. See [[files]].

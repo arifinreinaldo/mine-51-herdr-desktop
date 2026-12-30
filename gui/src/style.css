@@ -4531,6 +4531,11 @@ div.kanban-card--movable:focus-visible {
   --chat-blocked: color-mix(in srgb, var(--herdr-status-blocked) 50%, var(--foreground));
   --chat-done: color-mix(in srgb, var(--herdr-status-done) 50%, var(--foreground));
 }
+/* The text stays narrow enough to read in a wide pane. The header, the messages and the message box start at one place. */
+.chat {
+  --chat-column: calc(680px * var(--chat-zoom, 1));
+  --chat-gutter: max(16px, (var(--chat-width, 100%) - var(--chat-column)) / 2);
+}
 .chat[hidden], .kanban-btn[hidden] { display: none; }
 .chat:focus { outline: none; }
 
@@ -4549,7 +4554,7 @@ div.kanban-card--movable:focus-visible {
   min-height: 40px;
   flex-shrink: 0;
   /* The buttons of a zoomed pane draw over the top right corner. */
-  padding: 0 calc(16px + var(--chat-pill, 0px)) 0 16px;
+  padding: 0 calc(16px + var(--chat-pill, 0px)) 0 var(--chat-gutter);
   border-bottom: 1px solid var(--sideBar-border);
   font-size: calc(13px * var(--chat-zoom, 1));
 }
@@ -4560,6 +4565,11 @@ div.kanban-card--movable:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+}
+
+/* After the name, so a status without a dot needs no empty place. */
+.chat__header .status-dot-slot {
+  display: none;
 }
 
 .chat__word,
@@ -4633,7 +4643,8 @@ div.kanban-card--movable:focus-visible {
 .chat__column {
   display: flex;
   flex-direction: column;
-  padding: 20px 16px 28px;
+  /* The space at the top is for the tools of the first message. */
+  padding: 30px max(16px, (100% - var(--chat-column)) / 2) 28px;
   font-size: calc(14px * var(--chat-zoom, 1));
   line-height: 1.6;
 }
@@ -4659,7 +4670,7 @@ div.kanban-card--movable:focus-visible {
 
 .chat-text.is-remark { color: var(--descriptionForeground); font-size: calc(13px * var(--chat-zoom, 1)); }
 .chat-text.is-answer,
-.chat-text.is-answer :is(h3, h4, h5, h6) { font-size: calc(15px * var(--chat-zoom, 1)); }
+.chat-text.is-answer :is(h3, h4, h5, h6) { font-size: calc(16px * var(--chat-zoom, 1)); }
 
 .chat__older {
   align-self: center;
@@ -4740,8 +4751,8 @@ div.kanban-card--movable:focus-visible {
 .chat__live,
 .chat__foot,
 .chat__footer {
-  width: calc(var(--chat-width, 100%) - 32px);
-  margin: 0 16px;
+  width: calc(var(--chat-width, 100%) - 2 * var(--chat-gutter));
+  margin: 0 var(--chat-gutter);
 }
 
 /* The live line. Only the mark moves, and the height is the same in each state. */
@@ -4817,8 +4828,8 @@ div.kanban-card--movable:focus-visible {
 /* A tray sits on the top edge of the message box. */
 .chat__queue,
 .chat__footer.is-blocked {
-  width: calc(var(--chat-width, 100%) - 56px);
-  margin: 0 28px;
+  width: calc(var(--chat-width, 100%) - 2 * var(--chat-gutter) - 24px);
+  margin: 0 calc(var(--chat-gutter) + 12px);
   border: 1px solid var(--chat-line);
   border-bottom: 0;
   border-radius: 12px 12px 0 0;
@@ -5511,7 +5522,7 @@ div.kanban-card--movable:focus-visible {
   flex-wrap: wrap;
   gap: 4px 14px;
   flex-shrink: 0;
-  padding: 7px 16px;
+  padding: 7px var(--chat-gutter);
   border-top: 1px solid var(--sideBar-border);
   color: var(--descriptionForeground);
   font-size: calc(13px * var(--chat-zoom, 1));
@@ -5722,7 +5733,7 @@ div.kanban-card--movable:focus-visible {
 
 .chat-tools {
   position: absolute;
-  top: -13px;
+  bottom: calc(100% - 3px); /* above the message, so they cover none of its text; they touch it, so the hover stays */
   right: 0;
   z-index: 2;
   display: flex;
@@ -5737,8 +5748,8 @@ div.kanban-card--movable:focus-visible {
 }
 
 .chat-tools .icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 22px;
   border-radius: 7px;
 }
 
@@ -5796,6 +5807,33 @@ div.kanban-card--movable:focus-visible {
 .chat-text li + li,
 .chat-text li > * + * {
   margin-top: 4px;
+}
+
+/* An answer is the text that the user reads: each point stands alone, and the bold words can be skimmed. */
+.chat-text.is-answer {
+  gap: 18px;
+  line-height: 1.7;
+}
+
+.chat-text.is-answer h1 {
+  font-size: calc(20px * var(--chat-zoom, 1));
+}
+
+.chat-text.is-answer h2 {
+  font-size: calc(18px * var(--chat-zoom, 1));
+}
+
+.chat-text.is-answer li + li {
+  margin-top: 12px;
+}
+
+.chat-text.is-answer li li + li {
+  margin-top: 6px;
+}
+
+.chat-text.is-answer strong {
+  /* White on a dark theme, black on a light one. */
+  color: color-mix(in srgb, var(--foreground) 55%, oklch(from var(--terminal-background) calc(1 - round(l)) 0 0));
 }
 
 .chat-text blockquote {
@@ -6193,8 +6231,11 @@ div.kanban-card--movable:focus-visible {
 }
 
 @container chat (max-width: 560px) {
+  .chat__header {
+    padding-left: 12px;
+  }
   .chat__column {
-    padding: 14px 12px 20px;
+    padding: 30px 12px 20px;
   }
   .chat__composer,
   .chat__live,
@@ -6213,7 +6254,7 @@ div.kanban-card--movable:focus-visible {
   }
   .chat-text.is-answer,
   .chat-text.is-answer :is(h3, h4, h5, h6) {
-    font-size: calc(14px * var(--chat-zoom, 1));
+    font-size: calc(15px * var(--chat-zoom, 1));
   }
   .chat__age,
   .chat__model-effort {

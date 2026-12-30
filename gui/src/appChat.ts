@@ -318,6 +318,15 @@ function readAgain(chat: Chat): void {
   void read(chat, "follow");
 }
 
+/** The name that the user gave the tab, when the tab has only this pane. The window title and the tab show it too. */
+function tabName(paneId: string): string | undefined {
+  const panes = appState.snapshot?.panes ?? [];
+  const tabId = panes.find((p) => p.pane_id === paneId)?.tab_id;
+  if (tabId === undefined || panes.filter((p) => p.tab_id === tabId).length !== 1) return undefined;
+  const tab = appState.snapshot?.tabs.find((t) => t.tab_id === tabId);
+  return tab?.custom_label && tab.label !== "" ? tab.label : undefined;
+}
+
 /** The header, the queue, and all the rest when the state of Claude changes. */
 function updateFrame(chat: Chat): void {
   const { paneId } = chat;
@@ -325,7 +334,7 @@ function updateFrame(chat: Chat): void {
   const record = suspendedIn(paneId);
   const status = agent ? seenDoneTabs.effectiveStatus(agent.tab_id, agent.agent_status) : "idle";
   const age = agent ? formatAge(statusAge.ageMs(paneId, Date.now())) : "";
-  chat.view.setHeader(status, agentTaskTitle(agent) ?? record?.title ?? "Claude", age);
+  chat.view.setHeader(status, tabName(paneId) ?? agentTaskTitle(agent) ?? record?.title ?? "Claude", age);
   let footer: ChatFooter = "normal";
   if (record) footer = "suspended";
   else if (!agent) footer = "ended";

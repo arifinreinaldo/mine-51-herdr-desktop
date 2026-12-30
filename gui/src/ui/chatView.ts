@@ -366,7 +366,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   const wordEl = el("span", "chat__word");
   const ageEl = el("span", "chat__age");
   const switcher = createSwitch("Chat", focus, () => callbacks.onTerminal());
-  header.append(dot, titleEl, wordEl, ageEl, el("span", "chat__spacer"), switcher);
+  header.append(titleEl, dot, wordEl, ageEl, el("span", "chat__spacer"), switcher);
 
   const body = el("div", "chat__body");
   const log = el("div", "chat__log");

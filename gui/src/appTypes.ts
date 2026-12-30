@@ -27,6 +27,8 @@ export interface RawTab {
   tab_id: string;
   workspace_id: string;
   label: string;
+  /** The user named the tab. Optional because an older server may omit it. */
+  custom_label?: boolean;
   focused: boolean;
   agent_status: AgentStatus;
   /** `ClientShellTab.zoomed`; optional because an older server may omit it. */

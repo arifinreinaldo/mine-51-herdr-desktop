@@ -90,10 +90,15 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 - `maskSecrets` hides header values, URL user names, key values, secret flags and known key forms in the step. It cannot know each form. The tool rows and the permission card show the full command.
 - A screen reader reads `.chat__live-say` once for each state.
 
+## Layout
+- An answer (`is-answer`) has larger text and more space between its points than a remark. The styles are after `/* Markdown */` in `style.css`.
+- The text column has a limit of 680 px, times the zoom (`--chat-column`). `--chat-gutter` puts the header, the messages, the live line and the message box at one left edge.
+- The header shows the name of the tab if the user gave it one and the tab has one pane (`tabName` in `appChat.ts`). Else it shows the task title of Claude.
+
 ## Message rows
 - Each user message has a head with the time. Claude has a head on its first row after a user message. A line shows the day before the first row of each day.
 - Heads and day lines are separate rows with their own keys. They hold no scroll place, because they can go when older messages load.
-- A message has a tool bar on hover: "Reply" and "Copy". Copy takes the raw text of the transcript.
+- A message has a tool bar on hover: "Reply" and "Copy". It sits above the message, so it covers none of its text. Copy takes the raw text of the transcript.
 
 ## Pending request
 - When Claude is blocked, the footer is a card with each `waiting` call after the last user message. The full command shows, and "Scroll to see all of it" shows while a part is out of view.
