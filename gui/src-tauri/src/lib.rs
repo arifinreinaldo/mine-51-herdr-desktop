@@ -4,6 +4,7 @@
 pub mod agent_suspend;
 pub mod android;
 pub mod android_db;
+pub mod claude_menu;
 pub mod clipboard;
 pub mod commands;
 pub mod conn;

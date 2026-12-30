@@ -741,6 +741,13 @@ export function isStopKey(event: KeyboardEventLike, hasSelection: boolean, isMac
   return isMac ? ctrlKey || !hasSelection : ctrlKey && !hasSelection;
 }
 
+/** Sends the next queued message of a Chat. Not in `SHORTCUTS`, as the Stop key. */
+export const SEND_NOW_DISPLAY = IS_MAC ? "⌘Return" : "Ctrl+Enter";
+
+export function isSendNowKey({ key, ctrlKey, metaKey, shiftKey, altKey }: KeyboardEvent, isMac = IS_MAC): boolean {
+  return key === "Enter" && !shiftKey && !altKey && (isMac ? metaKey && !ctrlKey : ctrlKey && !metaKey);
+}
+
 /** The link click modifier: Cmd on macOS (Ctrl+click is a right click there), Ctrl elsewhere. */
 export function isLinkModifier(event: { ctrlKey: boolean; metaKey: boolean }): boolean {
   return IS_MAC ? event.metaKey : event.ctrlKey;

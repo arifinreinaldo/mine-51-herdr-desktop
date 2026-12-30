@@ -1,0 +1,13 @@
+  (wait). Then stop.
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Go
+
+  Ready to go?
+  ❯ 1. Yes (start)
+       Start now
+    2. No (wait)
+       Hold off
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

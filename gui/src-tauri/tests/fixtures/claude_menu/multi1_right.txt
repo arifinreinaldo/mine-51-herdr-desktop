@@ -1,0 +1,14 @@
+  (sweet), Lime (sour). Then stop.
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Fruits
+
+  Which fruits?
+    1. [✔] Apple
+           sweet
+    2. [ ] Lime
+           sour
+    3. [ ] Type something else
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

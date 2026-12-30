@@ -13,7 +13,7 @@ import { parseBoard, placeCards, type Card } from "./kanban/parse";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
 import { subscribeSnapshot } from "./snapshotBus";
 import { closeFindBar } from "./ui/findBar";
-import { renderKanban, type KanbanViewModel } from "./ui/kanbanView";
+import { isCardHeld, renderKanban, type KanbanViewModel } from "./ui/kanbanView";
 
 const POLL_MS = 2000;
 
@@ -66,7 +66,7 @@ function render(): void {
   kanbanBadgeEl.textContent = String(blocked);
   kanbanBadgeEl.hidden = blocked === 0;
   kanbanBtn.setAttribute("aria-label", blocked === 0 ? "Kanban board" : `Kanban board, ${blocked} blocked`);
-  if (kanbanViewEl.hidden) return;
+  if (kanbanViewEl.hidden || isCardHeld(kanbanViewEl)) return; // the next poll draws it
   const key = JSON.stringify(model);
   if (key === renderedKey) return;
   renderedKey = key;
@@ -76,10 +76,10 @@ function render(): void {
     closeKanban(); // the card's tab can be the tab under the board: then no tab switch closes it
     void action(card, at, workspace, loaded.kind === "ok" ? loaded.data.plans : []);
   };
-  const onFinish = (card: Card) => {
+  const onFinish = async (card: Card): Promise<void> => {
     if (at === null || card.id === null) return;
-    kanbanViewEl.focus(); // the next render drops the focused card
-    void kanbanFinish(at, card.id).then(refresh, (err: unknown) => showErrorNotice(`The card did not move to Finished: ${errorMessage(err)}`));
+    kanbanViewEl.focus(); // a Finished card takes no focus
+    await kanbanFinish(at, card.id).then(refresh, (err: unknown) => showErrorNotice(`The card did not move to Finished: ${errorMessage(err)}`));
   };
   renderKanban(kanbanViewEl, model, {
     onPlan: inTab(planCard),

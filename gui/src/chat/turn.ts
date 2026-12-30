@@ -6,7 +6,7 @@ import { isObj, list, obj, str, type ChatItem, type Obj, type ToolCall } from ".
 // --- Pending request ---
 
 export interface RequestPart {
-  kind: "code" | "text" | "option" | "plan" | "warning";
+  kind: "code" | "text" | "question" | "option" | "plan" | "warning";
   text: string;
   label?: string;
 }
@@ -64,7 +64,7 @@ function questionParts(questions: unknown): RequestPart[] | null {
 }
 
 /** An input with another shape than expected shows as JSON. */
-function requestOf({ name, input: raw }: ToolCall): PendingCall {
+function callOf({ name, input: raw }: ToolCall): PendingCall {
   const input = obj(raw);
   const path = str(input.file_path);
   if (name === "Bash" && str(input.command) !== "") {
@@ -109,12 +109,23 @@ function requestOf({ name, input: raw }: ToolCall): PendingCall {
 
 const isSubagent = ({ name }: ToolCall): boolean => name === "Agent" || name === "Task";
 
+/** The calls of the last turn that can be the request. */
+export function waitingCalls(items: readonly ChatItem[]): ToolCall[] {
+  return lastTurn(items).turn.flatMap((item) => (item.kind === "tool" && item.state === "waiting" ? [item.call] : []));
+}
+
+/** The card of one call. */
+export function requestOf(call: ToolCall): PendingRequest {
+  const pending = callOf(call);
+  return { title: pending.title, calls: [pending] };
+}
+
 /** What Claude waits for. A subagent asks in its own transcript, so Chat cannot see that request. */
 export function pendingRequests(items: readonly ChatItem[]): PendingRequest {
-  const waiting = lastTurn(items).turn.flatMap((item) => (item.kind === "tool" && item.state === "waiting" ? [item.call] : []));
+  const waiting = waitingCalls(items);
   const own = waiting.filter((call) => !isSubagent(call));
   if (own.length === 0) return { title: CANT_SEE, calls: [] };
-  const calls = [...own, ...waiting.filter(isSubagent)].map(requestOf);
+  const calls = [...own, ...waiting.filter(isSubagent)].map(callOf);
   let { title } = calls[0];
   if (own.length < waiting.length) title = "Claude or a subagent waits. This may be the request:";
   else if (calls.length > 1) title = "Claude waits on one of these";

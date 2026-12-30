@@ -53,6 +53,13 @@ A click on a Todo card without a tab opens one with Claude, which writes the pla
 - Without a saved session it starts nothing and shows a notice.
 - `findCard` looks for the session first, then for the tab name in the workspace of the board. It skips a Claude that has the session of another card.
 
+## Look and motion
+- Only live work has colour: the bar of a card with a part of its steps, and a Blocked card. A column has a dot. An empty column is narrow.
+- The column headings stay in view (`position: sticky`). `#kanban-view` is the only scroll area, because a scroll area for each column would cut a card during a drag.
+- `renderKanban` builds the board again at each change. `moveFrom` then moves each card from its old place, and marks a card with a new column (`kanban-card--moved`). A board that opens has no motion.
+- `isCardHeld` stops the render while the user holds a card.
+- With reduced motion, only the colour of a moved card stays.
+
 ## Show and hide
 - Press the button again or `Esc` to close. A tab press, a tab switch, the file viewer and the diff view close it.
 - A workspace switch keeps it open and shows the board of that workspace.

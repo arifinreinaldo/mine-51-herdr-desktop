@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { Answer } from "../../../src/chat/answer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../src/appApi", () => ({ invokeSafe: vi.fn() }));
@@ -100,6 +101,7 @@ beforeEach(() => {
 
   callbacks = {
     onTerminal: vi.fn(),
+    onAnswer: vi.fn(),
     onResume: vi.fn(),
     onOlder: vi.fn(),
     onNewest: vi.fn(),
@@ -301,6 +303,63 @@ describe("request", () => {
     expect(callbacks.onTerminal).toHaveBeenCalledTimes(1);
     view.setFooter("normal");
     expect(one(".chat__footer").hidden).toBe(true);
+  });
+
+  describe("options", () => {
+    const request = { title: "Claude asks", calls: [{ title: "Claude asks", parts: [{ kind: "text" as const, text: "Which?" }] }] };
+    const opt = (number: number, label: string, checked: boolean | null = null, typed = false) => ({ number, label, description: "", checked, typed });
+    const answer = (over: Partial<Answer> = {}): Answer => ({ request, options: [opt(1, HTML), opt(2, "Blue"), opt(3, "Type something else", null, true)], submit: null, key: "q1", dialog: "d", ...over });
+    const show = (a: Answer | null, busy = false) => view.setFooter("blocked", request, a, busy);
+    const choices = () => all(".chat-answer [data-choice]");
+    let now = 0;
+    beforeEach(() => {
+      now = 1000;
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+    });
+    afterEach(() => vi.mocked(performance.now).mockRestore());
+
+    it("sends the number of the option, and opens the terminal for a typed one", () => {
+      const a = answer();
+      show(a);
+      now += 500;
+      expect(all(".chat-answer__label")[0].textContent).toBe(HTML);
+      choices()[1].click();
+      expect(callbacks.onAnswer.mock.calls).toEqual([[a, 2]]);
+      choices()[2].click();
+      expect(callbacks.onAnswer).toHaveBeenCalledTimes(1);
+      expect(callbacks.onTerminal).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes no click on a question that just came, or while an answer is on its way", () => {
+      show(answer());
+      choices()[0].click();
+      now += 500;
+      show(answer({ key: "q2" }));
+      choices()[0].click(); // the second click of a double click
+      show(answer({ key: "q2" }), true);
+      now += 500;
+      choices()[0].click();
+      expect(callbacks.onAnswer).not.toHaveBeenCalled();
+      show(answer({ key: "q2" }));
+      choices()[0].click();
+      expect(callbacks.onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the focus on a checkbox, but not on an option of the next question", () => {
+      const boxes = (checked: boolean) => answer({ options: [opt(1, "Apple", checked), opt(2, "Lime", false)], submit: "Next" });
+      show(boxes(false));
+      now += 500;
+      choices()[0].focus();
+      show(boxes(true));
+      expect(document.activeElement).toBe(choices()[0]);
+      expect(choices()[0].getAttribute("aria-checked")).toBe("true");
+      one(".chat-request__bar [data-choice=submit]").click();
+      expect(callbacks.onAnswer.mock.lastCall?.[1]).toBeNull();
+      show(answer({ key: "q2" }));
+      expect(document.activeElement).toBe(one(".chat-request"));
+      show(null);
+      expect(choices()).toEqual([]);
+    });
   });
 
   it("names each of two requests", () => {
@@ -580,7 +639,7 @@ describe("send button and the line under the box", () => {
     queue("idle", 1); // another message goes first
     expect([send(), line()]).toEqual([["Queue", false, true], ["", "Return to queue"]]);
     view.setDraft("");
-    expect([send(), line()]).toEqual([["Queue", true, false], ["", ""]]);
+    expect([send(), line()]).toEqual([["Queue", true, false], ["", "Ctrl+Enter to send the next message now"]]);
     queue("idle");
     view.addFiles(["/a/b.txt"]);
     expect([send(), line()]).toEqual([["Send", false, false], ["", SEND]]);
@@ -761,6 +820,44 @@ describe("reply", () => {
     expect(card()).toEqual(["Reply to Claude, 14:31", "other"]);
   });
 
+  describe("the right-click menu", () => {
+    const menuItems = () => Array.from(document.querySelectorAll<HTMLElement>(".menu .menu-item"));
+    const labels = () => menuItems().map((n) => n.textContent);
+    const rightClick = (target: Element, between = () => {}): void => {
+      target.dispatchEvent(new MouseEvent("mousedown", { button: 2, bubbles: true }));
+      between();
+      target.dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    };
+    const select = (from: number, to: number): void => {
+      const node = one(".chat-user__text").firstChild!;
+      window.getSelection()!.setBaseAndExtent(node, from, node, to);
+    };
+
+    it("replies to the whole message, also when WebKit selects the word under the pointer", () => {
+      show(mine("u", "one two three"));
+      rightClick(one(".chat-user__text"), () => select(4, 7));
+      expect(labels()).toEqual(["Reply", "Copy Message"]);
+      menuItems()[0].click();
+      expect([card(), document.activeElement, menuItems().length]).toEqual([["Reply to your message, 14:31", "one two three"], field(), 0]);
+    });
+
+    it("offers the selection that the user made", async () => {
+      show(mine("u", "one two three"), claude("a", "**other**"));
+      select(4, 7);
+      rightClick(one(".chat-user__text"));
+      expect(labels()).toEqual(["Reply to Selection", "Copy Selection", "Copy Message"]);
+      menuItems()[1].click();
+      rightClick(one(".chat-text"));
+      expect(labels()).toEqual(["Reply", "Copy Message"]);
+      menuItems()[1].click();
+      expect(vi.mocked(writeToClipboard).mock.calls.slice(-2)).toEqual([["two"], ["**other**"]]);
+      select(0, 3);
+      rightClick(one(".chat-user__text"));
+      menuItems()[0].click();
+      expect(card()[1]).toBe("one");
+    });
+  });
+
   it("keeps a new quote during a send, without the sent text", () => {
     show(claude("a", "one"), claude("b", "two"));
     all(".chat-reply")[0].click();
@@ -846,6 +943,33 @@ describe("a queue that waits", () => {
     expect(callbacks.onSendNow).toHaveBeenCalledWith(7);
     setQueue({ messages, error: "why", status: "blocked" });
     expect(go()).toBeUndefined();
+  });
+
+  it("sends the next message with the key, only from an empty box", () => {
+    const two = [...messages, { id: 8, text: "two", failed: null }];
+    const key = (target: Element, over: KeyboardEventInit = {}): boolean => press(target, "Enter", { ctrlKey: true, ...over });
+    const hint = (): string | null => one(".chat__keys").textContent;
+    setQueue({ messages: two, status: "working" });
+    expect(hint()).toBe("Ctrl+Enter to send the next message now");
+    expect(key(field())).toBe(false);
+    key(view.el);
+    expect(callbacks.onSendNow.mock.calls).toEqual([[7], [7]]);
+    key(field(), { repeat: true });
+    key(field(), { shiftKey: true });
+    key(field(), { ctrlKey: false });
+    for (const over of [{ sendingId: 7 }, { status: "blocked" as const }, { status: null }, { stopping: true }, { editingId: 7 }]) {
+      setQueue({ messages: two, status: "working", ...over });
+      key(field());
+    }
+    setQueue({ status: "working" });
+    key(field());
+    expect(callbacks.onSendNow).toHaveBeenCalledTimes(2);
+    setQueue({ messages: two, status: "working" });
+    view.setDraft("three"); // a text goes to the queue, as with Enter
+    expect(hint()).toBe("Return to queue");
+    key(field());
+    expect(callbacks.onSend).toHaveBeenCalledWith("three");
+    expect(callbacks.onSendNow).toHaveBeenCalledTimes(2);
   });
 
   it("sends nothing while Cowbell asks", () => {

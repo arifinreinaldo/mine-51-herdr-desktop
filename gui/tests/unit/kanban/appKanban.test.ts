@@ -96,3 +96,14 @@ describe("Shift+Right", () => {
     expect(ran()).toEqual([action]);
   });
 });
+
+it("draws nothing while the user holds a card", () => {
+  const snapshot = (root: string) => publishSnapshot({ workspaces: [{ workspace_id: "w1", focused: true, new_workspace_cwd: root }], focused_tab_id: "w1:t1", agents: [], tabs: [], panes: [] } as never);
+  const held = card("ready");
+  held.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+  snapshot("/q"); // another board: "Loading" would replace the card
+  expect(held.isConnected).toBe(true);
+  held.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  snapshot("/p");
+  expect(held.isConnected).toBe(false);
+});

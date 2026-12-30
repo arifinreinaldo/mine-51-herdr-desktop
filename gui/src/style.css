@@ -4322,13 +4322,18 @@ body.db-inspector ::selection {
 }
 
 #kanban-view {
+  /* Mixes of theme colours, as in Chat: they hold in dark and light themes. */
+  --kanban-lane: color-mix(in srgb, var(--foreground) 3%, var(--terminal-background));
+  --kanban-raised: color-mix(in srgb, var(--foreground) 7%, var(--terminal-background));
+  --kanban-line: color-mix(in srgb, var(--foreground) 14%, var(--terminal-background));
+  --kanban-dim: color-mix(in srgb, var(--descriptionForeground) 60%, var(--foreground));
   position: absolute;
   inset: 0;
   z-index: 4;
   display: flex;
   flex-direction: column;
   overflow: auto;
-  padding: 10px;
+  padding: 0 12px 12px; /* the header has the top one: a sticky heading would stay below it */
   background: var(--terminal-background);
   color: var(--foreground);
 }
@@ -4344,11 +4349,12 @@ body.db-inspector ::selection {
 .kanban__header {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
-  align-items: center;
-  margin-bottom: 10px;
+  gap: 4px 12px;
+  align-items: baseline;
+  margin: 12px 4px;
   font-size: var(--fs-xs);
-  color: var(--descriptionForeground);
+  font-variant-numeric: tabular-nums;
+  color: var(--kanban-dim);
 }
 
 .kanban__project {
@@ -4358,22 +4364,25 @@ body.db-inspector ::selection {
 }
 
 .kanban__error {
-  color: var(--errorForeground, var(--herdr-danger));
+  color: color-mix(in srgb, var(--errorForeground, var(--herdr-danger)) 50%, var(--foreground));
 }
 
+/* `renderKanban` sets the widths: an empty column is narrow. */
 .kanban__board {
   display: grid;
-  grid-template-columns: repeat(6, minmax(150px, 1fr));
-  gap: 8px;
+  gap: 10px;
   flex: 1;
 }
 
 .kanban__col {
   --kanban-col: var(--foreground);
-  padding: 7px;
-  border: 1px solid var(--tab-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 6px 6px;
   border-radius: 10px;
-  background: var(--sideBar-background);
+  background: var(--kanban-lane);
+  transition: background-color 160ms ease-out;
 }
 
 .kanban__col--todo {
@@ -4400,27 +4409,48 @@ body.db-inspector ::selection {
   --kanban-col: var(--charts-green);
 }
 
+/* It stays in view while a long column scrolls. */
 .kanban__col h4 {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
-  margin: 2px 4px 8px;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0 -6px;
+  padding: 10px 12px 6px;
+  border-radius: 10px 10px 0 0;
+  background: inherit;
   font-size: var(--fs-xs);
-  color: var(--kanban-col);
+  font-weight: 600;
+}
+
+.kanban__col h4::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--kanban-col);
 }
 
 .kanban__count {
   margin-left: auto;
   font-weight: 400;
-  color: var(--descriptionForeground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--kanban-dim);
 }
 
 .kanban-card {
-  margin-bottom: 6px;
-  padding: 7px 8px;
-  border: 1px solid var(--tab-border);
+  position: relative;
+  padding: 8px 10px;
+  border: 1px solid transparent;
   border-radius: 8px;
-  background: var(--editor-background);
-  font-size: var(--fs-xs);
+  background: var(--kanban-raised);
+  font-size: 13px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
+  transition: border-color 120ms ease-out, background-color 120ms ease-out, box-shadow 160ms ease-out;
 }
 
 button.kanban-card {
@@ -4433,9 +4463,27 @@ button.kanban-card {
 }
 
 button.kanban-card:hover,
-button.kanban-card:focus-visible {
-  border-color: var(--kanban-col);
-  outline: none;
+.kanban-card--movable:hover {
+  border-color: var(--kanban-line);
+  background: color-mix(in srgb, var(--foreground) 10%, var(--terminal-background));
+}
+
+.kanban-card:focus-visible {
+  outline: 2px solid var(--focusBorder);
+  outline-offset: 1px;
+}
+
+button.kanban-card:active {
+  background: var(--kanban-raised);
+}
+
+.kanban__col--blocked .kanban-card {
+  border-color: color-mix(in srgb, var(--kanban-col) 45%, transparent);
+  background: color-mix(in srgb, var(--kanban-col) 10%, var(--terminal-background));
+}
+
+.kanban__col--finished .kanban-card {
+  color: var(--kanban-dim);
 }
 
 .kanban-card--movable {
@@ -4444,59 +4492,121 @@ button.kanban-card:focus-visible {
   user-select: none;
 }
 
-div.kanban-card--movable:hover,
-div.kanban-card--movable:focus-visible {
-  border-color: var(--kanban-col);
-  outline: none;
-}
-
 .kanban-card.kanban-card--dragging {
-  position: relative;
-  z-index: 1;
+  z-index: 3;
   cursor: grabbing;
-  opacity: 0.85;
+  border-color: var(--kanban-line);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
 }
 
-.kanban__col--drop {
-  border-color: var(--kanban-col);
+/* The only column that takes the held card. */
+.kanban__col--target {
+  background: color-mix(in srgb, var(--kanban-col) 9%, var(--terminal-background));
 }
 
-.kanban-card__title,
-.kanban-card__why {
+.kanban__col--target.kanban__col--drop {
+  background: color-mix(in srgb, var(--kanban-col) 20%, var(--terminal-background));
+}
+
+.kanban__col--target::after {
+  content: attr(data-drop);
+  order: 1;
+  padding: 10px 8px;
+  border: 1px dashed color-mix(in srgb, var(--kanban-col) 60%, transparent);
+  border-radius: 8px;
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+.kanban__col--target .kanban-card {
+  order: 2;
+}
+
+/* A card that changed its column glides there (`moveFrom`), and its new colour fades. */
+.kanban-card--moved {
+  z-index: 1;
+}
+
+.kanban-card--moved::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1px solid var(--kanban-col);
+  background: color-mix(in srgb, var(--kanban-col) 16%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  animation: kanban-moved 1100ms ease-out;
+}
+
+@keyframes kanban-moved {
+  0%,
+  30% {
+    opacity: 1;
+  }
+}
+
+/* The tint moves nothing and tells what changed, so it stays with reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .kanban-card--moved::after {
+    animation-duration: 1100ms !important;
+  }
+}
+
+.kanban-card__title {
   display: block;
+  font-weight: 500;
 }
 
 .kanban-card__meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 6px;
+  gap: 2px 8px;
   margin-top: 4px;
-  font-size: 10.5px;
-  color: var(--descriptionForeground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--kanban-dim);
+}
+
+.kanban-card__date {
+  margin-left: auto;
+}
+
+.kanban__col--done .kanban-card__date,
+.kanban__col--finished .kanban-card__date {
+  margin-left: 0;
 }
 
 .kanban-card__bar {
   display: block;
-  height: 4px;
-  margin-top: 5px;
+  height: 3px;
+  margin-top: 8px;
   border-radius: 2px;
   overflow: hidden;
-  background: var(--tab-border);
+  background: var(--kanban-line);
 }
 
 .kanban-card__bar i {
   display: block;
   height: 100%;
-  background: var(--herdr-status-working);
-}
-
-.kanban-card__review {
-  color: var(--herdr-status-done);
+  border-radius: 2px;
+  background: var(--kanban-col);
+  transform-origin: left;
 }
 
 .kanban-card__why {
-  margin-top: 3px;
-  color: var(--herdr-status-blocked);
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+  color: color-mix(in srgb, var(--kanban-col) 50%, var(--foreground));
+}
+
+.kanban-card__why .codicon {
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 17px;
+  color: var(--kanban-col);
 }
 
 .kanban__empty {
@@ -4533,7 +4643,7 @@ div.kanban-card--movable:focus-visible {
 }
 /* The text stays narrow enough to read in a wide pane. The header, the messages and the message box start at one place. */
 .chat {
-  --chat-column: calc(680px * var(--chat-zoom, 1));
+  --chat-column: calc(1020px * var(--chat-zoom, 1));
   --chat-gutter: max(16px, (var(--chat-width, 100%) - var(--chat-column)) / 2);
 }
 .chat[hidden], .kanban-btn[hidden] { display: none; }
@@ -5513,6 +5623,101 @@ div.kanban-card--movable:focus-visible {
   font-size: calc(12.5px * var(--chat-zoom, 1));
   line-height: 1.6;
   white-space: pre-wrap;
+}
+
+/* The options of Claude, as in its terminal. */
+.chat__footer.is-request.has-answer {
+  max-height: 65%;
+}
+
+.chat-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: calc(44px * var(--chat-zoom, 1));
+  overflow-y: auto;
+}
+
+.chat-answer__option {
+  display: flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--chat-line);
+  border-radius: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.chat-answer__option:hover {
+  border-color: color-mix(in srgb, var(--foreground) 32%, var(--terminal-background));
+  background: var(--chat-fill);
+}
+
+.chat-answer__option:focus-visible {
+  outline: 2px solid var(--focusBorder);
+  outline-offset: -2px;
+}
+
+.chat-answer[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.chat-answer[aria-busy="true"] > * {
+  cursor: default;
+}
+
+.chat-answer__number {
+  flex: none;
+  min-width: 1ch;
+  color: var(--chat-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-answer__box {
+  display: grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--chat-dim);
+  border-radius: 4px;
+}
+
+.chat-answer__box .codicon {
+  font-size: 12px;
+  color: var(--foreground);
+}
+
+.chat-answer__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-answer__label {
+  font-weight: 500;
+}
+
+.chat-answer__about {
+  color: var(--chat-dim);
+}
+
+/* The question stays in view in a low pane. */
+.has-answer > .chat-request {
+  min-height: calc(20px * var(--chat-zoom, 1));
+}
+
+.has-answer .chat-request__more {
+  flex: 1;
+}
+
+.chat-request__question {
+  font-weight: 600;
 }
 
 /* What happened since the last message of the user */

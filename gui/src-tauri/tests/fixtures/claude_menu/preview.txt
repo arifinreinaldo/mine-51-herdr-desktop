@@ -1,0 +1,13 @@
+  ⎿  Invalid tool parameters
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Layout
+
+  Which layout?
+  ❯ 1. A
+       Header on top; sidebar left, main right: +----------------+ | Header | | Sidebar | Main |
+    2. B
+       Header on top; main left, sidebar right: +----------------+ | Header | | Main | Sidebar |
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

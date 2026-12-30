@@ -2,7 +2,7 @@
 
 ## Purpose
 Chat shows the Claude Code session of a pane as messages, over the terminal of that pane. It reads the transcript file, and its message box sends messages to Claude.
-The user answers the questions and the permission prompts of Claude in the terminal. Chat has buttons that go there.
+The user answers the questions and the permission prompts of Claude with buttons in Chat, or in the terminal.
 
 ## Key files
 - `src-tauri/src/transcript.rs` - five commands. The first three only read.
@@ -13,6 +13,8 @@ The user answers the questions and the permission prompts of Claude in the termi
   - `chat_reveal_file(root, path)` shows a file in Finder or Explorer. It never opens the file.
 - `src/chat/transcript.ts` - pure: `parseTranscript` makes `ChatItem`s from lines.
 - `src/chat/turn.ts` - pure: `pendingRequests` (what Claude waits for), `turnFacts`, `textRoles` (remark or answer), `rowMarks` (heads and day lines).
+- `src/chat/answer.ts` - pure: `answerOf`, the options that Chat offers for the request on the screen.
+- `src-tauri/src/claude_menu.rs` - `parse_menu`: the options on the screen of a Claude that waits.
 - `src/chat/commands.ts` - pure: the built-in commands of the "/" menu, `menuGroups`, `waitsForClaude`.
 - `src/chat/screenWatch.ts` - pure: `createScreenWatch`, the check after a "/" command.
 - `src/ui/slashMenu.ts` - `createSlashMenu`: the "/" menu and its keys.
@@ -92,13 +94,13 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 
 ## Layout
 - An answer (`is-answer`) has larger text and more space between its points than a remark. The styles are after `/* Markdown */` in `style.css`.
-- The text column has a limit of 680 px, times the zoom (`--chat-column`). `--chat-gutter` puts the header, the messages, the live line and the message box at one left edge.
+- The text column has a limit of 1020 px, times the zoom (`--chat-column`). `--chat-gutter` puts the header, the messages, the live line and the message box at one left edge.
 - The header shows the name of the tab if the user gave it one and the tab has one pane (`tabName` in `appChat.ts`). Else it shows the task title of Claude.
 
 ## Message rows
 - Each user message has a head with the time. Claude has a head on its first row after a user message. A line shows the day before the first row of each day.
 - Heads and day lines are separate rows with their own keys. They hold no scroll place, because they can go when older messages load.
-- A message has a tool bar on hover: "Reply" and "Copy". It sits above the message, so it covers none of its text. Copy takes the raw text of the transcript.
+- A message has a tool bar on hover: "Reply" and "Copy". It sits above the message, so it covers none of its text. Copy takes the raw text of the transcript. A right click on a message opens a menu with the same actions, and with the selection if there is one (`addMessageMenu`).
 
 ## Pending request
 - When Claude is blocked, the footer is a card with each `waiting` call after the last user message. The full command shows, and "Scroll to see all of it" shows while a part is out of view.
@@ -109,6 +111,18 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 - With an `Agent` or `Task` call that has no result, the title says that the call only may be the request. A background subagent has a result at once, so Chat cannot know that it waits.
 - The card shows each other input key as JSON, so a new key of Claude Code is not hidden.
 - A Chat on old messages (`newer`) names no request and no facts, because the last turn is not in memory.
+
+## Answer in Chat
+1. After each read of a blocked Chat, `readMenu` asks for the menu on the screen (`claude_menu`).
+2. `answerOf` compares the screen with the waiting calls of the transcript. If they agree, the card shows the options.
+3. A click sends `answer_claude` with the text of the dialog. Rust reads the screen again and sends the key only if the text is the same. Else the code is `menu_changed`, and no key went.
+- The compare is necessary: a background agent can ask for one command while the transcript shows another one.
+- The numbers have no fixed meaning. "3" can be "No" or "switch to auto mode". Never send a number that does not come from the screen.
+- Chat offers options for `Bash`, `Write`, `Edit`, `AskUserQuestion` and `ExitPlanMode`. For another tool, a long diff or an unknown form, the user answers in the terminal.
+- "Type something else" and "Tell Claude what to change" open the terminal, because they need a text.
+- A new question takes no click for 400 ms (`ARM_MS`), so a double click does not answer two questions.
+- Claude Code did not always write the waiting call to the transcript (seen with `--setting-sources project`). Then the card says "can't see".
+- The screens in `src-tauri/tests/fixtures/claude_menu` are from Claude Code 2.1.358.
 
 ## Facts line
 - It shows above the message box when Claude is idle or done: files edited, failures not fixed, start of the answer. Each one scrolls to its row.
@@ -129,7 +143,7 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 - If Claude leaves during the question of Enter, the text stays in the box.
 - "Edit" puts a queued message in the message box. The message stays at its place, and no message goes before Save or Cancel. `beforeEdit` in `chatView.ts` keeps the draft. The edit ends without a change when the Chat closes.
 - A stopped queue shows its reason and "Continue", which sends the first message.
-- "Send now" sends one message at once. Claude then reads it during the turn. A blocked, suspended or ended Claude has no such button.
+- "Send now" sends one message at once. Claude then reads it during the turn. A blocked, suspended or ended Claude has no such button. Cmd+Return (Ctrl+Enter on Windows) does the same for the first message, when the message box is empty.
 - A failed send keeps the message, shows the reason and stops the queue. Only a new send of the failed message, a saved edit of it or its X starts it again. After `send_unknown` or `prompt_not_sent`, look at the terminal first: a second send can double the message.
 - Another Claude also stops the queue: Claude left the pane without a suspend, or the session id changed (`/clear` too). "Send now" or "Continue" starts it again.
 - The snapshot has no session ids. `sendDue` therefore lists the agents before each automatic send. An unknown id does not stop the queue. If the list fails, the message waits, a note says so, and Cowbell tries again after 2 seconds. If Claude was away (suspended, or not in a snapshot), its known session must show again. If the id is unknown then, the queue stops.

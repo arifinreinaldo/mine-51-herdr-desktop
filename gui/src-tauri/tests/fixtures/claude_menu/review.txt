@@ -1,0 +1,10 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color ✔   Fruits ✔   Submit
+
+  Color:   Blue
+  Fruits:  Lime
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

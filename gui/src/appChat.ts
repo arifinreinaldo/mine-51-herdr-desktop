@@ -25,6 +25,7 @@ import { modelUse, toEffort, type ModelUse } from "./chat/model";
 import { createChatQueue, type ReadyWord } from "./chat/queue";
 import { createScreenWatch, type ScreenWord } from "./chat/screenWatch";
 import { parseTranscript, type ChatItem, type TranscriptLine } from "./chat/transcript";
+import { answerOf, type Answer, type ClaudeMenu } from "./chat/answer";
 import { CANT_SEE, pendingRequests, turnFacts, type PendingRequest } from "./chat/turn";
 import { listAgents } from "./kanbanPlan";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
@@ -110,6 +111,8 @@ interface Chat {
   /** Claude is blocked, and no such read came in time. */
   late: boolean;
   lateTimer: number | undefined;
+  /** The menu on the screen of a Claude that waits. */
+  menu: ClaudeMenu | null;
   reading: boolean;
   /** The note says that a message waits in Claude's queue. */
   queued: boolean;
@@ -166,6 +169,8 @@ const screens = createScreenWatch({
   // The screen stays, so the Chat must not open by itself over it.
   stay: (paneId) => terminals.add(paneId),
 });
+/** The panes with an answer to Claude on its way. */
+const answering = new Set<string>();
 const queue = createChatQueue(() => Date.now());
 let queueTimer: number | undefined;
 /** The panes whose session is checked now, before a send. */
@@ -236,8 +241,12 @@ function draw(chat: Chat): void {
   // Old lines and old messages (`newer`) must not name a request or a fact.
   let request: PendingRequest | undefined;
   if (footer === "blocked" && (newer || chat.late)) request = { title: CANT_SEE, calls: [] };
-  if (footer === "blocked" && fresh && !newer) request = pendingRequests(items);
-  chat.view.setFooter(footer ?? "normal", request);
+  let answer: Answer | null = null;
+  if (footer === "blocked" && fresh && !newer) {
+    answer = answerOf(items, chat.menu);
+    request = answer?.request ?? pendingRequests(items);
+  }
+  chat.view.setFooter(footer ?? "normal", request, answer, answering.has(chat.paneId));
   const ended = footer === "normal" && (status === "idle" || status === "done");
   chat.view.setFacts(ended && fresh && !newer ? turnFacts(items) : null);
 }
@@ -282,7 +291,7 @@ function syncLiveTimer(): void {
 function changeBlock(paneId: string): string | null {
   const status = statusIn(paneId);
   if (status === null) return "Claude does not run here.";
-  if (status === "blocked") return "Answer Claude in the terminal first.";
+  if (status === "blocked") return "Answer Claude first.";
   if (status === "unknown" || (status === "working" && !queue.isReady(paneId))) return "Wait until Claude finishes.";
   if (sending.has(paneId) || asking.has(paneId) || stopping.has(paneId)) return "Wait until the message is sent.";
   return null;
@@ -300,6 +309,7 @@ function drawModel(chat: Chat): void {
 /** The lines in memory are too old now for a request or a fact. */
 function expectRead(chat: Chat): void {
   chat.changes++;
+  chat.menu = null;
   chat.fresh = false;
   chat.late = false;
   window.clearTimeout(chat.lateTimer);
@@ -458,6 +468,7 @@ async function read(chat: Chat, kind: ReadKind): Promise<void> {
     const fresh = chunk !== null && kind !== "older" && changes === chat.changes && !chat.fresh;
     if (fresh) chat.fresh = true;
     if (first || changed || fresh || wasFailed !== chat.failed) draw(chat);
+    void readMenu(chat);
   }
   const { next } = chat;
   chat.next = null;
@@ -715,6 +726,50 @@ async function changeClaude(paneId: string, setting: "model" | "effort", value: 
   runQueues();
 }
 
+/** Reads the options that Claude shows in the terminal. Each read of the transcript asks for them. */
+async function readMenu(chat: Chat): Promise<void> {
+  const { paneId, changes } = chat;
+  if (!chat.visible || chat.footer !== "blocked" || !chat.fresh || chat.newer || answering.has(paneId)) return;
+  const menu = await invoke<ClaudeMenu | null>("herdr_cli", { op: { op: "claude_menu", pane_id: paneId } }).catch(() => null);
+  if (isOpen(chat) && changes === chat.changes && !answering.has(paneId)) useMenu(chat, menu);
+}
+
+function useMenu(chat: Chat, menu: ClaudeMenu | null): void {
+  const next = Array.isArray(menu?.options) ? menu : null;
+  if (JSON.stringify(next) === JSON.stringify(chat.menu)) return;
+  chat.menu = next;
+  draw(chat);
+}
+
+const ANSWER_ERRORS = new Map(Object.entries({
+  menu_changed: "Not sent. Claude shows another question now.",
+  answer_unknown: "Cowbell can't tell if Claude got the answer. Check the terminal.",
+}));
+
+/** Chooses an option. `herdr_cli` sends the key only if the terminal still shows the same question. */
+async function answerClaude(chat: Chat, { dialog }: Answer, number: number | null): Promise<void> {
+  const { paneId, changes } = chat;
+  if (answering.has(paneId) || statusIn(paneId) !== "blocked") return;
+  const release = claimPane(paneId);
+  if (!release) return chat.view.setNote("Claude is busy with another action in this pane.", "info");
+  answering.add(paneId);
+  draw(chat);
+  let menu: ClaudeMenu | null = null;
+  let note = "";
+  try {
+    menu = await invoke<ClaudeMenu | null>("herdr_cli", { op: { op: "answer_claude", pane_id: paneId, dialog, number } });
+  } catch (err) {
+    note = ANSWER_ERRORS.get(String((err as { code?: unknown } | null)?.code)) ?? "Not sent. Answer Claude in the terminal.";
+  }
+  answering.delete(paneId);
+  release();
+  if (!isOpen(chat)) return;
+  chat.view.setNote(note);
+  if (changes === chat.changes) chat.menu = Array.isArray(menu?.options) ? menu : null;
+  draw(chat);
+  void read(chat, "follow"); // the next request can be in the file
+}
+
 /** Stops the turn of Claude. `herdr_cli` checks that a turn runs before it sends the key. */
 async function stopClaude(paneId: string): Promise<void> {
   const status = statusIn(paneId);
@@ -900,6 +955,7 @@ function openChat(paneId: string, focus = true): void {
       closeChat(chat);
       if (paneId !== focusedPaneId()) void api("pane.focus", { pane_id: paneId });
     },
+    onAnswer: (answer, number) => void answerClaude(chat, answer, number),
     onResume: () => void requestResume(paneId),
     onOlder: () => void read(chat, "older"),
     onNewest: () => void read(chat, "newest"),
@@ -979,6 +1035,7 @@ function openChat(paneId: string, focus = true): void {
     fresh: false,
     late: false,
     lateTimer: undefined,
+    menu: null,
     reading: false,
     queued: false,
     next: null,

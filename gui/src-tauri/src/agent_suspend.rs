@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::process::Command as AsyncCommand;
 
+use crate::claude_menu::{parse_menu, ClaudeMenu};
 use crate::commands::ApiError;
 use crate::engine::{apply_no_window, locate_herdr, run_output_with_timeout, EngineStatus};
 
@@ -108,6 +109,17 @@ pub enum HerdrCliOp {
     StopClaude {
         pane_id: String,
         text: Option<String>,
+    },
+    /// Read only. The menu on the screen of a Claude that waits (`parse_menu`), or `null`.
+    ClaudeMenu {
+        pane_id: String,
+    },
+    /// Chooses in that menu (`answer_claude`). `dialog`: the text of the menu that the user saw. Without a
+    /// `number`, it ends a question with checkboxes.
+    AnswerClaude {
+        pane_id: String,
+        dialog: String,
+        number: Option<u8>,
     },
 }
 
@@ -601,6 +613,10 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<Vec<String>>, String>
                 setting_command(*setting, value)?,
             ],
         ]),
+        // `read_menu` and `answer_claude` make their own calls.
+        HerdrCliOp::ClaudeMenu { pane_id } | HerdrCliOp::AnswerClaude { pane_id, .. } => {
+            explain_args(pane_id).map(|_| Vec::new())
+        }
         // Never Ctrl+C: two of them close Claude.
         HerdrCliOp::StopClaude { pane_id, .. } => Ok(vec![
             explain_args(pane_id)?,
@@ -904,6 +920,78 @@ async fn stop_claude(
     Ok(serde_json::json!({ "returned": returned }))
 }
 
+async fn read_menu(pane_id: &str) -> Result<Option<ClaudeMenu>, ApiError> {
+    let args = [
+        "agent", "read", pane_id, "--source", "recent", "--lines", "200", "--format", "text",
+    ];
+    let output = herdr_output(args.map(String::from).to_vec(), QUERY_TIMEOUT).await?;
+    if !output.status.success() {
+        return parse_cli_output(false, &[], &output.stderr).map(|_| None);
+    }
+    Ok(parse_menu(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// The keys of one choice, or `None` when the menu does not have it. A number acts at once.
+fn choice_keys(menu: &ClaudeMenu, number: Option<u8>) -> Option<Vec<String>> {
+    match number {
+        Some(n) => menu
+            .options
+            .iter()
+            .any(|option| option.number == n)
+            .then(|| vec![n.to_string()]),
+        // `Next` goes to the next question. `Submit` only takes the cursor, and Enter confirms.
+        None => match menu.submit.as_deref()? {
+            "Next" => Some(vec!["right".into()]),
+            _ if menu.on_submit => Some(vec!["enter".into()]),
+            _ => Some(vec!["right".into(), "enter".into()]),
+        },
+    }
+}
+
+/// Chooses in the menu that the user saw, and gives the next menu. `menu_changed` means that no key went:
+/// the same key can mean another thing in another menu. After `answer_unknown`, nobody knows.
+async fn answer_claude(pane_id: &str, dialog: &str, number: Option<u8>) -> Result<Value, ApiError> {
+    let changed = || ApiError {
+        code: "menu_changed".into(),
+        message: "Claude shows another question now".into(),
+    };
+    let unknown = |message: String| ApiError {
+        code: "answer_unknown".into(),
+        message,
+    };
+    // Directly before the key.
+    let menu = read_menu(pane_id)
+        .await?
+        .filter(|menu| menu.dialog == dialog)
+        .ok_or_else(changed)?;
+    let keys = choice_keys(&menu, number).ok_or_else(changed)?;
+    for (i, key) in keys.into_iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(SENT_POLL).await;
+            // Enter on an option would change the answer.
+            let ready = read_menu(pane_id).await.ok().flatten();
+            if !ready.is_some_and(|now| now.dialog == dialog && now.on_submit) {
+                return Err(unknown("the cursor is not at Submit".into()));
+            }
+        }
+        let args = ["agent", "send-keys", pane_id, &key].map(String::from);
+        run_herdr(args.to_vec(), QUERY_TIMEOUT)
+            .await
+            .map_err(|err| unknown(err.message))?;
+    }
+    for _ in 0..SENT_POLLS {
+        tokio::time::sleep(SENT_POLL).await;
+        // A failed read is not a failed answer.
+        let Ok(next) = read_menu(pane_id).await else {
+            break;
+        };
+        if next.as_ref().is_none_or(|next| next.dialog != dialog) {
+            return Ok(serde_json::json!(next));
+        }
+    }
+    Err(unknown("the menu did not change".into()))
+}
+
 async fn herdr_output(args: Vec<String>, timeout: Duration) -> Result<Output, ApiError> {
     let path = herdr_path().await?;
     // Inherits HERDR_SESSION / HERDR_SOCKET_PATH, so it reaches the GUI's server.
@@ -953,12 +1041,25 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         let escape = calls.swap_remove(1);
         return stop_claude(pane_id, text.as_deref(), calls.swap_remove(0), escape).await;
     }
+    if let HerdrCliOp::ClaudeMenu { pane_id } = &op {
+        return Ok(serde_json::json!(read_menu(pane_id).await?));
+    }
+    if let HerdrCliOp::AnswerClaude {
+        pane_id,
+        dialog,
+        number,
+    } = &op
+    {
+        return answer_claude(pane_id, dialog, *number).await;
+    }
     let timeout = match op {
         HerdrCliOp::SendClaude { .. }
         | HerdrCliOp::ClaudeReady { .. }
         | HerdrCliOp::ClaudeScreen { .. }
         | HerdrCliOp::SetClaude { .. }
         | HerdrCliOp::StopClaude { .. }
+        | HerdrCliOp::ClaudeMenu { .. }
+        | HerdrCliOp::AnswerClaude { .. }
         | HerdrCliOp::AgentList
         | HerdrCliOp::RenameClaude { .. }
         | HerdrCliOp::ExitClaude { .. } => QUERY_TIMEOUT,
@@ -1086,6 +1187,29 @@ mod tests {
             pane_id: pane_id.into(),
             session_id: session_id.into(),
         }
+    }
+
+    #[test]
+    fn a_choice_sends_only_a_key_of_the_menu() {
+        let menu = |submit: Option<&str>, on_submit| ClaudeMenu {
+            dialog: String::new(),
+            options: vec![crate::claude_menu::MenuOption {
+                number: 1,
+                text: "Yes".into(),
+                checked: None,
+            }],
+            submit: submit.map(String::from),
+            on_submit,
+        };
+        assert_eq!(choice_keys(&menu(None, false), Some(1)).unwrap(), ["1"]);
+        assert_eq!(choice_keys(&menu(None, false), Some(2)), None);
+        assert_eq!(choice_keys(&menu(None, false), None), None);
+        let next = choice_keys(&menu(Some("Next"), false), None);
+        assert_eq!(next.unwrap(), ["right"]);
+        let submit = choice_keys(&menu(Some("Submit"), false), None);
+        assert_eq!(submit.unwrap(), ["right", "enter"]);
+        let submit = choice_keys(&menu(Some("Submit"), true), None);
+        assert_eq!(submit.unwrap(), ["enter"]);
     }
 
     #[test]

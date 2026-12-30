@@ -1338,7 +1338,7 @@ describe("queue", () => {
 
     it("types nothing into a busy, blocked or missing Claude", async () => {
       await open();
-      for (const [value, reason] of [["working", "Wait until Claude finishes."], ["blocked", "Answer Claude in the terminal first."]] as const) {
+      for (const [value, reason] of [["working", "Wait until Claude finishes."], ["blocked", "Answer Claude first."]] as const) {
         status(value);
         expect(label().blocked).toBe(reason);
         view().callbacks.onEffort("low");
@@ -1548,6 +1548,61 @@ describe("turn state", () => {
     expect(facts()).toBeNull();
     status("working");
     expect(view().setItems.mock.lastCall?.[0][1]).toMatchObject({ state: "running" });
+  });
+
+  describe("the options of Claude", () => {
+    const rule = "╌".repeat(20);
+    const menu = (command: string) => ({
+      dialog: ` Bash command\n${rule}\n │ ${command}\n${rule}\n\n Do you want to proceed?\n   1. Yes\n   2. No`,
+      options: [{ number: 1, text: "Yes", checked: null }, { number: 2, text: "No", checked: null }],
+      submit: null,
+    });
+    const answer = () => view().setFooter.mock.lastCall?.[2] as { dialog: string; options: { label: string }[] } | null;
+    const busy = () => view().setFooter.mock.lastCall?.[3];
+    const sent = () => mocks.invoke.mock.calls.map(([, a]) => (a as { op?: { op: string } }).op).filter((op) => op?.op === "answer_claude");
+    let shown: object | null;
+    let reply: () => Promise<unknown>;
+    beforeEach(async () => {
+      shown = menu("rm -r build");
+      reply = async () => null;
+      mocks.invoke.mockImplementation(async (name: string, args: { op?: { op: string } }) => {
+        if (name === "transcript_read") return chunk([], { lines, end: 11 });
+        return args.op?.op === "claude_menu" ? shown : args.op?.op === "answer_claude" ? reply() : null;
+      });
+      status("working");
+      await open();
+      status("blocked");
+      await settle();
+    });
+    const choose = (n: number) => view().callbacks.onAnswer(answer() as never, n);
+
+    it("shows them, and sends the choice with the text that the user saw", async () => {
+      expect(answer()?.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+      const wait = deferred<null>();
+      reply = () => wait.promise;
+      choose(2);
+      choose(1); // a second choice before the answer
+      expect(busy()).toBe(true);
+      expect(sent()).toEqual([{ op: "answer_claude", pane_id: "p1", dialog: menu("rm -r build").dialog, number: 2 }]);
+      shown = null;
+      wait.resolve(null);
+      await settle();
+      expect([answer(), busy()]).toEqual([null, false]);
+    });
+
+    it("shows none for another command than the one on the card", async () => {
+      shown = menu("rm -r src");
+      await settle(1500);
+      expect(answer()).toBeNull();
+      expect(title()).toBe("Claude wants to run this command");
+    });
+
+    it("says when no key went", async () => {
+      reply = () => Promise.reject({ code: "menu_changed" });
+      choose(1);
+      await settle();
+      expect(view().setNote.mock.calls.flat()).toContain("Not sent. Claude shows another question now.");
+    });
   });
 
   it("does not name a call from old lines, also when a read was already on its way", async () => {

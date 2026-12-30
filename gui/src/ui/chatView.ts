@@ -11,11 +11,14 @@ import type { Effort } from "../chat/model";
 import type { ChatImage, ChatItem, ToolState } from "../chat/transcript";
 import type { QueuedMessage } from "../chat/queue";
 import { hasQuote, makeQuote, splitQuote, type Quote } from "../chat/reply";
+import type { Answer, AnswerOption } from "../chat/answer";
 import { rowMarks, textRoles, timeOf, type PendingRequest, type RequestPart, type RowMark, type TurnFacts } from "../chat/turn";
 import { debounce } from "../debounce";
 import type { PaneBox } from "../paneChrome/paneChrome";
-import { isStopKey, STOP_DISPLAY } from "../shortcuts";
+import { isSendNowKey, isStopKey, SEND_NOW_DISPLAY, STOP_DISPLAY } from "../shortcuts";
 import { diffLinesElement } from "./diffView";
+import { writeToClipboard } from "../paneActions";
+import { openMenu, type MenuItemSpec } from "./menu";
 import { openModal } from "./modal";
 import { createModelLabel, type ModelLabelState } from "./modelMenu";
 import { createSlashMenu } from "./slashMenu";
@@ -27,6 +30,8 @@ export type ChatFooter = "normal" | "blocked" | "suspended" | "ended";
 
 export interface ChatCallbacks {
   onTerminal(): void;
+  /** The user chose an option of Claude. `null`: the end of a question with checkboxes. */
+  onAnswer(answer: Answer, number: number | null): void;
   onResume(): void;
   onOlder(): void;
   onNewest(): void;
@@ -79,7 +84,8 @@ export interface ChatView {
   el: HTMLElement;
   setHeader(status: AgentStatus, title: string, age: string): void;
   /** `request`: what a blocked Claude waits for, when it is known. */
-  setFooter(footer: ChatFooter, request?: PendingRequest): void;
+  /** `answer`: the options that the user can choose here. `busy`: a choice is on its way. */
+  setFooter(footer: ChatFooter, request?: PendingRequest, answer?: Answer | null, busy?: boolean): void;
   /** The line above the message box. `null` hides it. */
   setFacts(facts: TurnFacts | null): void;
   /** The line above the message box. `still`: the window is hidden, so nothing moves. */
@@ -144,6 +150,9 @@ const THUMB_PX = 80;
 const PASTED = /[\\/]chat-images[\\/]pasted-[^\\/]+$/;
 
 /** `normal` shows no footer. The message box shows with `normal` and `blocked`: a message can wait in the queue. */
+/** A new question takes no click in this time. */
+const ARM_MS = 400;
+
 const FOOTERS: Record<Exclude<ChatFooter, "normal">, { icon: string; text: string; button: string }> = {
   blocked: { icon: "question", text: "Claude is waiting for your answer", button: "Answer in Terminal" },
   suspended: {
@@ -341,6 +350,13 @@ function fillQuote(node: HTMLElement, { from, time, text }: Quote): void {
   node.replaceChildren(el("span", "chat-quote__title", title), el("span", "chat-quote__line", line));
 }
 
+/** The selected text, if all of the selection is in the node. */
+function selectedIn(node: HTMLElement): string {
+  const selection = window.getSelection();
+  const isInside = !!selection && node.contains(selection.anchorNode) && node.contains(selection.focusNode);
+  return isInside ? selection.toString().trim() : "";
+}
+
 /** Text is selected in the page or in the field with the focus. */
 function hasSelection(): boolean {
   const field = document.activeElement;
@@ -487,6 +503,12 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     if (!event.isComposing && isStopKey(event, hasSelection())) {
       event.preventDefault();
       if (!event.repeat) callbacks.onStop();
+      return;
+    }
+    // With a text in the box, the box takes the key.
+    if (nextId !== null && !hasContent() && !event.isComposing && event.keyCode !== 229 && isSendNowKey(event)) {
+      event.preventDefault();
+      if (!event.repeat) callbacks.onSendNow(nextId);
       return;
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -897,13 +919,18 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
         }
         const body = userText(text, callbacks.onReveal);
         if (text) node.append(body);
-        if (item.text) node.append(messageTools(item.text, () => reply("user", time, text, body)));
+        if (item.text) {
+          node.append(messageTools(item.text, () => reply("user", time, text, selectedIn(body))));
+          addMessageMenu(node, body, item.text, (selected) => reply("user", time, text, selected));
+        }
         if (item.images.length > 0) node.append(gallery(item.images));
         return node;
       }
       case "text": {
         const node = el("div", "chat-text");
-        const tools = messageTools(item.markdown, () => reply("claude", timeOf(item.time).time, item.markdown, node));
+        const answer = (selected: string): void => reply("claude", timeOf(item.time).time, item.markdown, selected);
+        const tools = messageTools(item.markdown, () => answer(selectedIn(node)));
+        addMessageMenu(node, node, item.markdown, answer);
         node.append(renderMarkdown(item.markdown), ...imagePaths(item.markdown).map(mentionedImage), tools);
         return node;
       }
@@ -924,12 +951,41 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   }
 
   /** The quote is the selection in the message, or all of the message. */
-  function reply(from: Quote["from"], time: string, text: string, node: HTMLElement): void {
-    const selection = window.getSelection();
-    const isInside = !!selection && node.contains(selection.anchorNode) && node.contains(selection.focusNode);
-    const quote = makeQuote(from, time, (isInside && selection.toString().trim()) || text);
+  function reply(from: Quote["from"], time: string, text: string, selected: string): void {
+    const quote = makeQuote(from, time, selected || text);
     if (quote.text !== "") setQuote(quote);
     focus();
+  }
+
+  /** The right-click menu of a message. `body` holds the text that a quote can have. */
+  function addMessageMenu(node: HTMLElement, body: HTMLElement, raw: string, onReply: (selected: string) => void): void {
+    // WebKit selects the word under a right click before `contextmenu`, and that is not a choice of the user.
+    let pressed: string | null = null;
+    node.addEventListener("mousedown", (event) => {
+      pressed = event.button === 2 || (event.button === 0 && event.ctrlKey) ? selectedIn(body) : null;
+    });
+    node.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const selected = pressed ?? selectedIn(body);
+      pressed = null;
+      if (selected === "") window.getSelection()?.removeAllRanges();
+      const copy = (text: string) => (): void => {
+        focus();
+        void writeToClipboard(text).then((ok) => ok || setNote("Couldn't copy."));
+      };
+      const items: MenuItemSpec[] = [
+        { id: "reply", label: selected ? "Reply to Selection" : "Reply", icon: "reply", disabled: composer.hidden, onSelect: () => onReply(selected) },
+        ...(selected ? [{ id: "copySelection", label: "Copy Selection", icon: "copy", separatorBefore: true, onSelect: copy(selected) }] : []),
+        { id: "copy", label: "Copy Message", icon: "copy", onSelect: copy(raw) },
+      ];
+      const layer = document.getElementById("overlay-root") ?? document.body;
+      openMenu(layer, { left: event.clientX, top: event.clientY }, items, { returnFocusTo: composer.hidden ? root : input });
+      // `openMenu` does not keep the menu in the window.
+      const menu = layer.lastElementChild as HTMLElement;
+      const { width, height } = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4))}px`;
+      menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4))}px`;
+    });
   }
 
   /** Goes to the quoted message. With none or two of them in memory, nothing moves. */
@@ -1080,7 +1136,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     sendButton.title = name;
     sendButton.setAttribute("aria-label", name);
     setText(sendText, name);
-    setText(keyHint, !isReady ? "" : beforeEdit ? "Return to save" : waits ? "Return to queue" : "Return to send, Shift-Return for a new line");
+    const next = nextId !== null && !hasContent() ? `${SEND_NOW_DISPLAY} to send the next message now` : "";
+    setText(keyHint, !isReady ? next : beforeEdit ? "Return to save" : waits ? "Return to queue" : "Return to send, Shift-Return for a new line");
   }
 
   function onDraft(): void {
@@ -1253,6 +1310,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   // --- Queue ---
 
   let queueSig = "";
+  /** The first message of the queue, when "Send now" can send it. */
+  let nextId: number | null = null;
   /** The place of the message that the user removes now. */
   let removedAt: number | null = null;
 
@@ -1264,6 +1323,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     const inTurn = agent === "working" && !isBetweenTurns;
     waits = inTurn || agent === "blocked" || messages.length > 0;
     stopping = next.stopping;
+    const canSend = agent !== null && agent !== "blocked" && editingId === null;
+    nextId = canSend && sendingId === null && !stopping ? (messages[0]?.id ?? null) : null;
     updateSend();
     setText(stateHint, agent === "blocked" ? "Messages wait until you answer" : "");
     stopButton.hidden = !inTurn && !stopping;
@@ -1275,7 +1336,6 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     const hadFocus = queueEl.contains(active);
     const focusedKey = hadFocus ? (active as HTMLElement).dataset.key : undefined;
     const { scrollTop } = queueEl;
-    const canSend = agent !== null && agent !== "blocked" && editingId === null;
     const isStopped = editingId === null && (error !== null || agent === null);
     let state = canSend ? "Sends when Claude finishes" : "Waits for your answer";
     if (editingId !== null) state = "Waits for your edit";
@@ -1315,6 +1375,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
         const now = button("chat-link", "Send now", () => callbacks.onSendNow(id));
         now.disabled = sendingId !== null || stopping;
         now.dataset.key = `${id}:send`;
+        if (i === 0) now.title = `Send now (${SEND_NOW_DISPLAY})`;
         row.append(now);
       }
       const remove = button("icon-btn", "", () => {
@@ -1374,11 +1435,19 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   /** The state and the request of the footer on the screen. */
   let footerSig = "";
-  function setFooter(next: ChatFooter, request?: PendingRequest): void {
-    const sig = JSON.stringify([next, request]);
+  /** The question on the screen, and when it came. */
+  let answerKey = "";
+  let answerSince = 0;
+  function setFooter(next: ChatFooter, request?: PendingRequest, answer: Answer | null = null, busy = false): void {
+    const sig = JSON.stringify([next, request, answer, busy]);
     if (sig === footerSig) return;
     footerSig = sig;
     const withFocus = document.activeElement;
+    const choice = withFocus instanceof HTMLElement ? withFocus.dataset.choice : undefined;
+    const sameQuestion = answer !== null && answer.key === answerKey;
+    if (!sameQuestion) answerSince = performance.now();
+    answerKey = answer?.key ?? "";
+    const scrolled = footer.querySelector(".chat-request")?.scrollTop ?? 0;
     const boxShows = next === "normal" || next === "blocked";
     footer.hidden = next === "normal";
     const inFooter = footer.contains(withFocus);
@@ -1393,13 +1462,22 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     updateMore = () => {};
     if (next !== "normal") {
       const { icon: name, text, button: label } = FOOTERS[next];
-      const action = button("btn btn--primary", label, () => (next === "suspended" ? callbacks.onResume() : callbacks.onTerminal()));
+      const action = button(answer ? "btn" : "btn btn--primary", label, () => (next === "suspended" ? callbacks.onResume() : callbacks.onTerminal()));
       footer.className = `chat__footer is-${next}`;
       const hasCalls = request !== undefined && request.calls.length > 0;
-      if (hasCalls) footer.append(...requestCard(request, action));
+      if (hasCalls) footer.append(...requestCard(request, action, answer, busy));
       else footer.append(icon(name), el("span", "chat__footer-text", request?.title ?? text), action);
       footer.classList.toggle("is-request", hasCalls);
+      footer.classList.toggle("has-answer", hasCalls && answer !== null);
+      const content = footer.querySelector<HTMLElement>(".chat-request");
+      if (sameQuestion && content) content.scrollTop = scrolled;
       updateMore();
+      if (choice !== undefined && answer !== null) {
+        // To the same option, or to the text of a new question: the next Enter must not choose.
+        const same = sameQuestion ? Array.from(footer.querySelectorAll<HTMLElement>("[data-choice]")).find((b) => b.dataset.choice === choice) : null;
+        restorePlace();
+        return (same ?? content)?.focus({ preventScroll: true });
+      }
     }
     restorePlace();
     if (inFooter || (boxHadFocus && (!boxShows || withFocus === root))) focus();
@@ -1407,7 +1485,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   }
 
   /** The title and the content. Every command and text shows in full, and the content scrolls. */
-  function requestCard({ title: cardTitle, calls }: PendingRequest, action: HTMLElement): HTMLElement[] {
+  function requestCard({ title: cardTitle, calls }: PendingRequest, action: HTMLElement, answer: Answer | null, busy: boolean): HTMLElement[] {
     const content = el("div", "chat-request");
     content.tabIndex = 0; // for the scroll keys
     content.setAttribute("role", "group");
@@ -1425,7 +1503,49 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     content.addEventListener("scroll", () => updateMore());
     const bar = el("div", "chat-request__bar");
     bar.append(more, action);
-    return [el("strong", "chat__footer-title", cardTitle), content, bar];
+    const choose = (number: number | null): void => {
+      // The second click of a double click must not answer the next question.
+      if (busy || answer === null || performance.now() - answerSince < ARM_MS) return;
+      callbacks.onAnswer(answer, number);
+    };
+    if (answer !== null && answer.submit !== null) {
+      const submit = button("btn btn--primary", answer.submit, () => choose(null));
+      submit.dataset.choice = "submit";
+      submit.setAttribute("aria-disabled", String(busy));
+      bar.append(submit);
+    }
+    return [el("strong", "chat__footer-title", cardTitle), content, ...(answer ? [answerList(answer, busy, choose)] : []), bar];
+  }
+
+  /** The options of Claude, in the order and with the numbers of the terminal. */
+  function answerList(answer: Answer, busy: boolean, choose: (number: number) => void): HTMLElement {
+    const node = el("div", "chat-answer");
+    node.setAttribute("role", "group");
+    node.setAttribute("aria-label", "Options");
+    node.setAttribute("aria-busy", String(busy));
+    const row = ({ number, label, description, checked, typed }: AnswerOption): HTMLElement => {
+      const choice = button("chat-answer__option", "", () => (typed ? callbacks.onTerminal() : choose(number)));
+      choice.dataset.choice = String(number);
+      choice.setAttribute("aria-disabled", String(busy));
+      const text = el("span", "chat-answer__text");
+      text.append(el("span", "chat-answer__label", label));
+      if (description !== "") text.append(el("span", "chat-answer__about", description));
+      if (checked !== null && !typed) {
+        choice.setAttribute("role", "checkbox");
+        choice.setAttribute("aria-checked", String(checked));
+        const box = el("span", "chat-answer__box");
+        if (checked) box.append(icon("check"));
+        choice.append(box, text);
+      } else {
+        const mark = el("span", "chat-answer__number", String(number));
+        mark.setAttribute("aria-hidden", "true");
+        choice.append(mark, text);
+      }
+      if (typed) choice.append(el("span", "chat-answer__about", "In Terminal"));
+      return choice;
+    };
+    node.append(...answer.options.map(row));
+    return node;
   }
 
   function requestPart({ kind, text, label }: RequestPart): HTMLElement {

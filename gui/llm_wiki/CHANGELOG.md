@@ -2,9 +2,14 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-30 — answers in Chat, and a calmer kanban board
+
+- Chat shows the options of Claude as buttons, only when the screen shows the same request. See [[chat]].
+- A kanban card moves to its new column with a short motion. Only live work has colour. See [[kanban]].
+
 ## 2026-12-30 — Chat is easier to read
 
-- The text column has a limit of 680 px. Answers have larger text and more space between points. "Reply" and "Copy" sit above the message. The header shows the name of the tab. See [[chat]].
+- The text column has a limit of 1020 px. Answers have larger text and more space between points. "Reply" and "Copy" sit above the message. The header shows the name of the tab. See [[chat]].
 
 ## 2026-12-30 — the file viewer formats Markdown
 
