@@ -4803,6 +4803,19 @@ button.kanban-card:active {
   font-size: 24px;
 }
 
+/* The trash can of the Cleared state drops in and shakes, after the wipe (420 ms). */
+@media (prefers-reduced-motion: no-preference) {
+  .chat__state .codicon-trash { animation: chat-trash 700ms ease-out 420ms both; }
+}
+@keyframes chat-trash {
+  0% { opacity: 0; transform: translateY(-14px) scale(1.3); }
+  30% { opacity: 1; transform: none; }
+  45% { transform: rotate(-16deg); }
+  60% { transform: rotate(12deg); }
+  75% { transform: rotate(-6deg); }
+  100% { transform: none; }
+}
+
 .chat__state strong {
   color: var(--foreground);
   font-size: calc(14px * var(--chat-zoom, 1));
@@ -5813,6 +5826,28 @@ button.kanban-card:active {
   color: var(--chat-dim);
 }
 
+.chat-answer__write {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.chat-answer__input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--chat-line);
+  border-radius: 8px;
+  background: var(--chat-fill);
+  color: inherit;
+  font: inherit;
+}
+
+.chat-answer__input:focus-visible {
+  outline: 2px solid var(--focusBorder);
+  outline-offset: -2px;
+}
+
 /* The question stays in view in a low pane. */
 .has-answer > .chat-request {
   min-height: calc(20px * var(--chat-zoom, 1));
@@ -6698,4 +6733,71 @@ button.kanban-card:active {
   flex: 1;
   min-height: 0;
   margin: 24px;
+}
+
+/* A change of the model or of the effort in Chat (`switchCard.ts`). `--c` is its colour. */
+.switch-card {
+  --h: calc(112px * var(--chat-zoom, 1));
+  position: relative;
+  flex-shrink: 0;
+  height: var(--h);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+  border-radius: 14px;
+  background: radial-gradient(120% 160% at 12% 50%, color-mix(in srgb, var(--c) 26%, var(--terminal-background)), var(--chat-raised) 60%);
+}
+/* The start of a new card looks like a message of the user. */
+.switch-card.is-live:not(.is-stage) { height: auto; border-color: transparent; border-radius: 8px; background: var(--chat-fill); }
+.switch-card__you { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+.switch-card__command { align-self: flex-start; }
+.switch-card__art { position: absolute; top: 0; left: 0; width: calc(var(--h) * 152 / 112); height: var(--h); pointer-events: none; }
+.switch-card.is-live .switch-card__art { width: 100%; }
+.switch-card__lit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: calc(var(--h) * 152 / 112);
+  height: var(--h);
+  font-size: calc(var(--h) * 22 / 112);
+  font-weight: 700;
+}
+.switch-card__words {
+  position: absolute;
+  top: 0;
+  right: 12px;
+  bottom: 0;
+  left: calc(var(--h) * 150 / 112);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  line-height: 1.25;
+}
+.switch-card__words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+.switch-card__kicker { color: var(--descriptionForeground); font-size: calc(11px * var(--chat-zoom, 1)); letter-spacing: 0.18em; text-transform: uppercase; }
+.switch-card__name {
+  color: transparent;
+  font-size: calc(30px * var(--chat-zoom, 1));
+  font-weight: 700;
+  background: linear-gradient(100deg, var(--foreground) 20%, color-mix(in srgb, var(--c) 70%, var(--foreground)) 45%, var(--foreground) 70%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.switch-card__name span { display: inline-block; }
+.switch-card__tag { color: var(--descriptionForeground); font-size: calc(12px * var(--chat-zoom, 1)); transition: opacity 500ms; }
+/* While it moves: plain letters that drop, then one box with a shine. */
+.switch-card.is-live:not(.is-joined) .switch-card__name { background: none; color: var(--foreground); }
+.switch-card.is-live:not(.is-joined) .switch-card__tag { opacity: 0; }
+.switch-card.is-joined.is-live .switch-card__name { animation: switch-card-shine 1.6s ease-out both; }
+.switch-card.is-shaking { animation: switch-card-shake 500ms; }
+@keyframes switch-card-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes switch-card-shake { 20% { translate: -7px 2px; } 40% { translate: 6px -3px; } 60% { translate: -4px 1px; } 80% { translate: 2px 0; } }
+
+@container chat (max-width: 420px) {
+  .switch-card { --h: calc(84px * var(--chat-zoom, 1)); }
+  .switch-card__name { font-size: calc(20px * var(--chat-zoom, 1)); }
+  .switch-card__kicker { font-size: calc(10px * var(--chat-zoom, 1)); letter-spacing: 0.1em; }
+  .switch-card__words { right: 8px; gap: 2px; }
 }

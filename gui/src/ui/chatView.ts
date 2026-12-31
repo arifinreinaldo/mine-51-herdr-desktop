@@ -12,7 +12,7 @@ import type { Effort } from "../chat/model";
 import type { ChatImage, ChatItem, ToolState } from "../chat/transcript";
 import type { QueuedMessage } from "../chat/queue";
 import { hasQuote, makeQuote, splitQuote, type Quote } from "../chat/reply";
-import type { Answer, AnswerOption } from "../chat/answer";
+import { DISMISS, type Answer, type AnswerOption } from "../chat/answer";
 import { rowMarks, textRoles, timeOf, type PendingRequest, type RequestPart, type RowMark, type TurnFacts } from "../chat/turn";
 import { debounce } from "../debounce";
 import type { PaneBox } from "../paneChrome/paneChrome";
@@ -24,6 +24,7 @@ import { openModal } from "./modal";
 import { createModelLabel, type ModelLabelState } from "./modelMenu";
 import { createSlashMenu } from "./slashMenu";
 import { createStatusDotOrSlot, statusWord } from "./statusDot";
+import { createSwitchCard } from "./switchCard";
 import { createZoomImage } from "./zoomImage";
 
 export type ChatStatus = "empty" | "cleared" | "loading" | "unreadable" | "ready";
@@ -34,7 +35,8 @@ export interface ChatCallbacks {
   /** Exits Claude and goes back to the terminal. */
   onClose(): void;
   /** The user chose an option of Claude. `null`: the end of a question with checkboxes. */
-  onAnswer(answer: Answer, number: number | null): void;
+  /** `text`: the user's own answer, for an option that takes one. */
+  onAnswer(answer: Answer, number: number | null, text?: string): void;
   onResume(): void;
   onOlder(): void;
   onNewest(): void;
@@ -185,7 +187,7 @@ const FOOTERS: Record<Exclude<ChatFooter, "normal">, { icon: string; text: strin
 
 const STATES: Record<Exclude<ChatStatus, "ready">, { icon: string; title: string; text: string }> = {
   empty: { icon: "comment-discussion", title: "Nothing here yet", text: "Your messages and the answers show here." },
-  cleared: { icon: "check", title: "Cleared", text: "/resume brings it back." },
+  cleared: { icon: "trash", title: "Cleared", text: "/resume brings it back." },
   loading: { icon: "loading codicon-modifier-spin", title: "Opening the chat", text: "The newest messages show first." },
   unreadable: {
     icon: "warning",
@@ -967,6 +969,10 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
         return gallery(item.images);
       case "note":
         if (item.note === "info") return el("div", "chat-note", item.text);
+        if (item.note === "setting") {
+          const { time, title } = timeOf(item.time);
+          return createSwitchCard(item, headOf("You", time, title));
+        }
         return item.note === "compacted"
           ? el("div", "chat-divider", "Claude shortened the chat here")
           : el("div", "chat-note", "You stopped Claude here.");
@@ -1514,6 +1520,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   let footerSig = "";
   /** The question on the screen, and when it came. */
   let answerKey = "";
+  /** The open box for an own answer, with its text. `key`: the question. */
+  let writing: { key: string; number: number; text: string } | null = null;
   let answerSince = 0;
   function setFooter(next: ChatFooter, request?: PendingRequest, answer: Answer | null = null, busy = false): void {
     const sig = JSON.stringify([next, request, answer, busy]);
@@ -1522,6 +1530,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     const withFocus = document.activeElement;
     const choice = withFocus instanceof HTMLElement ? withFocus.dataset.choice : undefined;
     const sameQuestion = answer !== null && answer.key === answerKey;
+    if (answer !== null && writing?.key !== answer.key) writing = null;
     if (!sameQuestion) answerSince = performance.now();
     answerKey = answer?.key ?? "";
     const scrolled = footer.querySelector(".chat-request")?.scrollTop ?? 0;
@@ -1580,11 +1589,19 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     content.addEventListener("scroll", () => updateMore());
     const bar = el("div", "chat-request__bar");
     bar.append(more, action);
-    const choose = (number: number | null): void => {
+    const choose = (number: number | null, text?: string): void => {
       // The second click of a double click must not answer the next question.
       if (busy || answer === null || performance.now() - answerSince < ARM_MS) return;
-      callbacks.onAnswer(answer, number);
+      if (text === undefined) callbacks.onAnswer(answer, number);
+      else callbacks.onAnswer(answer, number, text);
     };
+    if (answer !== null) {
+      const dismiss = button("btn", "Dismiss", () => choose(DISMISS));
+      dismiss.title = "Esc in the terminal";
+      dismiss.dataset.choice = String(DISMISS);
+      dismiss.setAttribute("aria-disabled", String(busy));
+      action.before(dismiss);
+    }
     if (answer !== null && answer.submit !== null) {
       const submit = button("btn btn--primary", answer.submit, () => choose(null));
       submit.dataset.choice = "submit";
@@ -1595,13 +1612,22 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   }
 
   /** The options of Claude, in the order and with the numbers of the terminal. */
-  function answerList(answer: Answer, busy: boolean, choose: (number: number) => void): HTMLElement {
+  function answerList(answer: Answer, busy: boolean, choose: (number: number, text?: string) => void): HTMLElement {
     const node = el("div", "chat-answer");
     node.setAttribute("role", "group");
     node.setAttribute("aria-label", "Options");
     node.setAttribute("aria-busy", String(busy));
     const row = ({ number, label, description, checked, typed }: AnswerOption): HTMLElement => {
-      const choice = button("chat-answer__option", "", () => (typed ? callbacks.onTerminal() : choose(number)));
+      // ponytail: a typed option with a checkbox needs more keys, so it stays in the terminal.
+      const here = typed && checked === null;
+      if (here && writing?.key === answer.key && writing.number === number) return writeRow(number, label, choose);
+      const choice = button("chat-answer__option", "", () => {
+        if (!here) return typed ? callbacks.onTerminal() : choose(number);
+        writing = { key: answer.key, number, text: "" };
+        const form = writeRow(number, label, choose);
+        choice.replaceWith(form);
+        form.querySelector("input")?.focus();
+      });
       choice.dataset.choice = String(number);
       choice.setAttribute("aria-disabled", String(busy));
       const text = el("span", "chat-answer__text");
@@ -1618,11 +1644,33 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
         mark.setAttribute("aria-hidden", "true");
         choice.append(mark, text);
       }
-      if (typed) choice.append(el("span", "chat-answer__about", "In Terminal"));
+      if (typed && !here) choice.append(el("span", "chat-answer__about", "In Terminal"));
       return choice;
     };
     node.append(...answer.options.map(row));
     return node;
+  }
+
+  /** The box for the user's own answer. It keeps its text when the footer is built again. */
+  function writeRow(number: number, label: string, choose: (number: number, text: string) => void): HTMLElement {
+    const form = el("form", "chat-answer__write");
+    const input = el("input", "chat-answer__input");
+    input.type = "text";
+    input.maxLength = 500; // `MAX_ANSWER_CHARS` of `agent_suspend.rs`
+    input.placeholder = label;
+    input.setAttribute("aria-label", label);
+    input.dataset.choice = String(number);
+    input.value = writing?.text ?? "";
+    input.addEventListener("input", () => writing && (writing.text = input.value));
+    const send = el("button", "btn btn--primary", "Send");
+    send.type = "submit";
+    form.append(input, send);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (text !== "") choose(number, text);
+    });
+    return form;
   }
 
   function requestPart({ kind, text, label }: RequestPart): HTMLElement {

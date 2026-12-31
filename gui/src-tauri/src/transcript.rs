@@ -23,6 +23,7 @@ use crate::usage_history::{at_line_start, read_new_lines};
 /// The most lines in one answer.
 const PAGE_LINES: usize = 200;
 const MAX_STRING_BYTES: usize = 256 * 1024;
+const HOOK_CHARS: usize = 1000;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// A small file can hold a huge picture. The page must not decode it.
 const MAX_IMAGE_PIXELS: u64 = 50_000_000;
@@ -186,14 +187,23 @@ fn classify(line: &[u8]) -> Class {
     match kind {
         "user" | "assistant" => Class::Show,
         "system" if subtype == "compact_boundary" => Class::Show,
-        // Its output line is not shown: it is a picture with colour codes.
+        // The page drops the output of /context: it is a picture with colour codes.
         "system"
-            if subtype == "local_command" && system("<command-name>/context</command-name>") =>
+            if subtype == "local_command"
+                && (system("<command-name>/context</command-name>")
+                    || system("<local-command-stdout>")) =>
         {
             Class::Show
         }
-        "system" if subtype == "informational" && system("Unknown command: ") => Class::Show,
-        "attachment" if attachment.as_deref() == Some("queued_command") => Class::Show,
+        "system" if matches!(subtype, "informational" | "scheduled_task_fire") => Class::Show,
+        "attachment"
+            if matches!(
+                attachment.as_deref(),
+                Some("queued_command" | "hook_system_message")
+            ) =>
+        {
+            Class::Show
+        }
         "attachment" if attachment.as_deref() == Some("file") && is_mentioned_image(line) => {
             Class::Show
         }
@@ -480,6 +490,8 @@ fn slim(mut entry: Value) -> Value {
                 "isMeta",
                 "origin",
                 "filename",
+                "content",
+                "hookEvent",
             ],
         ),
         (
@@ -509,6 +521,14 @@ fn slim(mut entry: Value) -> Value {
             *block = json!({ "type": block["type"].take() });
         }
     });
+    // A note shows 300 characters, so the full text of a hook is not needed.
+    if out["attachment"]["type"] == "hook_system_message" {
+        if let Some(Value::String(text)) = out.pointer_mut("/attachment/content") {
+            if let Some((end, _)) = text.char_indices().nth(HOOK_CHARS) {
+                text.truncate(end);
+            }
+        }
+    }
     cut_strings(&mut out);
     out
 }
@@ -980,6 +1000,12 @@ mod tests {
 
     /// The exact JSON that the page reads for `/context` and an unknown command (`parseTranscript`).
     #[test]
+    fn a_long_hook_message_is_cut() {
+        let hook = json!({ "type": "attachment", "attachment": { "type": "hook_system_message", "content": "é".repeat(HOOK_CHARS + 1) } });
+        assert_eq!(slim(hook)["attachment"]["content"], "é".repeat(HOOK_CHARS));
+    }
+
+    #[test]
     fn the_page_gets_the_context_report_and_an_unknown_command() {
         let command =
             "<command-name>/context</command-name>\n   <command-message>context</command-message>";
@@ -990,6 +1016,7 @@ mod tests {
             json!({ "type": "user", "isMeta": true, "message": { "role": "user", "content": "Caveat: ## Context Usage" } }),
             json!({ "type": "system", "subtype": "informational", "content": "Unknown command: /nosuch", "level": "warning" }),
             json!({ "type": "system", "subtype": "informational", "content": "Other news" }),
+            json!({ "type": "attachment", "attachment": { "type": "hook_system_message", "hookEvent": "Stop", "content": "note", "toolUseID": "x" } }),
         ];
         let text: String = lines.iter().map(|line| line.to_string() + "\n").collect();
         let chunk = read_window(&write("context", &text), None, None).unwrap();
@@ -998,8 +1025,11 @@ mod tests {
             entries,
             [
                 json!({ "type": "system", "subtype": "local_command", "content": command }),
+                json!({ "type": "system", "subtype": "local_command", "content": "<local-command-stdout>\u{1b}[1mgrid</local-command-stdout>" }),
                 json!({ "type": "user", "isMeta": true, "message": { "role": "user", "content": "## Context Usage\n\n**Model:** x" } }),
                 json!({ "type": "system", "subtype": "informational", "content": "Unknown command: /nosuch" }),
+                json!({ "type": "system", "subtype": "informational", "content": "Other news" }),
+                json!({ "type": "attachment", "attachment": { "type": "hook_system_message", "hookEvent": "Stop", "content": "note" } }),
             ]
         );
     }

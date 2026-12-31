@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, liveState, maskSecrets, QUIET_MS, stepText, type LiveInput, type LiveState } from "../../../src/chat/live";
+import { clock, failedLast, liveState, maskSecrets, QUIET_MS, stepText, type LiveInput, type LiveState } from "../../../src/chat/live";
 import { parseTranscript, type TranscriptLine } from "../../../src/chat/transcript";
 
 const START = Date.UTC(2026, 0, 1, 10, 0, 0);
@@ -228,5 +228,21 @@ describe("review findings", () => {
     const lines = [asked, said(5), woke, said(30_010)];
     expect(shown(live(lines, 30_020, { status: "done" }))).toBe("Finished||");
     expect(live(lines, 30_020)?.total).toBe("");
+  });
+});
+
+describe("failedLast", () => {
+  const line = (entry: Record<string, unknown>): TranscriptLine => ({ offset: 0, entry });
+  const error = line({ type: "assistant", isApiErrorMessage: true, message: { content: [] } });
+  const command = "<command-name>/compact</command-name>";
+
+  it("is over after a command or a compaction", () => {
+    expect(failedLast([error, line({ type: "user", message: { content: "again" } })])).toBe(true);
+    for (const entry of [
+      { type: "system", subtype: "compact_boundary" },
+      { type: "system", subtype: "local_command", content: command },
+      { type: "user", message: { content: command } },
+    ]) expect(failedLast([error, line(entry)])).toBe(false);
+    expect(failedLast([line({ type: "system", subtype: "compact_boundary" }), error])).toBe(true);
   });
 });

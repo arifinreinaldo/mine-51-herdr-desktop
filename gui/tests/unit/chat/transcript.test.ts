@@ -69,7 +69,27 @@ describe("parseTranscript", () => {
     const command = "<command-message>x</command-message>\n<command-name>/plan</command-name>\n<command-args>the app</command-args>";
     expect(only(parse(user(command)), "user").text).toBe("/plan the app");
     expect(only(parse(user("<command-name>/clear</command-name>")), "user").text).toBe("/clear");
-    expect(parse(user("<local-command-stdout>ok</local-command-stdout>"), user("  "))).toEqual([]);
+    expect(parse(user("<local-command-stdout></local-command-stdout>"), user("  "))).toEqual([]);
+  });
+
+  it("shows notices, command results and hook messages as short notes outside a turn", () => {
+    const hook = (content: string): Obj => ({ type: "attachment", attachment: { type: "hook_system_message", hookEvent: "Stop", content } });
+    const system = (subtype: string, content: string): Obj => ({ type: "system", subtype, content });
+    const out = (value: string): string => `<local-command-stdout>${value}</local-command-stdout>`;
+    const items = parse(
+      user(out("ok")), system("local_command", out("Renamed")), system("local_command", out("\u001b[1mgrid")),
+      system("informational", `a\n${"x".repeat(400)}`), system("scheduled_task_fire", "woke"),
+      hook("took 5 s"), hook("took 61 s"), hook("lint failed"),
+    );
+    expect(items.map((item) => (item.kind === "note" && item.note === "info" ? item.text : "?"))).toEqual(
+      ["ok", "Renamed", `a ${"x".repeat(298)}…`, "woke", "Stop hook: took 5 s", "Stop hook: lint failed"]);
+    expect(items.every((item) => item.local)).toBe(true);
+  });
+
+  it("gives one item for /clear: a SessionStart hook message and an empty output stay hidden", () => {
+    const hook = { type: "attachment", attachment: { type: "hook_system_message", hookEvent: "SessionStart", content: "ready" } };
+    const items = parse(hook, user("<command-name>/clear</command-name>"), user("<local-command-stdout></local-command-stdout>"));
+    expect(items).toHaveLength(1);
   });
 
   it("shows a message typed while Claude works", () => {
@@ -95,6 +115,8 @@ describe("parseTranscript", () => {
     const items = parse(typed, file(), file({ message: 3 }));
     expect(items).toMatchObject([{ kind: "user", images: [{ index: 0, name: "c.png" }] }]);
     expect(items[0].sig).not.toBe(one.sig); // the view builds the row again
+    const note = { type: "attachment", attachment: { type: "hook_system_message", hookEvent: "UserPromptSubmit", content: "note" } };
+    expect(parse(typed, note, file())).toMatchObject([{ kind: "user", images: [{ name: "c.png" }] }, { kind: "note" }]);
     expect(parse(file())).toMatchObject([{ kind: "images", images: [{ name: "c.png" }] }]);
   });
 
@@ -249,5 +271,25 @@ describe("parseTranscript", () => {
     };
     visit(good, good);
     expect(count).toBeGreaterThan(500);
+  });
+});
+
+describe("a change of the model or the effort", () => {
+  const command = (name: string, args: string): Obj => user(`<command-name>${name}</command-name><command-args>${args}</command-args>`);
+  const out = (value: string): Obj => user(`<local-command-stdout>${value}</local-command-stdout>`);
+
+  it("shows one note in place of the command", () => {
+    const items = parse(
+      command("/model", "claude-opus-5-6"), out("Set model to `Opus 5.6` and saved as your default"),
+      command("/effort", "xhigh"), out("Set effort level to xhigh (saved as your default)"),
+    );
+    expect(items).toMatchObject([
+      { note: "setting", label: "Model", value: "Opus 5.6", local: true },
+      { note: "setting", label: "Effort", value: "XHigh", level: 4, local: true },
+    ]);
+  });
+
+  it("keeps the command when the answer is another", () => {
+    expect(parse(command("/model", "x"), out("Model 'x' not found"))).toMatchObject([{ kind: "user" }, { note: "info" }]);
   });
 });

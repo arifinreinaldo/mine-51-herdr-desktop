@@ -29,6 +29,8 @@ function el(tag: string, className: string, text?: string): HTMLElement {
 export interface KanbanActions {
   /** A click on a Todo card. */
   onPlan: (card: Card) => void;
+  /** A click on a Planned card. */
+  onSummary: (card: Card) => void | Promise<void>;
   /** A Planned card was moved to Doing. */
   onRun: (card: Card) => void;
   /** A click on a Doing card. */
@@ -124,11 +126,12 @@ interface CardMove extends CardUse {
   drop: string;
 }
 
-/** The click of a card. An approved plan and a Finished card have none. */
-function clickOf(column: Column, isDraft: boolean, a: KanbanActions): CardUse | null {
+/** The click of a card. A Finished card has none. */
+function clickOf(column: Column, a: KanbanActions): CardUse | null {
   if (column === "todo") return { run: a.onPlan, hint: "Click: go to the tab of this card. Without one, open a tab and start Claude to plan this card (uses tokens)" };
   if (column === "doing") return { run: a.onShow, hint: "Click: go to the Claude of this card. If it is closed, resume it and continue the plan (uses tokens)" };
-  if (isDraft || column === "blocked" || column === "done") return { run: a.onOpen, hint: "Click: go to the Claude of this card. If it is closed, open its session again. No prompt is sent" };
+  if (column === "planned") return { run: a.onSummary, hint: "Click: go to the Claude of this card. Without one, open a tab where Claude shows the plan (uses tokens)" };
+  if (column === "blocked" || column === "done") return { run: a.onOpen, hint: "Click: go to the Claude of this card. If it is closed, open its session again. No prompt is sent" };
   return null;
 }
 
@@ -149,7 +152,7 @@ function shortDate(iso: string): string {
 
 function cardEl(card: Card, column: Column, actions: KanbanActions): HTMLElement {
   const isDraft = column === "planned" && card.plan === "draft"; // the user did not approve it yet
-  const click = card.id === null ? null : clickOf(column, isDraft, actions);
+  const click = card.id === null ? null : clickOf(column, actions);
   const move = card.id === null ? null : moveOf(column, actions);
   const node = el(click ? "button" : "div", "kanban-card");
   if (card.id !== null) node.dataset.card = card.id;

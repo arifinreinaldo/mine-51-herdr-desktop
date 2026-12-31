@@ -872,14 +872,17 @@ describe("queue", () => {
   let ready: () => unknown;
   let stop: () => Promise<unknown>;
   let set: () => Promise<unknown>;
+  let tail: object[];
+  const failed = [{ offset: 5, entry: { type: "assistant", isApiErrorMessage: true, message: { content: [] } } }];
   beforeEach(() => {
+    tail = [];
     send = async () => null;
     ready = () => "busy";
     mocks.claimPane.mockReset().mockReturnValue(mocks.release);
     stop = async () => ({ returned: false });
     set = async () => null;
     mocks.invoke.mockImplementation(async (cmd: string, args: { op?: { op: string } }) => {
-      if (cmd !== "herdr_cli") return chunk([]);
+      if (cmd !== "herdr_cli") return chunk([], { lines: tail });
       if (args.op?.op === "claude_ready") return ready();
       if (args.op?.op === "set_claude") return set();
       return args.op?.op === "stop_claude" ? stop() : send();
@@ -909,6 +912,37 @@ describe("queue", () => {
     await settle(1250);
     expect(texts()).toEqual(["create circle", "create triangle"]);
     expect(waiting()).toEqual([]);
+  });
+
+  it("stops after an API error, until Continue", async () => {
+    await open();
+    await type("one", "two");
+    tail = failed;
+    status("idle");
+    await settle(5000);
+    expect(texts()).toEqual([]);
+    expect(shown().error).toMatch(/usage limit/);
+    tail = [];
+    view().callbacks.onSendNow(shown().messages[0].id);
+    await settle(6500);
+    expect(texts()).toEqual(["one", "two"]);
+  });
+
+  it("sends once, with no pause, when Send now comes during the error check", async () => {
+    await open();
+    await type("one", "two");
+    const read = deferred<object>();
+    const others = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation((cmd: string, args: unknown) => (cmd === "transcript_read" ? read.promise : others(cmd, args)));
+    status("idle");
+    await settle(1250);
+    expect(texts()).toEqual([]); // the check waits for the read
+    view().callbacks.onSendNow(shown().messages[0].id);
+    await settle();
+    read.resolve(chunk([], { lines: failed }));
+    await settle();
+    expect(texts()).toEqual(["one"]);
+    expect(shown().error).toBeNull();
   });
 
   it("holds a message that comes before Claude starts", async () => {
@@ -1618,6 +1652,42 @@ describe("turn state", () => {
       await settle();
       expect(view().setNote.mock.calls.flat()).toContain("Not sent. Claude shows another question now.");
     });
+
+    it("dismisses the question, and then holds the queue", async () => {
+      view().callbacks.onSend("next");
+      await settle();
+      choose(0);
+      await settle(1500);
+      expect(sent()).toEqual([{ op: "answer_claude", pane_id: "p1", dialog: menu("rm -r build").dialog, number: 0 }]);
+      expect((view().setQueue.mock.lastCall?.[0] as { error: string }).error).toMatch(/You stopped Claude/);
+    });
+
+    it("sends the waiting message when a failed Dismiss ends after Claude", async () => {
+      view().callbacks.onSend("next");
+      await settle();
+      let fail: (err: unknown) => void = () => {};
+      reply = () => new Promise((_, reject) => (fail = reject));
+      choose(0);
+      await settle();
+      expect(sent()).toHaveLength(1);
+      status("idle");
+      await settle(5000);
+      fail({ code: "menu_changed" });
+      await settle(5000);
+      expect(mocks.invoke.mock.calls.map(([, a]) => (a as { op?: { op: string } }).op?.op)).toContain("send_claude");
+    });
+
+    it.each([
+      ["menu_changed", null],
+      ["answer_unknown", expect.stringMatching(/You stopped Claude/)],
+    ])("holds the queue after a Dismiss fails with %s only if the key can have gone", async (code, error) => {
+      view().callbacks.onSend("next");
+      await settle();
+      reply = () => Promise.reject({ code });
+      choose(0);
+      await settle(1500);
+      expect((view().setQueue.mock.lastCall?.[0] as { error: string | null }).error).toEqual(error);
+    });
   });
 
   it("does not name a call from old lines, also when a read was already on its way", async () => {
@@ -2107,6 +2177,17 @@ describe("a command that opens a screen", () => {
     expect(view().wipe).toHaveBeenCalledTimes(1);
     expect(drawn()).toEqual([]);
     expect(status()).toBe("cleared");
+  });
+
+  it("never shows /clear as a message", async () => {
+    mocks.listAgents.mockImplementation(async () => [session("p1", "s-new")]);
+    mocks.invoke.mockImplementation(async (_cmd: string, args?: { after?: number | null }) =>
+      chunk([], { end: 2, lines: args?.after ? [] : [user(0, "<command-name>/clear</command-name>"), user(1, "hello")] }),
+    );
+    publish({ agents: { p1: { status: "idle", seq: 9 } } });
+    await settle(3000);
+    expect(JSON.stringify(drawn())).toContain("hello");
+    expect(JSON.stringify(drawn())).not.toContain("/clear");
   });
 
   it("does not wipe for a session change that comes long after /clear", async () => {

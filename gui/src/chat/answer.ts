@@ -32,6 +32,9 @@ export interface Answer {
   dialog: string;
 }
 
+/** The number for Escape. `DISMISS` of `agent_suspend.rs`. */
+export const DISMISS = 0;
+
 const TYPED = new Set(["Type something else", "Tell Claude what to change"]);
 
 /** The terminal wraps text at any place, and a command has a bar on its left. */

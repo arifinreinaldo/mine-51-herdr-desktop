@@ -20,13 +20,13 @@ import type { RawAgent, RawSnapshot } from "./appTypes";
 import { modelLabel } from "./claudeModels";
 import { commandName, waitsForClaude, withRecent, type Skill } from "./chat/commands";
 import { gitCard, type GitCard } from "./chat/gitCard";
-import { liveState, type LiveState } from "./chat/live";
+import { failedLast, liveState, type LiveState } from "./chat/live";
 import { fileMention, fileName, withoutSent } from "./chat/mentions";
 import { modelUse, toEffort, type ModelUse } from "./chat/model";
-import { createChatQueue, type ReadyWord } from "./chat/queue";
+import { CLAUDE_FAILED, createChatQueue, type ReadyWord } from "./chat/queue";
 import { createScreenWatch, type ScreenWord } from "./chat/screenWatch";
 import { parseTranscript, type ChatItem, type TranscriptLine } from "./chat/transcript";
-import { answerOf, type Answer, type ClaudeMenu } from "./chat/answer";
+import { answerOf, DISMISS, type Answer, type ClaudeMenu } from "./chat/answer";
 import { CANT_SEE, pendingRequests, turnFacts, type PendingRequest } from "./chat/turn";
 import { listAgents } from "./kanbanPlan";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
@@ -246,9 +246,10 @@ function draw(chat: Chat): void {
   const { status, footer, newer, fresh } = chat;
   const live = isLive(status);
   let items = parseTranscript(chat.lines, live, status === "blocked");
-  // A new session after `/clear` holds only that command.
-  const cleared = items.length === 1 && items[0].kind === "user" && items[0].text === "/clear";
-  if (cleared) items = [];
+  // A new session after `/clear` starts with that command. It never shows as a message.
+  const afterClear = items[0]?.kind === "user" && items[0].text === "/clear";
+  if (afterClear) items = items.slice(1);
+  const cleared = afterClear && items.length === 0;
   chat.items = items;
   drawLive(chat);
   chat.view.setItems(items, { older: chat.older, newer, live });
@@ -838,22 +839,30 @@ function closeClaude(chat: Chat): void {
 }
 
 /** Chooses an option. `herdr_cli` sends the key only if the terminal still shows the same question. */
-async function answerClaude(chat: Chat, { dialog }: Answer, number: number | null): Promise<void> {
+async function answerClaude(chat: Chat, { dialog }: Answer, number: number | null, text?: string): Promise<void> {
   const { paneId, changes } = chat;
   if (answering.has(paneId) || statusIn(paneId) !== "blocked") return;
   const release = claimPane(paneId);
   if (!release) return chat.view.setNote("Claude is busy with another action in this pane.", "info");
   answering.add(paneId);
   draw(chat);
+  // Esc ends the turn, as a stop does, so the waiting messages need the user.
+  const paused = number === DISMISS && queue.pause(paneId);
   let menu: ClaudeMenu | null = null;
   let note = "";
   try {
-    menu = await invoke<ClaudeMenu | null>("herdr_cli", { op: { op: "answer_claude", pane_id: paneId, dialog, number } });
+    menu = await invoke<ClaudeMenu | null>("herdr_cli", { op: { op: "answer_claude", pane_id: paneId, dialog, number, text } });
   } catch (err) {
-    note = ANSWER_ERRORS.get(String((err as { code?: unknown } | null)?.code)) ?? "Not sent. Answer Claude in the terminal.";
+    const code = String((err as { code?: unknown } | null)?.code);
+    note = ANSWER_ERRORS.get(code) ?? "Not sent. Answer Claude in the terminal.";
+    if (paused && code !== "answer_unknown") queue.unpause(paneId); // no key went
   }
   answering.delete(paneId);
   release();
+  if (number === DISMISS) {
+    runQueues();
+    drawQueue(paneId);
+  }
   if (!isOpen(chat)) return;
   chat.view.setNote(note);
   if (changes === chat.changes) chat.menu = Array.isArray(menu?.options) ? menu : null;
@@ -915,12 +924,22 @@ function queueStopped(paneId: string): void {
   drawQueue(paneId);
 }
 
+function sessionOf(agents: readonly CliAgent[], paneId: string): string | null {
+  const session = agents.find((a) => a.pane_id === paneId)?.agent_session;
+  return session?.agent === "claude" && session.kind === "id" ? session.value : null;
+}
+
+/** Reads the file, because the queue also runs without a Chat. Not known counts as no error. */
+async function lastTurnFailed(sessionId: string | null): Promise<boolean> {
+  if (sessionId === null) return false;
+  const chunk = await invoke<TranscriptChunk>("transcript_read", { sessionId, after: null, before: null }).catch(() => null);
+  return failedLast(chunk?.lines ?? []);
+}
+
 /** Another session in a pane stops its queue. */
 function noteSessions(agents: readonly CliAgent[]): void {
   for (const paneId of queue.panes()) {
-    const session = agents.find((a) => a.pane_id === paneId)?.agent_session;
-    const id = session?.agent === "claude" && session.kind === "id" ? session.value : null;
-    if (queue.setSession(paneId, id)) queueStopped(paneId);
+    if (queue.setSession(paneId, sessionOf(agents, paneId))) queueStopped(paneId);
   }
 }
 
@@ -939,6 +958,11 @@ async function sendDue(paneId: string, id: number): Promise<void> {
   if (agents) {
     noteSessions(agents);
     if (queue.stopIfAway(paneId)) queueStopped(paneId);
+    // The next message would get the same answer. The second check: the user can send during the read.
+    if (queue.due(paneId)?.id === id && (await lastTurnFailed(sessionOf(agents, paneId))) && queue.due(paneId)?.id === id) {
+      queue.pause(paneId, CLAUDE_FAILED);
+      queueStopped(paneId);
+    }
     // Claude can start a turn during the session check. Another answer than "ready" makes the message wait.
     if (queue.due(paneId)?.id === id) await askReady(paneId, "now");
   }
@@ -1044,7 +1068,7 @@ function openChat(paneId: string, focus = true): void {
   const view = createChatView({
     onTerminal: () => toTerminal(chat),
     onClose: () => closeClaude(chat),
-    onAnswer: (answer, number) => void answerClaude(chat, answer, number),
+    onAnswer: (answer, number, text) => void answerClaude(chat, answer, number, text),
     onResume: () => void requestResume(paneId),
     onOlder: () => void read(chat, "older"),
     onNewest: () => void read(chat, "newest"),

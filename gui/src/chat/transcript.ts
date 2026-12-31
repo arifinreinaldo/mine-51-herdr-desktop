@@ -3,6 +3,8 @@
 // bookkeeping lines. The format is private to Claude Code, so every field can have a wrong shape:
 // a line or a block that this file cannot read becomes an `unknown` item.
 
+import { EFFORTS, SET_EFFORT, SET_MODEL, toEffort } from "./model";
+
 export interface TranscriptLine {
   offset: number;
   entry: Record<string, unknown> | null;
@@ -49,6 +51,8 @@ type ChatContent =
   | { kind: "images"; images: ChatImage[] }
   | { kind: "note"; note: "stopped" | "compacted" }
   | { kind: "note"; note: "info"; text: string }
+  /** The result of `/model` or `/effort`. `level`: the effort, from 1 to 5. 0: a model. */
+  | { kind: "note"; note: "setting"; label: "Model" | "Effort"; value: string; level: number }
   | { kind: "unknown" };
 
 export type Obj = Record<string, unknown>;
@@ -221,11 +225,36 @@ function toolContent(
   };
 }
 
-/** What a user text shows: the text, `null` for nothing, or the interrupt note. */
-function userText(text: string): string | null | { stopped: true } {
+type Note = Extract<ChatContent, { kind: "note" }>;
+/** The longest notice. The terminal shows all of it. */
+const NOTE_CHARS = 300;
+
+/** A notice of Claude Code on one line. `null`: it is empty, or a picture with colour codes. */
+function infoNote(text: string): Note | null {
+  const line = text.replace(/\s+/g, " ").trim();
+  if (line === "" || line.includes("\u001b")) return null;
+  return { kind: "note", note: "info", text: line.length > NOTE_CHARS ? `${line.slice(0, NOTE_CHARS)}…` : line };
+}
+
+/** The answer of `/model` and of `/effort`, as a change of a setting. `null`: another output. */
+function settingNote(output: string): Note | null {
+  const text = output.replace(/\u001b\[[\d;]*m/g, "").trim();
+  const model = SET_MODEL.exec(text)?.[1];
+  if (model) return { kind: "note", note: "setting", label: "Model", value: model, level: 0 };
+  const effort = toEffort(SET_EFFORT.exec(text)?.[1]);
+  const at = EFFORTS.findIndex((e) => e.id === effort);
+  return at < 0 ? null : { kind: "note", note: "setting", label: "Effort", value: EFFORTS[at].label, level: at + 1 };
+}
+
+/** What a user text shows: the text, a note, or `null` for nothing. */
+function userText(text: string): string | Note | null {
   const trimmed = text.trim();
-  if (trimmed === "" || trimmed.startsWith("<local-command-stdout>")) return null;
-  if (trimmed.startsWith("[Request interrupted")) return { stopped: true };
+  if (trimmed === "") return null;
+  if (trimmed.startsWith("<local-command-stdout>")) {
+    const output = trimmed.replace(/<\/?local-command-stdout>/g, "");
+    return settingNote(output) ?? infoNote(output);
+  }
+  if (trimmed.startsWith("[Request interrupted")) return { kind: "note", note: "stopped" };
   if (trimmed.startsWith("<command-")) {
     const command = /<command-name>([\s\S]*?)<\/command-name>/.exec(trimmed);
     const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(trimmed);
@@ -272,7 +301,13 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
       if (type === "text" && typeof text === "string") {
         const shown = userText(text);
         if (typeof shown === "string") texts.push(shown);
-        else if (shown) addOther(key, { kind: "note", note: "stopped" });
+        else if (shown) {
+          // The change of the setting takes the place of the command that made it.
+          const last = items[items.length - 1];
+          if (shown.note === "setting" && last?.kind === "user" && /^\/(model|effort)\b/.test(last.text)) items.pop();
+          addOther(key, shown);
+          if (shown.note !== "stopped") setLocal(items.length - 1); // the result of a command is not a part of a turn
+        }
         return;
       }
       const image = type === "image" ? imageOf(block, offset, "Image") : null;
@@ -317,6 +352,16 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
     for (const item of items.slice(from)) item.local = true;
   };
 
+  const addInfo = (offset: number, text: string): void => {
+    const note = infoNote(text);
+    if (!note) return;
+    addOther(`${offset}:0`, note);
+    setLocal(items.length - 1);
+  };
+  /** A hook can say the same after each turn, with other numbers. That shows once. */
+  // ponytail: a repeat shows at the first copy in memory, so it can move when lines are trimmed.
+  const hooks = new Set<string>();
+
   for (const { offset, entry } of lines) {
     const stamp = str(entry?.timestamp);
     time = stamp;
@@ -333,11 +378,19 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
       addAssistant(offset, stamp, entry);
     } else if (entry?.type === "attachment") {
       const queued = obj(entry.attachment);
+      if (queued.type === "hook_system_message") {
+        if (queued.hookEvent === "SessionStart") continue;
+        const text = `${str(queued.hookEvent)} hook: ${str(queued.content)}`;
+        const form = text.replace(/\d+/g, "#");
+        if (str(queued.content).trim() !== "" && !hooks.has(form)) addInfo(offset, text);
+        hooks.add(form);
+        continue;
+      }
       if (queued.type === "file") {
         // An image that the last user message mentions with `@`.
         const block = obj(list(obj(entry.message).content)[0]);
         const image = imageOf(block, offset, fileName(str(queued.filename)) || "Image");
-        const last = items[items.length - 1];
+        const last = [...items].reverse().find((item) => !item.local); // a note can be between
         if (!image) continue;
         if (last?.kind === "user" && run.length === 0) {
           last.images = [...last.images, image];
@@ -352,9 +405,8 @@ export function parseTranscript(lines: readonly TranscriptLine[], live: boolean,
       const from = items.length;
       addUser(offset, stamp, entry.content);
       setLocal(from);
-    } else if (entry?.type === "system" && entry.subtype === "informational") {
-      addOther(`${offset}:0`, { kind: "note", note: "info", text: str(entry.content) });
-      setLocal(items.length - 1);
+    } else if (entry?.type === "system" && (entry.subtype === "informational" || entry.subtype === "scheduled_task_fire")) {
+      addInfo(offset, str(entry.content));
     } else if (entry?.type === "system") {
       addOther(`${offset}:0`, { kind: "note", note: "compacted" });
     } else {

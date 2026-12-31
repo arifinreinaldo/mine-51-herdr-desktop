@@ -155,6 +155,24 @@ function isThinking(lines: readonly TranscriptLine[]): boolean {
 
 const state = (kind: LiveState["kind"], label: string, text = "", total = "", step = ""): LiveState => ({ kind, label, text, total, step });
 
+const isReply = (line: TranscriptLine): boolean => line.entry?.type === "assistant";
+
+/** The last reply is an error of the API, such as a usage limit. */
+export function endsInApiError(lines: readonly TranscriptLine[]): boolean {
+  return [...lines].reverse().find(isReply)?.entry?.isApiErrorMessage === true;
+}
+
+/**
+ * As `endsInApiError`, for the queue. A command or a compaction after the error ends it: they give no reply.
+ */
+export function failedLast(lines: readonly TranscriptLine[]): boolean {
+  const after = lines.slice(lines.map(isReply).lastIndexOf(true) + 1);
+  return endsInApiError(lines) && !after.some(({ entry }) => {
+    const content = entry?.type === "system" ? entry.content : obj(entry?.message).content;
+    return entry?.subtype === "compact_boundary" || (typeof content === "string" && content.startsWith("<command-"));
+  });
+}
+
 /** `null`: no line. Chat shows nothing that it does not know. */
 export function liveState(input: LiveInput): LiveState | null {
   const { footer, status, items, lines, current, now } = input;
@@ -193,8 +211,7 @@ export function liveState(input: LiveInput): LiveState | null {
   // Finished: Claude replied to the last message, and nobody stopped it.
   const last = turn[turn.length - 1];
   if (!last || (last.kind === "note" && last.note === "stopped") || (last.kind === "tool" && last.state === "none" && last.output === "")) return null;
-  const isReply = (line: TranscriptLine): boolean => line.entry?.type === "assistant";
-  if ([...lines].reverse().find(isReply)?.entry?.isApiErrorMessage === true) return null;
+  if (endsInApiError(lines)) return null;
   const end = newestTime(lines, isReply);
   const worked = end !== null && Number.isFinite(startedAt) && end >= startedAt ? `Worked for ${clock(end - startedAt)}` : "";
   return state("finished", "Finished", worked);

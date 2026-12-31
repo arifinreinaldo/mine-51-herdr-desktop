@@ -21,8 +21,8 @@ export interface ModelUse {
 }
 
 const NO_EFFORT = new Set(["Haiku 4.5"]);
-const SET_MODEL = /^(?:Set model to|Kept model as) `?([A-Z][A-Za-z]* \d+(?:\.\d+)?)/;
-const SET_EFFORT = /^Set effort level to ([a-z]+)/;
+export const SET_MODEL = /^(?:Set model to|Kept model as) `?([A-Z][A-Za-z]* \d+(?:\.\d+)?)/;
+export const SET_EFFORT = /^Set effort level to ([a-z]+)/;
 
 /** Claude takes an effort for this model, but does not use it. */
 export function hasEffort(model: string): boolean {

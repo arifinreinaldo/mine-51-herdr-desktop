@@ -25,9 +25,10 @@ function tabLabel(title: string): string {
   return chars.length > LABEL_CHARS ? `${chars.slice(0, LABEL_CHARS - 1).join("")}…` : chars.join("");
 }
 
-type Mode = "plan" | "run" | "show" | "open";
+type Mode = "plan" | "run" | "show" | "open" | "summary";
 type CardOp =
   | { op: "plan_card" }
+  | { op: "summarize_card" }
   | { op: "run_card"; reuse: boolean; session_id: string | null }
   | { op: "resume_claude"; session_id: string };
 
@@ -141,19 +142,21 @@ async function openCard(card: Card, root: string, workspaceId: string, plans: re
       paneId = created.root_pane?.pane_id;
     }
     if (!paneId) return showErrorNotice("Could not find the pane of the card: Claude was not started");
-    const reopens = mode === "open";
-    showInfoNotice(reopens ? `Opening the Claude of "${label}" again…` : `Starting Claude to ${mode === "plan" ? "plan" : "do"} "${label}"…`);
+    const reopens = mode === "open" || (mode === "summary" && card.session !== null);
+    const task = mode === "plan" ? "plan" : mode === "summary" ? "show the plan of" : "do";
+    showInfoNotice(reopens ? `Opening the Claude of "${label}" again…` : `Starting Claude to ${task} "${label}"…`);
     if (mode === "open") await startSession(paneId, card, resume, null);
+    else if (mode === "summary") await startSession(paneId, card, resume, { op: "summarize_card" });
     else if (mode === "plan") await startClaude({ op: "plan_card" }, paneId, card);
     else await startSession(paneId, card, run, run(null));
   } catch (err) {
-    const failed = mode === "plan" ? "Planning did not start" : mode === "open" ? "The Claude of this card did not open" : "The plan did not start";
+    const failed = mode === "plan" ? "Planning did not start" : mode === "open" || mode === "summary" ? "The Claude of this card did not open" : "The plan did not start";
     showErrorNotice(
       codeOf(err) !== "agent_not_ready"
         ? `${failed}: ${errorMessage(err)}`
         : mode === "plan"
           ? "Claude waits for an answer in the tab and did not get the card. Answer it, close the tab, then click the card again."
-          : mode === "open"
+          : mode === "open" || mode === "summary"
             ? "Claude is not ready in the tab. Answer it there."
             : "Claude is not ready in the tab and did not get the card. Answer it there, then tell it to continue the plan.",
     );
@@ -167,11 +170,14 @@ type CardAction = (card: Card, root: string, workspaceId: string, plans: readonl
 /** Todo: focuses the tab of the card. Without one, it opens a tab and starts a Claude that writes the plan. It never resumes a session. */
 export const planCard: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "plan");
 
+/** Planned: shows the Claude, or opens its saved session. Without one, a new Claude shows the plan. It does not do the work. */
+export const showPlan: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "summary");
+
 /** Does the plan of a card. Claude sets `status: running` in the plan file, and that moves the card to Doing. */
 export const runCard: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "run");
 
 /** Shows the Claude that does the card, or resumes it when it is closed. It sends nothing to an open Claude. */
 export const showCard: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "show");
 
-/** Draft, Blocked and Done: shows the Claude, or opens its saved session. It never sends a prompt and never starts a new Claude. */
+/** Blocked and Done: shows the Claude, or opens its saved session. It never sends a prompt and never starts a new Claude. */
 export const openCardClaude: CardAction = (card, root, workspaceId, plans) => openCard(card, root, workspaceId, plans, "open");

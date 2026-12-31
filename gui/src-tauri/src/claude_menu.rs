@@ -16,6 +16,9 @@ pub struct ClaudeMenu {
     pub submit: Option<String>,
     #[serde(skip)]
     pub on_submit: bool,
+    /// The number of the option under the cursor. An option that takes a text is then an input.
+    #[serde(skip)]
+    pub cursor: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -44,6 +47,27 @@ fn checkbox(text: &str) -> (Option<bool>, &str) {
     (None, text)
 }
 
+/// Below the keys, a named session has a line with its name, and then maybe its tasks. Other text is newer
+/// than the menu. The same form as `live_blocked_form_named_session` in herdr's `claude.toml`.
+fn is_session_tail(lines: &[&str]) -> bool {
+    let mut lines = lines
+        .iter()
+        .map(|line| line.trim_start())
+        .filter(|line| !line.is_empty());
+    let Some(name) = lines.next() else {
+        return true;
+    };
+    let has_name = name.starts_with("───") && name.ends_with('─') && name.contains(' ');
+    let is_count = |line: &str| {
+        line.starts_with(|c: char| c.is_ascii_digit())
+            && line.contains(" task")
+            && line.ends_with(" open)")
+    };
+    has_name
+        && lines.next().is_none_or(is_count)
+        && lines.all(|line| line.starts_with(['◻', '◼', '✔', '…']))
+}
+
 /// The menu at the end of the screen, or `None` when a part of it has another form than expected.
 pub fn parse_menu(screen: &str) -> Option<ClaudeMenu> {
     let lines: Vec<&str> = screen.trim_end().lines().map(str::trim_end).collect();
@@ -59,6 +83,7 @@ pub fn parse_menu(screen: &str) -> Option<ClaudeMenu> {
     let mut options: Vec<MenuOption> = Vec::new();
     let mut submit = None;
     let mut on_submit = false;
+    let mut cursor = None;
     let mut end = first;
     for line in &lines[first..] {
         if line.is_empty() {
@@ -71,6 +96,9 @@ pub fn parse_menu(screen: &str) -> Option<ClaudeMenu> {
                 return None;
             }
             let (checked, text) = checkbox(text);
+            if line.trim_start().starts_with('❯') {
+                cursor = Some(number);
+            }
             options.push(MenuOption {
                 number,
                 text: text.into(),
@@ -88,9 +116,12 @@ pub fn parse_menu(screen: &str) -> Option<ClaudeMenu> {
         }
     }
     // Only the keys of the dialog may follow. A narrow pane wraps them.
-    let keys = lines[end..].join(" ");
+    let below = &lines[end..];
+    let name = below.iter().position(|line| line.starts_with("───"));
+    let (keys, tail) = below.split_at(name.unwrap_or(below.len()));
+    let keys = keys.join(" ");
     let keys = keys.split_whitespace().collect::<Vec<_>>().join(" ");
-    if options.len() < 2 || !keys.ends_with("esc to cancel") {
+    if options.len() < 2 || !keys.ends_with("esc to cancel") || !is_session_tail(tail) {
         return None;
     }
     let dialog = lines[top + 1..end].join("\n").replace('❯', " ");
@@ -99,6 +130,7 @@ pub fn parse_menu(screen: &str) -> Option<ClaudeMenu> {
         options,
         submit,
         on_submit,
+        cursor,
     })
 }
 
@@ -204,8 +236,31 @@ mod tests {
     }
 
     #[test]
+    fn knows_the_option_under_the_cursor() {
+        let screen = screen!("single");
+        assert_eq!(parse_menu(screen).unwrap().cursor, Some(1));
+        let moved = screen.replace("❯ 1.", "  1.").replace("  3.", "❯ 3.");
+        assert_eq!(parse_menu(&moved).unwrap().cursor, Some(3));
+    }
+
+    #[test]
     fn reads_wrapped_keys() {
         let screen = screen!("single").replace("esc to cancel", "esc to\n  cancel");
         assert!(parse_menu(&screen).is_some());
+    }
+
+    #[test]
+    fn a_named_session_has_its_name_and_tasks_below_the_keys() {
+        let named = screen!("webfetch_named").trim_end();
+        let menu = parse_menu(named).unwrap();
+        assert_eq!(menu.options.len(), 3);
+        let tasks =
+            "  3 tasks (1 done, 1 in progress, 1 open)\n  ✔ a\n  ◼ b\n  ◻ c\n   … +2 pending";
+        assert_eq!(parse_menu(&format!("{named}\n\n{tasks}\n")), Some(menu));
+        for newer in ["❯", "⏺ Done", "  3 tasks (1 done, 2 open)\n⏺ Done"] {
+            assert_eq!(parse_menu(&format!("{named}\n{newer}\n")), None, "{newer}");
+        }
+        // Without a name, it can be the top of the prompt box.
+        assert_eq!(parse_menu(&named.replace(" probe-named ", "───")), None);
     }
 }

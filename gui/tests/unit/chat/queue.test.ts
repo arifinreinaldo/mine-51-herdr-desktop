@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { CLAUDE_CHANGED, CLAUDE_STOPPED, createChatQueue, type ReadyWord } from "../../../src/chat/queue";
+import { CLAUDE_CHANGED, CLAUDE_FAILED, CLAUDE_STOPPED, createChatQueue, type ReadyWord } from "../../../src/chat/queue";
 
 let now = 0;
 let queue: ReturnType<typeof createChatQueue>;
@@ -406,6 +406,8 @@ describe("stop", () => {
     expect([queue.error("p"), due()]).toEqual([null, "b"]);
     queue.setStatus("q", "working");
     expect(queue.pause("q")).toBe(false); // nothing waits
+    queue.pause("p", CLAUDE_FAILED);
+    expect([queue.error("p"), due()]).toEqual([CLAUDE_FAILED, undefined]);
   });
 
   it("knows the text of a turn only while nothing else is in it", () => {

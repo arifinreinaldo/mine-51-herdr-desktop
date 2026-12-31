@@ -31,7 +31,7 @@ A click on a Todo card without a tab opens one with Claude, which writes the pla
 4. The prompt tells Claude to write `kanban/plans/<id>.md` with `status: draft` and its `session`, and to change no other file.
 - A Todo click never resumes a saved session.
 - The card title is untrusted. Rust refuses control and hidden characters, and the prompt names the title as data.
-- An approved Planned card and a Finished card are not buttons. Each other card with an id is a button.
+- A Finished card is not a button. Each other card with an id is a button.
 - The card moves to Planned when the plan file has steps. Claude does not edit `kanban.md`.
 
 ## Run a plan
@@ -48,8 +48,12 @@ A click on a Todo card without a tab opens one with Claude, which writes the pla
 - If the resume fails, a new Claude continues from the plan file.
 - A card without a plan file starts nothing, because another Claude can work on it.
 
+## Show the plan of a Planned card
+- A click on a Planned card (draft or approved) calls `showPlan`. It focuses the live Claude, or opens the saved session with `resume_claude`.
+- Without a saved session it opens a tab and starts Claude with `summarize_card`. Claude saves its `session` in the plan file, shows a summary and does not do the work. This starts a paid turn.
+
 ## Open the Claude of a card
-- A click on a draft, Blocked or Done card calls `openCardClaude`. It focuses the live Claude, or opens the saved session with `resume_claude`. It sends no prompt.
+- A click on a Blocked or Done card calls `openCardClaude`. It focuses the live Claude, or opens the saved session with `resume_claude`. It sends no prompt.
 - Without a saved session it starts nothing and shows a notice.
 - `findCard` looks for the session first, then for the tab name in the workspace of the board. It skips a Claude that has the session of another card.
 

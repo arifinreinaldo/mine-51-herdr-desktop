@@ -2,6 +2,16 @@
 
 > One line per wiki update. Newest on top.
 
+## 2026-12-31 — Model and effort changes are cards
+- The chip is now an animated card (`ui/switchCard.ts`). See [[chat]].
+
+## 2026-12-31 — Model and effort changes are chips
+- `/model` and `/effort` show as one animated chip. See [[chat]].
+
+## 2026-12-31 — Chat covers more of the terminal
+
+- Options in named sessions, Dismiss, a queue that stops after an API error, and short notices. See [[chat]].
+
 ## 2026-12-31 — less Chat memory
 
 - A hidden Chat keeps the newest 200 lines. A scroll does not load a thumbnail again. See [[chat]].

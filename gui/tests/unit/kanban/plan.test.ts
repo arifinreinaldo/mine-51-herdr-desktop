@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CliAgent } from "../../../src/agentSuspend";
 import { parseBoard, emptyColumns, type PlanSummary } from "../../../src/kanban/parse";
-import { findCard, openCardClaude, planCard, runCard, showCard, waitingCardIds } from "../../../src/kanbanPlan";
+import { findCard, openCardClaude, planCard, runCard, showCard, showPlan, waitingCardIds } from "../../../src/kanbanPlan";
 import { renderKanban } from "../../../src/ui/kanbanView";
 
 const mocks = vi.hoisted(() => ({
@@ -177,6 +177,16 @@ describe("runCard", () => {
   });
 });
 
+describe("showPlan", () => {
+  it("opens a tab where Claude shows the plan, and reopens a saved session with no prompt", async () => {
+    await run(showPlan);
+    expect(calls("herdr_cli")).toEqual([{ op: { op: "summarize_card", pane_id: "w1:p9", card_id: "k1", title: "E1 Items" } }]);
+    mocks.invoke.mockClear();
+    await run(showPlan, { ...planned, session: "s-1" });
+    expect(calls("herdr_cli")).toEqual([{ op: { op: "resume_claude", pane_id: "w1:p9", card_id: "k1", title: "E1 Items", session_id: "s-1" } }]);
+  });
+});
+
 describe("openCardClaude", () => {
   const resumed = (pane_id: string) => [{ op: { op: "resume_claude", session_id: "s-1", pane_id, card_id: "k1", title: "E1 Items" } }];
   const saved = { ...card, session: "s-1" };
@@ -257,7 +267,7 @@ describe("findCard and waitingCardIds", () => {
 });
 
 describe("renderKanban", () => {
-  const spies = () => ({ onPlan: vi.fn(), onRun: vi.fn(), onShow: vi.fn(), onOpen: vi.fn(), onFinish: vi.fn() });
+  const spies = () => ({ onPlan: vi.fn(), onRun: vi.fn(), onShow: vi.fn(), onOpen: vi.fn(), onSummary: vi.fn(), onFinish: vi.fn() });
   const boardOf = (over: Partial<ReturnType<typeof emptyColumns>>) => {
     const host = document.createElement("div");
     const actions = spies();
@@ -274,9 +284,9 @@ describe("renderKanban", () => {
     for (const start of [actions.onPlan, actions.onRun, actions.onShow]) expect(start).not.toHaveBeenCalled();
   });
 
-  it("makes no button of a Finished card, an approved plan or a card without an id", () => {
+  it("makes no button of a Finished card or a card without an id", () => {
     const noId = { ...card, id: null };
-    const { host } = boardOf({ finished: [card], planned: [{ ...card, plan: "approved" }], todo: [noId], doing: [noId], blocked: [noId], done: [noId] });
+    const { host } = boardOf({ finished: [card], planned: [noId], todo: [noId], doing: [noId], blocked: [noId], done: [noId] });
     expect(host.querySelectorAll("button")).toHaveLength(0);
   });
 
@@ -313,12 +323,12 @@ describe("renderKanban", () => {
     };
     drag(150);
     expect(actions.onRun).not.toHaveBeenCalled();
-    expect(actions.onOpen).not.toHaveBeenCalled();
+    expect(actions.onSummary).not.toHaveBeenCalled();
     drag(250);
     expect(actions.onRun).toHaveBeenCalledTimes(1);
-    expect(actions.onOpen).not.toHaveBeenCalled();
+    expect(actions.onSummary).not.toHaveBeenCalled();
     drag(102);
-    expect(actions.onOpen).toHaveBeenCalledTimes(1);
+    expect(actions.onSummary).toHaveBeenCalledTimes(1);
     expect(actions.onRun).toHaveBeenCalledTimes(1);
     expect(actions.onPlan).not.toHaveBeenCalled();
   });
@@ -336,11 +346,14 @@ describe("renderKanban", () => {
     expect(onShow).toHaveBeenCalledWith(card);
   });
 
-  it("keeps a draft plan clickable, but not an approved one", () => {
+  it("makes each Planned card a button", () => {
     const host = document.createElement("div");
     const columns = { ...emptyColumns(), planned: [{ ...card, plan: "draft" }, { ...card, plan: "approved" }] };
-    renderKanban(host, { kind: "board", project: "p", checked: null, error: null, columns }, spies());
-    expect(host.querySelectorAll("button")).toHaveLength(1);
-    expect(host.querySelector("button")?.textContent).toContain("draft");
+    const onSummary = vi.fn();
+    renderKanban(host, { kind: "board", project: "p", checked: null, error: null, columns }, { ...spies(), onSummary });
+    const buttons = host.querySelectorAll("button");
+    expect(buttons).toHaveLength(2);
+    buttons.forEach((button) => button.click());
+    expect(onSummary).toHaveBeenCalledTimes(2);
   });
 });

@@ -115,11 +115,18 @@ pub enum HerdrCliOp {
         pane_id: String,
     },
     /// Chooses in that menu (`answer_claude`). `dialog`: the text of the menu that the user saw. Without a
-    /// `number`, it ends a question with checkboxes.
+    /// `number`, it ends a question with checkboxes. `text`: the user's own answer, for an option that takes one.
     AnswerClaude {
         pane_id: String,
         dialog: String,
         number: Option<u8>,
+        text: Option<String>,
+    },
+    /// Start Claude in a new tab to show the plan of a card. It does not do the work.
+    SummarizeCard {
+        pane_id: String,
+        card_id: String,
+        title: String,
     },
 }
 
@@ -473,6 +480,23 @@ pub fn plan_calls(
     start_and_send(pane_id, agent_name, prompt)
 }
 
+/// The summary op's CLI calls: start Claude, then ask for the plan of the card. Claude saves its
+/// session, so the next click opens it again.
+pub fn summary_calls(
+    pane_id: &str,
+    card_id: &str,
+    title: &str,
+    agent_name: &str,
+) -> Result<[Vec<String>; 2], String> {
+    let card = card_ref(card_id, title)?;
+    let prompt = format!(
+        "Show me the plan of one kanban card. {card} \
+         Read kanban/plans/{card_id}.md. Set session: <your session id> in that file. Change nothing else and do not start the work. \
+         Then show me a short summary of the plan and its open questions."
+    );
+    start_and_send(pane_id, agent_name, prompt)
+}
+
 /// The run op's CLI calls. With `reuse` they clear the draft of the Claude in the pane, as
 /// `rename_calls` does; without it they start Claude, with `--resume` if there is a session.
 /// Then they send the prompt.
@@ -578,6 +602,11 @@ pub fn cli_args(op: &HerdrCliOp, name: &str) -> Result<Vec<Vec<String>>, String>
             card_id,
             title,
         } => plan_calls(pane_id, card_id, title, name).map(Vec::from),
+        HerdrCliOp::SummarizeCard {
+            pane_id,
+            card_id,
+            title,
+        } => summary_calls(pane_id, card_id, title, name).map(Vec::from),
         HerdrCliOp::RunCard {
             pane_id,
             card_id,
@@ -931,9 +960,13 @@ async fn read_menu(pane_id: &str) -> Result<Option<ClaudeMenu>, ApiError> {
     Ok(parse_menu(&String::from_utf8_lossy(&output.stdout)))
 }
 
+/// The number for Escape, which every menu takes ("esc to cancel"). `DISMISS` of `src/chat/answer.ts`.
+const DISMISS: u8 = 0;
+
 /// The keys of one choice, or `None` when the menu does not have it. A number acts at once.
 fn choice_keys(menu: &ClaudeMenu, number: Option<u8>) -> Option<Vec<String>> {
     match number {
+        Some(DISMISS) => Some(vec!["esc".into()]),
         Some(n) => menu
             .options
             .iter()
@@ -948,9 +981,84 @@ fn choice_keys(menu: &ClaudeMenu, number: Option<u8>) -> Option<Vec<String>> {
     }
 }
 
+/// The longest own answer. A longer text can show as a paste placeholder.
+const MAX_ANSWER_CHARS: usize = 500;
+
+/// The options that take a text. `TYPED` of `src/chat/answer.ts`.
+const TYPED: [&str; 2] = ["Type something else", "Tell Claude what to change"];
+
+/// One line for the input of a menu. A new line there would send it.
+fn answer_text(text: &str) -> Option<String> {
+    let text = text.replace(['\r', '\n', '\t'], " ");
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    let text = text.trim();
+    (!text.is_empty() && text.chars().count() <= MAX_ANSWER_CHARS).then(|| text.to_string())
+}
+
+/// The input of option `number` holds `text`. The terminal wraps at any place.
+fn input_holds(menu: &ClaudeMenu, number: u8, text: &str) -> bool {
+    let plain = |s: &str| s.split_whitespace().collect::<String>();
+    menu.cursor == Some(number)
+        && menu
+            .options
+            .iter()
+            .any(|o| o.number == number && plain(&o.text).starts_with(&plain(text)))
+}
+
+/// Reads the menu until `ready` accepts it.
+async fn wait_menu(pane_id: &str, ready: impl Fn(&ClaudeMenu) -> bool) -> Option<ClaudeMenu> {
+    for _ in 0..SENT_POLLS {
+        tokio::time::sleep(SENT_POLL).await;
+        if let Some(menu) = read_menu(pane_id).await.ok().flatten().filter(&ready) {
+            return Some(menu);
+        }
+    }
+    None
+}
+
+/// Writes an own answer into the option `number` of the menu that the user saw. The number opens the
+/// input, the text goes in, and Enter goes only when the screen shows that text there.
+async fn type_answer(
+    pane_id: &str,
+    menu: &ClaudeMenu,
+    number: u8,
+    text: &str,
+    unknown: impl Fn(String) -> ApiError,
+) -> Result<String, ApiError> {
+    let key = number.to_string();
+    let args = ["agent", "send-keys", pane_id, &key].map(String::from);
+    run_herdr(args.to_vec(), QUERY_TIMEOUT)
+        .await
+        .map_err(|err| unknown(err.message))?;
+    let count = menu.options.len();
+    wait_menu(pane_id, |now| {
+        now.options.len() == count && now.cursor == Some(number)
+    })
+    .await
+    .ok_or_else(|| unknown("the input did not open".into()))?;
+    // The space: a text such as `--help` must not be a flag.
+    let args = ["pane", "send-text", pane_id, &format!(" {text}")].map(String::from);
+    run_herdr(args.to_vec(), QUERY_TIMEOUT)
+        .await
+        .map_err(|err| unknown(err.message))?;
+    let typed = wait_menu(pane_id, |now| input_holds(now, number, text))
+        .await
+        .ok_or_else(|| unknown("the text is not in the input".into()))?;
+    let args = ["agent", "send-keys", pane_id, "enter"].map(String::from);
+    run_herdr(args.to_vec(), QUERY_TIMEOUT)
+        .await
+        .map_err(|err| unknown(err.message))?;
+    Ok(typed.dialog)
+}
+
 /// Chooses in the menu that the user saw, and gives the next menu. `menu_changed` means that no key went:
 /// the same key can mean another thing in another menu. After `answer_unknown`, nobody knows.
-async fn answer_claude(pane_id: &str, dialog: &str, number: Option<u8>) -> Result<Value, ApiError> {
+async fn answer_claude(
+    pane_id: &str,
+    dialog: &str,
+    number: Option<u8>,
+    text: Option<&str>,
+) -> Result<Value, ApiError> {
     let changed = || ApiError {
         code: "menu_changed".into(),
         message: "Claude shows another question now".into(),
@@ -964,7 +1072,28 @@ async fn answer_claude(pane_id: &str, dialog: &str, number: Option<u8>) -> Resul
         .await?
         .filter(|menu| menu.dialog == dialog)
         .ok_or_else(changed)?;
-    let keys = choice_keys(&menu, number).ok_or_else(changed)?;
+    let keys = match text {
+        None => choice_keys(&menu, number).ok_or_else(changed)?,
+        Some(_) => Vec::new(),
+    };
+    // The dialog that must go away: with an own answer, the one that holds it.
+    let mut sent = dialog.to_string();
+    if let Some(text) = text {
+        let text = answer_text(text).ok_or_else(|| ApiError {
+            code: "invalid_argument".into(),
+            message: "the answer is empty or too long".into(),
+        })?;
+        let number = number
+            .filter(|n| {
+                menu.options.iter().any(|o| {
+                    o.number == *n
+                        && o.checked.is_none()
+                        && TYPED.iter().any(|typed| o.text.starts_with(typed))
+                })
+            })
+            .ok_or_else(changed)?;
+        sent = type_answer(pane_id, &menu, number, &text, unknown).await?;
+    }
     for (i, key) in keys.into_iter().enumerate() {
         if i > 0 {
             tokio::time::sleep(SENT_POLL).await;
@@ -985,7 +1114,7 @@ async fn answer_claude(pane_id: &str, dialog: &str, number: Option<u8>) -> Resul
         let Ok(next) = read_menu(pane_id).await else {
             break;
         };
-        if next.as_ref().is_none_or(|next| next.dialog != dialog) {
+        if next.as_ref().is_none_or(|next| next.dialog != sent) {
             return Ok(serde_json::json!(next));
         }
     }
@@ -1048,9 +1177,10 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         pane_id,
         dialog,
         number,
+        text,
     } = &op
     {
-        return answer_claude(pane_id, dialog, *number).await;
+        return answer_claude(pane_id, dialog, *number, text.as_deref()).await;
     }
     let timeout = match op {
         HerdrCliOp::SendClaude { .. }
@@ -1065,6 +1195,7 @@ pub async fn herdr_cli(op: HerdrCliOp) -> Result<Value, ApiError> {
         | HerdrCliOp::ExitClaude { .. } => QUERY_TIMEOUT,
         HerdrCliOp::ResumeClaude { .. }
         | HerdrCliOp::PlanCard { .. }
+        | HerdrCliOp::SummarizeCard { .. }
         | HerdrCliOp::RunCard { .. } => START_TIMEOUT,
     };
     // Only after `cli_args` accepted the pane id and the name: a refused name runs no call.
@@ -1200,10 +1331,15 @@ mod tests {
             }],
             submit: submit.map(String::from),
             on_submit,
+            cursor: None,
         };
         assert_eq!(choice_keys(&menu(None, false), Some(1)).unwrap(), ["1"]);
         assert_eq!(choice_keys(&menu(None, false), Some(2)), None);
         assert_eq!(choice_keys(&menu(None, false), None), None);
+        assert_eq!(
+            choice_keys(&menu(None, false), Some(DISMISS)).unwrap(),
+            ["esc"]
+        );
         let next = choice_keys(&menu(Some("Next"), false), None);
         assert_eq!(next.unwrap(), ["right"]);
         let submit = choice_keys(&menu(Some("Submit"), false), None);
@@ -1469,6 +1605,20 @@ mod tests {
         assert!(rename_calls("w1:p1", "a\nb").is_err());
         assert!(rename_calls("-x", "ok").is_err());
         assert!(cli_args(&rename("w1:p1", ""), "n").is_err());
+    }
+
+    #[test]
+    fn own_answer_is_one_line_and_must_show_in_the_input() {
+        assert_eq!(answer_text(" a\nb\u{1b} ").unwrap(), "a b");
+        assert_eq!(answer_text(" \n"), None);
+        assert_eq!(answer_text(&"x".repeat(MAX_ANSWER_CHARS + 1)), None);
+        let screen = include_str!("../tests/fixtures/claude_menu/single.txt")
+            .replace("❯ 1.", "  1.")
+            .replace("  3. Type something else", "❯ 3. dark\n     green");
+        let menu = crate::claude_menu::parse_menu(&screen).unwrap();
+        assert!(input_holds(&menu, 3, "dark green"));
+        assert!(!input_holds(&menu, 3, "red"));
+        assert!(!input_holds(&menu, 2, "Hold off"));
     }
 
     #[test]

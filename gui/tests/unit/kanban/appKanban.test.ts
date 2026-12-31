@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   runCard: vi.fn(async () => {}),
   showCard: vi.fn(async () => {}),
   openCardClaude: vi.fn(async () => {}),
+  showPlan: vi.fn(async () => {}),
   kanbanRead: vi.fn(),
   kanbanFinish: vi.fn(async () => {}),
 }));
@@ -39,6 +40,7 @@ vi.mock("../../../src/kanbanPlan", () => ({
   runCard: mocks.runCard,
   showCard: mocks.showCard,
   openCardClaude: mocks.openCardClaude,
+  showPlan: mocks.showPlan,
   listAgents: vi.fn(async () => []),
   waitingCardIds: () => new Set<string>(),
 }));
@@ -49,7 +51,7 @@ import { publishSnapshot } from "../../../src/snapshotBus";
 
 const line = (id: string) => `- [ ] ${id} — id:${id} <!-- id:${id} -->`;
 const plan = (id: string, status: string) => ({ id, status, blocked: null, session: "s-1", steps_done: 1, steps_total: 1 });
-const actions = ["planCard", "runCard", "showCard", "openCardClaude", "kanbanFinish"] as const;
+const actions = ["planCard", "runCard", "showCard", "openCardClaude", "showPlan", "kanbanFinish"] as const;
 
 const card = (id: string) => Array.from(kanbanViewEl.querySelectorAll<HTMLElement>(".kanban-card")).find((el) => el.textContent?.includes(id))!;
 const ran = () => actions.filter((name) => mocks[name].mock.calls.length > 0);
@@ -72,7 +74,7 @@ beforeEach(async () => {
 describe("a card click", () => {
   it.each([
     ["idea", "planCard"],
-    ["draft", "openCardClaude"],
+    ["draft", "showPlan"],
     ["work", "showCard"],
     ["stuck", "openCardClaude"],
     ["ended", "openCardClaude"],
@@ -81,9 +83,9 @@ describe("a card click", () => {
     expect(ran()).toEqual([action]);
   });
 
-  it("does nothing on an approved plan", () => {
+  it("shows the plan of an approved card", () => {
     card("ready").click();
-    expect(ran()).toEqual([]);
+    expect(ran()).toEqual(["showPlan"]);
   });
 });
 

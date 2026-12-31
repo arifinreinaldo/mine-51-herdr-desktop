@@ -119,12 +119,14 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 2. `answerOf` compares the screen with the waiting calls of the transcript. If they agree, the card shows the options.
 3. A click sends `answer_claude` with the text of the dialog. Rust reads the screen again and sends the key only if the text is the same. Else the code is `menu_changed`, and no key went.
 - The compare is necessary: a background agent can ask for one command while the transcript shows another one.
-- The numbers have no fixed meaning. "3" can be "No" or "switch to auto mode". Never send a number that does not come from the screen.
+- The numbers have no fixed meaning. "3" can be "No" or "switch to auto mode". Never send a number that does not come from the screen. The only exception is 0 (`DISMISS`), which sends Escape.
 - Chat offers options for `Bash`, `Write`, `Edit`, `AskUserQuestion` and `ExitPlanMode`. For another tool, a long diff or an unknown form, the user answers in the terminal.
-- "Type something else" and "Tell Claude what to change" open the terminal, because they need a text.
+- "Type something else" and "Tell Claude what to change" open a box in Chat. `type_answer` (`agent_suspend.rs`) sends the number, waits for the cursor, sends the text with `pane send-text`, and sends Enter only when the screen shows the text. The same option with a checkbox opens the terminal.
 - A new question takes no click for 400 ms (`ARM_MS`), so a double click does not answer two questions.
 - Claude Code did not always write the waiting call to the transcript (seen with `--setting-sources project`). Then the card says "can't see".
 - The screens in `src-tauri/tests/fixtures/claude_menu` are from Claude Code 2.1.358.
+- "Dismiss" sends Escape through the same check (number 0, `DISMISS`). It pauses the queue, as a stop does.
+- A named session has its name, and maybe its tasks, below the keys (`is_session_tail`). Other text there means that the menu is old.
 
 ## Commit and push card
 - The card reads only the command and its result in the transcript. Cowbell runs no git and does not poll the repository.
@@ -160,6 +162,7 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 - "Queued. Claude reads it next." goes away when Claude is ready, idle or done.
 - If no visible Chat can show the reason, a notice shows it.
 - The queue is in memory. It ends with its pane and with Cowbell. A snapshot without panes (a starting server) does not end it.
+- Before each automatic send, `lastTurnFailed` reads the transcript. A command or a compaction after the error ends it (`failedLast`). After a reply with `isApiErrorMessage`, the queue stops until "Continue".
 
 ## Stop
 - Ctrl+C in a Chat stops the turn of Claude. On macOS, Cmd+C does the same without a selection. On Windows, Ctrl+C with a selection copies. `isStopKey` in `src/shortcuts.ts` has the rules. The button left of Send does the same.
@@ -246,11 +249,12 @@ Claude Code opens its own screen for commands such as `/resume`. herdr can say `
 - `/resume` with no argument does not go to Claude. `showSessions` reads `transcript_sessions(sessionId, cwd)` (the other `.jsonl` files of the folder, newest first, at most 50) and shows them over the message box. A title comes from the last 256 KB of the file.
 - A row sends `/resume <id>`, which switches with no screen, so no watch starts. `/resume <text>` that the user types keeps the watch.
 - After `/clear` or a row, the session id changes while the status stays `idle`. `followSession` lists the sessions once a second for 5 s.
+- The `/clear` record of a new session never shows as a message (`draw` in `appChat.ts`). With no other message, Chat shows "Cleared" with a trash can that shakes one time (`chat-trash` in `style.css`).
 
 ## Lines without a turn
 Claude Code 2.1.358 writes these lines. `classify` in `transcript.rs` hides all other meta and system lines.
 - `/context`: a `system/local_command` line shows as the message of the user. A meta `user` line that starts with `## Context Usage` shows as an answer. The output line with the colored grid stays hidden.
-- An unknown command: a `system/informational` line that starts with `Unknown command: ` shows as a note.
+- One-line notes of 300 characters or less (`infoNote`): `system/informational`, `system/scheduled_task_fire`, the output of a command, and `hook_system_message`. A hook message with only other numbers shows once. The answer of `/model` and `/effort` is a card (`settingNote`, `ui/switchCard.ts`) in place of the command. It moves only when it is less than 10 s old and motion is not reduced: the card starts as a "You" box with a command that the card makes from the value, then particles form the symbol. One rAF loop does all of it, ends after 5 s and stops when the node leaves the DOM. An empty output (`/clear`) stays hidden.
 - These items have `local`. `lastTurn` skips them, so the facts and the live line do not change.
 
 ## Security

@@ -7,7 +7,7 @@ import { diffViewEl, fileViewerEl, kanbanBadgeEl, kanbanBtn, kanbanViewEl, keybo
 import { hideFileViewer } from "./appFiles";
 import { appState } from "./appState";
 import type { RawSnapshot } from "./appTypes";
-import { listAgents, openCardClaude, planCard, runCard, showCard, waitingCardIds } from "./kanbanPlan";
+import { listAgents, openCardClaude, planCard, showPlan, runCard, showCard, waitingCardIds } from "./kanbanPlan";
 import { kanbanFinish, kanbanRead, type KanbanRead } from "./kanban/kanbanApi";
 import { parseBoard, placeCards, type Card } from "./kanban/parse";
 import { focusKeyboardCapture } from "./keyboard/focusCapture";
@@ -83,6 +83,7 @@ function render(): void {
   };
   renderKanban(kanbanViewEl, model, {
     onPlan: inTab(planCard),
+    onSummary: inTab(showPlan),
     onRun: inTab(runCard),
     onShow: inTab(showCard),
     onOpen: inTab(openCardClaude),

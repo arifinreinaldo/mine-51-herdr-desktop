@@ -310,6 +310,15 @@ describe("request", () => {
   });
 
   describe("options", () => {
+    it("dismisses only a question that shows its options", () => {
+      show(answer());
+      now += 500;
+      one(".chat-request__bar [data-choice='0']").click();
+      expect(callbacks.onAnswer.mock.lastCall?.[1]).toBe(0);
+      show(null);
+      expect(all(".chat-request__bar [data-choice]")).toEqual([]);
+    });
+
     const request = { title: "Claude asks", calls: [{ title: "Claude asks", parts: [{ kind: "text" as const, text: "Which?" }] }] };
     const opt = (number: number, label: string, checked: boolean | null = null, typed = false) => ({ number, label, description: "", checked, typed });
     const answer = (over: Partial<Answer> = {}): Answer => ({ request, options: [opt(1, HTML), opt(2, "Blue"), opt(3, "Type something else", null, true)], submit: null, key: "q1", dialog: "d", ...over });
@@ -322,7 +331,7 @@ describe("request", () => {
     });
     afterEach(() => vi.mocked(performance.now).mockRestore());
 
-    it("sends the number of the option, and opens the terminal for a typed one", () => {
+    it("sends the number of the option, and opens a box for a typed one", () => {
       const a = answer();
       show(a);
       now += 500;
@@ -330,8 +339,18 @@ describe("request", () => {
       choices()[1].click();
       expect(callbacks.onAnswer.mock.calls).toEqual([[a, 2]]);
       choices()[2].click();
-      expect(callbacks.onAnswer).toHaveBeenCalledTimes(1);
-      expect(callbacks.onTerminal).toHaveBeenCalledTimes(1);
+      expect(callbacks.onTerminal).not.toHaveBeenCalled();
+      const input = (one(".chat-answer__input") as HTMLInputElement);
+      input.value = " dark green ";
+      input.dispatchEvent(new Event("input"));
+      // A new footer keeps the box and its text.
+      show(answer(), true);
+      show(answer());
+      expect((one(".chat-answer__input") as HTMLInputElement).value).toBe(" dark green ");
+      (one(".chat-answer__write") as HTMLFormElement).requestSubmit();
+      expect(callbacks.onAnswer.mock.calls[1]).toEqual([answer(), 3, "dark green"]);
+      show(answer({ key: "q2" }));
+      expect(all(".chat-answer__input")).toHaveLength(0);
     });
 
     it("takes no click on a question that just came, or while an answer is on its way", () => {
@@ -1833,5 +1852,15 @@ describe("the session list", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(document.querySelector(".chat-sessions")).toBeNull();
     chat.dispose();
+  });
+});
+
+describe("a change of a setting", () => {
+  it("shows the final card of an old change, with the label and the value", () => {
+    show(item("s", { kind: "note", note: "setting", label: "Effort", value: "Max", level: 5 }, "s", "2020-01-01T00:00:00Z"));
+    const card = one(".switch-card");
+    expect(card.getAttribute("aria-label")).toBe("Effort set: Max. Everything it has");
+    expect(one(".switch-card__name").textContent).toBe("Max");
+    expect(card.classList.contains("is-live")).toBe(false);
   });
 });

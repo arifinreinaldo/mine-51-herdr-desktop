@@ -15,6 +15,7 @@ const READY_SOON_MS = 1000;
 
 export const CLAUDE_CHANGED = "Claude changed. Press Send now to continue.";
 export const CLAUDE_STOPPED = "You stopped Claude. Press Continue to send the next message.";
+export const CLAUDE_FAILED = "Claude stopped with an error or a usage limit. Press Continue to send the next message.";
 
 export interface QueuedMessage {
   id: number;
@@ -68,14 +69,14 @@ interface PaneQueue {
   changed: boolean;
   /** Claude was away, for example suspended. No message goes until the same session shows again. */
   away: boolean;
-  /** The user stopped Claude, so no message goes by itself. */
-  paused: boolean;
+  /** Why no message goes by itself: the user stopped Claude, or its last turn failed. */
+  paused: string | null;
 }
 
 /** Why no message goes by itself. */
 function errorOf({ messages, changed, paused }: PaneQueue): string | null {
   if (changed) return CLAUDE_CHANGED;
-  return messages.find((m) => m.failed !== null)?.failed ?? (paused ? CLAUDE_STOPPED : null);
+  return messages.find((m) => m.failed !== null)?.failed ?? paused;
 }
 
 export function createChatQueue(now: () => number) {
@@ -100,7 +101,7 @@ export function createChatQueue(now: () => number) {
         session: null,
         changed: false,
         away: false,
-        paused: false,
+        paused: null,
       };
       panes.set(paneId, pane);
     }
@@ -232,7 +233,7 @@ export function createChatQueue(now: () => number) {
       if (!pane || (pane.sent?.end === null && pane.sent.id === id)) return;
       pane.messages = pane.messages.filter((m) => m.id !== id);
       if (pane.editing === id) pane.editing = null;
-      if (pane.messages.length === 0) Object.assign(pane, { changed: false, paused: false });
+      if (pane.messages.length === 0) Object.assign(pane, { changed: false, paused: null });
     },
     /** The message of the present turn, or `null` when it is not known. */
     turnText(paneId: string): string | null {
@@ -240,15 +241,15 @@ export function createChatQueue(now: () => number) {
       return sent && sent.end !== null ? sent.text : null;
     },
     /** The user stops Claude. False: no message waits, or the queue has a pause. */
-    pause(paneId: string): boolean {
+    pause(paneId: string, reason: string = CLAUDE_STOPPED): boolean {
       const pane = panes.get(paneId);
       if (!pane || pane.paused || pane.messages.length === 0) return false;
-      pane.paused = true;
+      pane.paused = reason;
       return true;
     },
     unpause(paneId: string): void {
       const pane = panes.get(paneId);
-      if (pane) pane.paused = false;
+      if (pane) pane.paused = null;
     },
     /** Claude stopped, so it does not start the last message. */
     endTurn(paneId: string): void {
@@ -305,7 +306,7 @@ export function createChatQueue(now: () => number) {
     begin(paneId: string, id: number | null, text: string): void {
       const pane = get(paneId);
       const inTurn = (pane.status === "working" && !isReady(pane)) || starting(pane.sent);
-      Object.assign(pane, { changed: false, paused: false });
+      Object.assign(pane, { changed: false, paused: null });
       if (pane.away) Object.assign(pane, { session: null, away: false }); // the user chose this Claude
       pane.messages = pane.messages.map((m) => (m.id === id ? { ...m, failed: null } : m));
       pane.sent = { id, end: null, worked: false, busy: pane.status === "working", text: inTurn ? null : text };
