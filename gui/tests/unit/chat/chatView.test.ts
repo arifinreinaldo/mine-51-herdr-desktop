@@ -62,6 +62,20 @@ const flush = async (): Promise<void> => {
 const enter = (...targets: Element[]): void => showTiles(targets.map((target) => ({ target, isIntersecting: true })));
 const leave = (...targets: Element[]): void => showTiles(targets.map((target) => ({ target, isIntersecting: false })));
 const canvasOf = (tile: Element): HTMLCanvasElement => tile.querySelector("canvas")!;
+/** jsdom has no `animate`. This gives the text of each node that moves during `run`. */
+const moved = (run: () => void): (string | null)[] => {
+  const nodes: (string | null)[] = [];
+  HTMLElement.prototype.animate = function (this: HTMLElement) {
+    nodes.push(this.textContent);
+    return {} as Animation;
+  };
+  try {
+    run();
+  } finally {
+    delete (HTMLElement.prototype as { animate?: unknown }).animate;
+  }
+  return nodes;
+};
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -152,6 +166,13 @@ describe("items", () => {
     expect(all(".chat-text").slice(1, 3)).toEqual([b, c]);
     show(text("c"));
     expect(all(".chat-text")).toEqual([c]);
+  });
+
+  it("fades in the rows that come after the rows on the screen, but no first draw, older page or long read", () => {
+    expect(moved(() => show(text("b"), text("c")))).toEqual([]);
+    expect(moved(() => show(text("a"), text("b"), text("c"), text("d")))).toEqual(["d"]);
+    const many = Array.from({ length: 13 }, (_, i) => text(`e${i}`));
+    expect(moved(() => show(text("a"), text("b"), text("c"), text("d"), ...many))).toEqual([]);
   });
 
   it("keeps the open state of a row, and starts a diff closed", async () => {
@@ -418,6 +439,11 @@ describe("queue", () => {
     expect(document.activeElement).toBe(one(".chat__composer textarea"));
     removers()[0].click();
     expect(one(".chat__queue").hidden).toBe(true);
+  });
+
+  it("moves only a message that is new in the queue", () => {
+    queue({ messages: messages.slice(0, 2) });
+    expect(moved(() => queue({ sendingId: 0 }))).toEqual(["create triangleSend now"]);
   });
 
   it("shows each state", () => {

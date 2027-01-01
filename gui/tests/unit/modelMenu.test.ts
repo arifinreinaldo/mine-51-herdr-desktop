@@ -39,6 +39,17 @@ describe("label", () => {
     expect(label.el.hidden).toBe(true);
   });
 
+  it("keeps a label and its menu when the model is not known", () => {
+    label.set({ ...base, use: { model: "", effort: null } });
+    expect(label.el.hidden).toBe(false);
+    expect(label.el.textContent).toBe("Model");
+    expect(label.el.title).toBe("Model");
+    label.el.click();
+    expect(menu()!.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    item("Sonnet 5.6").click();
+    expect(onModel).toHaveBeenCalledExactlyOnceWith("claude-sonnet-5-6");
+  });
+
   it("is off during a change", () => {
     label.set({ ...base, changing: true });
     expect(label.el.disabled).toBe(true);

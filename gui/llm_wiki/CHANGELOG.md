@@ -2,6 +2,24 @@
 
 > One line per wiki update. Newest on top.
 
+## 2027-01-01 — `install:mac` finds Cowbell from a Cowbell pane
+- macOS `pgrep` skips the parents of the shell. The script uses `pgrep -a`, so it quits the app before it replaces the bundle.
+
+## 2027-01-01 — The tab strip keeps its place
+- The strip keeps its scroll place at a status change, and tabs glide to a new place. See [[workspace-ui]].
+
+## 2027-01-01 — The model label does not hide
+- A session with no reply shows "Model", and the menu still opens. `/clear` keeps the model in the label. See [[chat]].
+
+## 2027-01-01 — Chat arrivals move
+- New rows fade in, a queued message and the question card rise in, and the loading state waits 200 ms. See [[chat]].
+
+## 2027-01-01 — Kanban badge and loading note
+- The Blocked badge grows in, and "Loading…" waits 200 ms. See [[kanban]].
+
+## 2027-01-01 — Pressed states
+- Chat buttons, tabs, strip buttons and sidebar rows show a press at once. See [[workspace-ui]].
+
 ## 2026-12-31 — Model and effort changes are cards
 - The chip is now an animated card (`ui/switchCard.ts`). See [[chat]].
 

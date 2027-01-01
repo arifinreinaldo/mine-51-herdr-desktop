@@ -150,6 +150,10 @@ const ERROR_LINES = 3;
 const FOUND_MS = 1500;
 const RESIZE_MS = 200;
 const WIPE_MS = 420;
+/** More new rows than this show with no fade: each fade is a layer for a moment. */
+const NEW_ROWS = 12;
+const NEW_MS = 160;
+const EASE_OUT = "cubic-bezier(0.16, 1, 0.3, 1)";
 /** A tile that grows past this factor draws again. A smaller one only scales in CSS. */
 const REDRAW_FACTOR = 1.25;
 /** The same width as the `.chat-preview` rule in `style.css`. */
@@ -1070,9 +1074,15 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       node.remove();
       nodes.delete(key);
     }
+    // The rows after the rows on the screen fade in. A first draw and an older page have none.
+    let lastHeld = -1;
+    rows.forEach((row, i) => {
+      if (nodes.has(row.key)) lastHeld = i;
+    });
+    const fades = lastHeld >= 0 && rows.length - 1 - lastHeld <= NEW_ROWS && !noSweep();
     // A stable node must not move: a move drops the text selection.
     let cursor = olderButton.nextElementSibling;
-    for (const { key, sig, isMark, make } of rows) {
+    for (const [i, { key, sig, isMark, make }] of rows.entries()) {
       const held = nodes.get(key);
       if (held?.sig === sig) {
         if (held.node === cursor) cursor = cursor.nextElementSibling;
@@ -1090,6 +1100,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       }
       column.insertBefore(node, cursor);
       nodes.set(key, { sig, node, isMark });
+      // Only the opacity: the scroll place reads the position of a row.
+      if (!held && fades && i > lastHeld) node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: NEW_MS, easing: "ease-out" });
     }
     const roles = textRoles(items, options.live ?? false);
     for (const [key, { node }] of nodes) {
@@ -1341,6 +1353,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   // --- Queue ---
 
   let queueSig = "";
+  /** The messages of the last draw. Another message rises out of the message box. */
+  let queuedIds: readonly number[] = [];
   /** The first message of the queue, when "Send now" can send it. */
   let nextId: number | null = null;
   /** The place of the message that the user removes now. */
@@ -1429,6 +1443,12 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       parts.push(reason);
     }
     queueEl.replaceChildren(...parts);
+    if (!noSweep()) {
+      rows.forEach((row, i) => {
+        if (!queuedIds.includes(messages[i].id)) row.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: NEW_MS, easing: EASE_OUT });
+      });
+    }
+    queuedIds = messages.map((m) => m.id);
     queueEl.hidden = messages.length === 0;
     queueEl.scrollTop = scrollTop;
     restorePlace();

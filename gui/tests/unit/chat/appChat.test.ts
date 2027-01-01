@@ -1362,7 +1362,15 @@ describe("queue", () => {
       mocks.listAgents.mockImplementation(async () => [session("p1", "s-new")]);
       publish({ agents: { p1: { seq: 9 }, p2: {} } });
       await settle();
-      expect(label().use).toBeNull();
+      expect(label().use).toEqual({ model: "", effort: null });
+    });
+
+    it("shows a picked effort also when the model is not known", async () => {
+      await open();
+      expect(label().use).toEqual({ model: "", effort: null });
+      view().callbacks.onEffort("high");
+      await settle();
+      expect(label().use).toEqual({ model: "", effort: "high" });
     });
 
     it("changes once, and holds the messages until the answer", async () => {
@@ -2160,6 +2168,24 @@ describe("a command that opens a screen", () => {
     expect(reads().at(-1)).toMatchObject({ sessionId: "s-new" });
     await settle(10_000);
     expect(mocks.listAgents.mock.calls.length - lists).toBeLessThanOrEqual(3);
+  });
+
+  it("keeps the model of the label after /clear", async () => {
+    let id = "s-p1";
+    mocks.listAgents.mockImplementation(async () => [session("p1", id)]);
+    const reply = { offset: 1, entry: { type: "assistant", effort: "high", message: { model: "claude-opus-5-6", content: [] } } };
+    mocks.invoke.mockImplementation(async (cmd: string, args: { sessionId?: string; op?: { op: string } }) => {
+      if (cmd !== "herdr_cli") return args.sessionId === "s-p1" ? chunk([], { replace: true, end: 2, lines: [reply] }) : chunk([], { end: 1 });
+      return args.op?.op === "claude_screen" ? "prompt" : null;
+    });
+    const use = (): unknown => (view().setModel.mock.lastCall?.[0] as { use: unknown }).use;
+    await settle(1500); // the poll reads the reply
+    expect(use()).toEqual({ model: "Opus 5.6", effort: "high" });
+    await send("/clear");
+    id = "s-new";
+    await settle(3000);
+    expect(reads().at(-1)).toMatchObject({ sessionId: "s-new" });
+    expect(use()).toEqual({ model: "Opus 5.6", effort: "high" });
   });
 
   it("wipes one time for /clear, and shows Cleared", async () => {

@@ -45,7 +45,7 @@ vi.mock("../../../src/kanbanPlan", () => ({
   waitingCardIds: () => new Set<string>(),
 }));
 
-import { kanbanBtn, kanbanViewEl } from "../../../src/appDom";
+import { kanbanBadgeEl, kanbanBtn, kanbanViewEl } from "../../../src/appDom";
 import { initKanban } from "../../../src/appKanban";
 import { publishSnapshot } from "../../../src/snapshotBus";
 
@@ -108,4 +108,11 @@ it("draws nothing while the user holds a card", () => {
   held.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
   snapshot("/p");
   expect(held.isConnected).toBe(false);
+});
+
+it("keeps the badge while the board of another workspace loads", async () => {
+  await vi.waitFor(() => expect(kanbanBadgeEl.hidden).toBe(false));
+  publishSnapshot({ workspaces: [{ workspace_id: "w2", focused: true, new_workspace_cwd: "/r" }], focused_tab_id: "w2:t1", agents: [], tabs: [], panes: [] } as never);
+  expect(kanbanViewEl.textContent).toBe("Loading…");
+  expect(kanbanBadgeEl.hidden).toBe(false);
 });

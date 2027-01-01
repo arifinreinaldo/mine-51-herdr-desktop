@@ -197,6 +197,18 @@ interface DragState {
 }
 
 const TAB_DRAG_START_PX = 4;
+const TAB_GLIDE_MS = 200;
+
+/** A tab with another place after a close, a move or a rename glides there. jsdom has no `animate`. */
+function glideTabs(listEl: HTMLElement, before: ReadonlyMap<string, number>): void {
+  if (before.size === 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  // All places first: a read after an animation starts would force a new layout for each tab.
+  const now = Array.from(listEl.querySelectorAll<HTMLElement>(".tab"), (el) => ({ el, left: el.getBoundingClientRect().left }));
+  for (const { el, left } of now) {
+    const dx = (before.get(el.dataset.tabId ?? "") ?? left) - left;
+    if (Math.abs(dx) > 1) el.animate?.([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: TAB_GLIDE_MS, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+  }
+}
 
 export function renderTabStrip(
   listEl: HTMLElement,
@@ -205,6 +217,11 @@ export function renderTabStrip(
   seenDoneTracker: SeenDoneTabsTracker,
   callbacks: TabCallbacks,
 ): void {
+  // The strip builds again at each change, so the old places and the scroll place are read first.
+  const before = new Map<string, number>();
+  listEl.querySelectorAll<HTMLElement>(".tab").forEach((el) => before.set(el.dataset.tabId ?? "", el.getBoundingClientRect().left));
+  const wasActive = listEl.querySelector<HTMLElement>(".tab.active")?.dataset.tabId;
+  const { scrollLeft } = listEl;
   listEl.textContent = "";
   let drag: DragState | null = null;
   let releaseDragGuard: (() => void) | null = null;
@@ -370,6 +387,12 @@ export function renderTabStrip(
   // following it on its own. The extra `?.` on the method itself (not
   // just the element) is jsdom feature-detection for the test suite --
   // jsdom does not implement `scrollIntoView` at all.
+  // Another active tab, or a new place of it, moves the strip. A status change keeps the place that the user scrolled to.
+  // Another workspace has other tabs, so its strip starts at its own place.
+  listEl.scrollLeft = tabs.some((t) => before.has(t.tab_id)) ? scrollLeft : 0;
   const activeTabEl = listEl.querySelector<HTMLElement>(".tab.active");
-  activeTabEl?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  const activeId = activeTabEl?.dataset.tabId ?? "";
+  const moved = Array.from(before.keys()).indexOf(activeId) !== tabs.findIndex((t) => t.focused);
+  if (activeId !== wasActive || moved) activeTabEl?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  glideTabs(listEl, before);
 }

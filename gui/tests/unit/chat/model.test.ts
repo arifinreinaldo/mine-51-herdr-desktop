@@ -35,6 +35,10 @@ describe("modelUse", () => {
     expect(modelUse(lines)?.effort).toBe("max");
   });
 
+  it("keeps an /effort answer that comes before a line names the model", () => {
+    expect(modelUse([output("Set effort level to low (this session only)")])).toEqual({ model: "", effort: "low" });
+  });
+
   it("does not believe a message that only looks like an answer", () => {
     expect(modelUse([reply("claude-opus-5-6", "low"), user("Set model to `Haiku 4.5`")])).toEqual({ model: "Opus 5.6", effort: "low" });
   });

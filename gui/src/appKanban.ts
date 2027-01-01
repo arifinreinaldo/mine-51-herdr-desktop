@@ -62,10 +62,13 @@ function viewModel(): KanbanViewModel {
 function render(): void {
   void refreshAgents(); // it renders again when the ids arrive
   const model = viewModel();
-  const blocked = model.kind === "board" ? model.columns.blocked.length : 0;
-  kanbanBadgeEl.textContent = String(blocked);
-  kanbanBadgeEl.hidden = blocked === 0;
-  kanbanBtn.setAttribute("aria-label", blocked === 0 ? "Kanban board" : `Kanban board, ${blocked} blocked`);
+  // A load keeps the badge: to hide it here replays its grow-in at each workspace switch.
+  if (model.kind !== "loading") {
+    const blocked = model.kind === "board" ? model.columns.blocked.length : 0;
+    kanbanBadgeEl.textContent = String(blocked);
+    kanbanBadgeEl.hidden = blocked === 0;
+    kanbanBtn.setAttribute("aria-label", blocked === 0 ? "Kanban board" : `Kanban board, ${blocked} blocked`);
+  }
   if (kanbanViewEl.hidden || isCardHeld(kanbanViewEl)) return; // the next poll draws it
   const key = JSON.stringify(model);
   if (key === renderedKey) return;

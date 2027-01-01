@@ -258,6 +258,37 @@ describe("tab overflow: active tab scroll-into-view (finding #11)", () => {
       HTMLElement.prototype.scrollIntoView = original;
     }
   });
+
+  it("keeps the scroll place for the same tabs, and starts other tabs at the left", () => {
+    const callbacks = makeCallbacks();
+    guardedRender(callbacks);
+    listEl.scrollLeft = 80;
+    guardedRender(callbacks);
+    expect(listEl.scrollLeft).toBe(80);
+    guardedRender(callbacks, tabs().map((t) => ({ ...t, tab_id: `other-${t.tab_id}` })));
+    expect(listEl.scrollLeft).toBe(0);
+  });
+
+  it("does not move the strip at a status change, and follows a new active tab", () => {
+    const callbacks = makeCallbacks();
+    const calls: string[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      calls.push(this.dataset.tabId ?? "");
+    };
+    try {
+      guardedRender(callbacks);
+      guardedRender(callbacks, tabs().map((t) => ({ ...t, agent_status: "working" as const })));
+      expect(calls).toEqual(["t1"]);
+      guardedRender(callbacks, tabs().map((t) => ({ ...t, focused: t.tab_id === "t2" })));
+      expect(calls).toEqual(["t1", "t2"]);
+      // A tab that moves with the keyboard stays in view.
+      guardedRender(callbacks, tabs().map((t) => ({ ...t, focused: t.tab_id === "t2" })).reverse());
+      expect(calls).toEqual(["t1", "t2", "t2"]);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
 });
 
 describe("status dots in the tab strip (UX pass 1 spec §2)", () => {

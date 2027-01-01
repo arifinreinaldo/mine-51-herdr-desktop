@@ -49,7 +49,7 @@ export function createModelLabel(callbacks: ModelLabelCallbacks) {
     if (!use) return close?.(false);
     const level = EFFORTS.findIndex((e) => e.id === use.effort);
     const word = changing ? "Changing" : (EFFORTS[level]?.label ?? "");
-    const parts: HTMLElement[] = [el("span", "chat__model-name", use.model)];
+    const parts: HTMLElement[] = [el("span", "chat__model-name", use.model || "Model")];
     if (level >= 0 && hasEffort(use.model)) {
       const bars = el("span", "chat__model-bars");
       bars.append(...EFFORTS.map((_, i) => el("i", i <= level ? "is-on" : "")));
@@ -60,7 +60,7 @@ export function createModelLabel(callbacks: ModelLabelCallbacks) {
     button.replaceChildren(...parts);
     button.disabled = changing;
     const effort = hasEffort(use.model) && level >= 0 ? `, effort ${EFFORTS[level].label}` : "";
-    button.title = `Model ${use.model}${effort}`;
+    button.title = `Model${use.model && ` ${use.model}`}${effort}`;
     button.setAttribute("aria-label", `${button.title}. Change`);
   }
 

@@ -63,6 +63,8 @@ A click on a Todo card without a tab opens one with Claude, which writes the pla
 - `renderKanban` builds the board again at each change. `moveFrom` then moves each card from its old place, and marks a card with a new column (`kanban-card--moved`). A board that opens has no motion.
 - `isCardHeld` stops the render while the user holds a card.
 - With reduced motion, only the colour of a moved card stays.
+- The Blocked badge of the button grows in when it shows (`kanban-badge` in `style.css`).
+- "Loading…" waits 200 ms, then it fades in (`kanban__empty--loading`). A fast read shows no note.
 
 ## Show and hide
 - Press the button again or `Esc` to close. A tab press, a tab switch, the file viewer and the diff view close it.

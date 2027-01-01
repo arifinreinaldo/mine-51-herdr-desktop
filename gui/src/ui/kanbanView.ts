@@ -234,7 +234,7 @@ export function renderKanban(host: HTMLElement, model: KanbanViewModel, actions:
   const { scrollTop, scrollLeft } = host;
   host.textContent = "";
   if (model.kind !== "board") {
-    const note = el("div", "kanban__empty");
+    const note = el("div", `kanban__empty kanban__empty--${model.kind}`);
     if (model.kind === "loading") note.textContent = "Loading…";
     else if (model.kind === "noWorkspace") note.textContent = "No folder";
     else if (model.kind === "error") note.textContent = model.message;

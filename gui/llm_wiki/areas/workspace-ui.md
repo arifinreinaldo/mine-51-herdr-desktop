@@ -5,7 +5,7 @@ herdr owns workspaces, tabs and panes. The GUI shows them and sends actions.
 
 ## Key files
 - `src/ui/sidebar.ts` - `renderSidebar`, `sidebarAttention`. `src/appSidebarPanel.ts` - `renderSidebarNow`.
-- `src/ui/tabs.ts` - `renderTabStrip` (line 195), inline rename (lines 85, 135). `src/appTabStrip.ts` - `renderTabsNow` (line 77), `wireTabStripControls` (line 207).
+- `src/ui/tabs.ts` - `renderTabStrip` (line 213), inline rename (lines 85, 135). `src/appTabStrip.ts` - `renderTabsNow` (line 77), `wireTabStripControls` (line 207).
 - `src/appWorkspaceFlows.ts` - `newWorkspaceFlow` (line 15), `importThemeFlow` (line 53).
 - `src/workspace/` - pure helpers: `tabMove.ts`, `tabMru.ts`, `dedupe.ts`, `colors.ts`, `focusByIndex.ts`.
 - `src/ui/menus.ts` - menu bar items (`wireMenuBar`, line 334). `src/appMenuBar.ts` - `menuBarContext` (line 88).
@@ -77,4 +77,6 @@ The look follows the chat (`docs/sidebar-polish-spec.md`). The rules are under `
 - `DEFAULT_WORKSPACE_PALETTE` has 7 entries (`src/themes/tokens.ts:148`). `WORKSPACE_PALETTE_SIZE` derives from it (`src/workspace/colors.ts:13`). Dark Modern repeats the 7 values as `herdr.workspace.1..7`. A saved index past the end counts as unassigned.
 - `Ctrl+Shift+J` (`agents.jumpToNextNeedingAttention`) calls `nextAttentionTarget` (`src/agents.ts:52`). It cycles `blocked` agents, then unseen `done` agents, each oldest first. The handler is `onJumpToNextNeedingAttention` (`src/appMenuBar.ts:144`).
 - `#sidebar-toggle-btn` (sidebar header) runs `onToggleSidebar`. `applySidebarVisibility` (`src/appSidebarResize.ts`) sets its `aria-expanded` and its label, so the menu, the shortcut and Source Control keep it in step.
+- A pressed tab, strip button or sidebar row changes its fill at once. The rules are at the end of `src/style.css`, below "Pressed states". The Chat buttons have rules there too.
+- `renderTabStrip` keeps the scroll place of the strip. It scrolls the strip when another tab is active, or when the active tab has a new place. A tab with another place after a render glides there (`glideTabs`). A tab switch or a new wait time can also move tabs a little.
 - Tests: `tests/unit/workspace/`, `tests/unit/notifications/`, `tests/unit/ui/`.

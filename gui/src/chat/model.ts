@@ -14,7 +14,7 @@ export const EFFORTS = [
 export type Effort = (typeof EFFORTS)[number]["id"];
 
 export interface ModelUse {
-  /** For example `Opus 5.6`. */
+  /** For example `Opus 5.6`. Empty: the model is not known, and the label has no name. */
   model: string;
   /** `null`: not known, for example after a change of the model and before the next reply. */
   effort: Effort | null;
@@ -47,7 +47,7 @@ function labelOf(id: string): string | null {
   return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 }
 
-/** What the last lines say. `null`: they do not name a model. */
+/** What the last lines say. `null`: they name no model and no effort. An empty model: only the effort is known. */
 export function modelUse(lines: readonly TranscriptLine[]): ModelUse | null {
   let use: ModelUse | null = null;
   for (const { entry } of lines) {
@@ -65,7 +65,7 @@ export function modelUse(lines: readonly TranscriptLine[]): ModelUse | null {
     const model = SET_MODEL.exec(output)?.[1];
     if (model && model !== use?.model) use = { model, effort: null };
     const effort = toEffort(SET_EFFORT.exec(output)?.[1]);
-    if (effort && use) use = { ...use, effort };
+    if (effort) use = { model: use?.model ?? "", effort };
   }
   return use;
 }

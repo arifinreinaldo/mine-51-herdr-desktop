@@ -258,7 +258,9 @@ function draw(chat: Chat): void {
     resuming.delete(chat.paneId);
     chat.view.reveal();
   }
-  if (!newer) chat.use = modelUse(chat.lines) ?? chat.use;
+  const read = newer ? null : modelUse(chat.lines);
+  // An `/effort` line with no reply names no model: the label keeps the one that it has.
+  if (read) chat.use = { model: read.model || chat.use?.model || "", effort: read.effort };
   drawModel(chat);
   // Old lines and old messages (`newer`) must not name a request or a fact.
   let request: PendingRequest | undefined;
@@ -342,7 +344,8 @@ function drawModel(chat: Chat): void {
   // Before the first reply, only the status line of Claude knows it.
   const tap = appState.usagePayload?.sessions?.find((s) => sessionId !== null && s.session_id === sessionId);
   const name = tap?.model.display_name?.trim();
-  const use = chat.use ?? (name ? { model: name, effort: toEffort(tap?.effort_level) } : null);
+  // Without a name, the label still opens the menu.
+  const use = { model: chat.use?.model || name || "", effort: chat.use ? chat.use.effort : toEffort(tap?.effort_level) };
   chat.view.setModel({ use, blocked: changeBlock(paneId), changing: changing.has(paneId) });
 }
 
@@ -557,7 +560,7 @@ function useSession(chat: Chat, sessionId: string, cwd: string | null): void {
   chat.cleared = chat.clearing;
   chat.clearing = false;
   if (chat.cleared) chat.view.wipe();
-  Object.assign(chat, { sessionId, lines: [], live: null, git: null, gitKept: null, gitClosed: null, use: null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
+  Object.assign(chat, { sessionId, lines: [], live: null, git: null, gitKept: null, gitClosed: null, use: chat.cleared ? chat.use : null, end: null, older: false, newer: false, failed: false, answered: false, fresh: false });
   chat.next = null;
   draw(chat);
   void read(chat, "follow"); // behind a read of the old session, it waits in `next`
@@ -789,7 +792,7 @@ async function changeClaude(paneId: string, setting: "model" | "effort", value: 
     const now = chats.get(paneId);
     // With old lines on the screen, no read brings the answer.
     if (now && setting === "model") now.use = { model: modelLabel(value), effort: null };
-    else if (now?.use) now.use = { ...now.use, effort: toEffort(value) };
+    else if (now) now.use = { model: now.use?.model ?? "", effort: toEffort(value) };
     // The status can still be `blocked` from "Switch model?", and the permission card must not show for it.
     for (let i = 0; i < 20 && statusIn(paneId) === "blocked"; i++) await new Promise((resolve) => window.setTimeout(resolve, 100));
   } catch (err) {

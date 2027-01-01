@@ -3641,7 +3641,8 @@ body.db-inspector ::selection {
 }
 
 .mac .menu,
-.mac .popover-layer {
+.mac .popover-layer,
+.mac .chat-slash {
   animation: mac-fade 100ms ease-out;
 }
 
@@ -4321,6 +4322,18 @@ body.db-inspector ::selection {
   display: none;
 }
 
+/* A card starts to wait: the badge grows in when it shows. */
+.kanban-btn__badge {
+  animation: kanban-badge 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes kanban-badge {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+
 #kanban-view {
   /* Mixes of theme colours, as in Chat: they hold in dark and light themes. */
   --kanban-lane: color-mix(in srgb, var(--foreground) 3%, var(--terminal-background));
@@ -4619,6 +4632,11 @@ button.kanban-card:active {
   color: var(--descriptionForeground);
 }
 
+/* A fast read shows no "Loading": the note waits 200 ms, then it fades in. */
+.kanban__empty--loading {
+  animation: mac-fade 200ms ease-out 200ms both;
+}
+
 /* ---------------------------------------------------------------------- */
 /* Chat view (`ui/chatView.ts`). The font sizes follow the app zoom        */
 /* through --chat-zoom, so line heights have no unit.                      */
@@ -4803,6 +4821,11 @@ button.kanban-card:active {
   font-size: 24px;
 }
 
+/* A fast read shows no loading state: it waits 200 ms, then it fades in. */
+.chat__state:has(.codicon-loading) {
+  animation: chat-live-step 200ms ease-out 200ms both;
+}
+
 /* The trash can of the Cleared state drops in and shakes, after the wipe (420 ms). */
 @media (prefers-reduced-motion: no-preference) {
   .chat__state .codicon-trash { animation: chat-trash 700ms ease-out 420ms both; }
@@ -4845,6 +4868,19 @@ button.kanban-card:active {
 .chat__pill:hover {
   /* A solid base: the hover colour of a theme can be translucent. */
   background: linear-gradient(var(--list-hoverBackground), var(--list-hoverBackground)) var(--sideBar-background);
+}
+
+/* The pill and the card of a question rise in when they show. `translate` leaves the `transform` of the pill alone. */
+.chat__pill,
+.chat__footer.is-blocked {
+  animation: chat-rise 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes chat-rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
 }
 
 .chat__composer {
@@ -6800,4 +6836,25 @@ button.kanban-card:active {
   .switch-card__name { font-size: calc(20px * var(--chat-zoom, 1)); }
   .switch-card__kicker { font-size: calc(10px * var(--chat-zoom, 1)); letter-spacing: 0.1em; }
   .switch-card__words { right: 8px; gap: 2px; }
+}
+
+/* Pressed states. A press shows at once, before herdr or Claude answers. A hover is one step lighter. */
+.chat :is(.btn:not(.btn--primary), .icon-btn, .chat-fact, .chat__pill):active:not(:disabled),
+.chat__actions button:not(.chat__send):active:not(:disabled),
+.chat__switch button:not(.is-active):active,
+.chat-answer__option:not([aria-disabled="true"]):active {
+  background: color-mix(in srgb, var(--foreground) 24%, var(--terminal-background));
+}
+
+.chat .btn--primary:active:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+:is(.tab:not(.active):not(:has(.tab-slot:active)), .kanban-btn, .tab-plus, .tab-overflow):active {
+  background: var(--tab-activeBackground);
+}
+
+/* Not for a press in the file tree or on a button of the row. */
+.ws:not(.is-selected):active:not(:has(:is(.ws-files, .ws-close, .ws-chevron):active)) {
+  --ws-fill: color-mix(in srgb, var(--foreground) 9%, var(--sideBar-background));
 }

@@ -257,6 +257,15 @@ Claude Code 2.1.358 writes these lines. `classify` in `transcript.rs` hides all 
 - One-line notes of 300 characters or less (`infoNote`): `system/informational`, `system/scheduled_task_fire`, the output of a command, and `hook_system_message`. A hook message with only other numbers shows once. The answer of `/model` and `/effort` is a card (`settingNote`, `ui/switchCard.ts`) in place of the command. It moves only when it is less than 10 s old and motion is not reduced: the card starts as a "You" box with a command that the card makes from the value, then particles form the symbol. One rAF loop does all of it, ends after 5 s and stops when the node leaves the DOM. An empty output (`/clear`) stays hidden.
 - These items have `local`. `lastTurn` skips them, so the facts and the live line do not change.
 
+## Motion
+- A row that comes after the rows on the screen fades in (`setItems`). A first draw, an older page and a read with more than 12 new rows have no fade.
+- A message that is new in the queue rises in (`setQueue`).
+- Both use `animate` one time. A Chat that shows again does not play them again.
+- The "new messages" pill and the card of a question rise in each time they show (`chat-rise` in `style.css`).
+- The loading state waits 200 ms, then it fades in. A fast read shows none.
+- On macOS, the "/" menu fades in, as the other menus do.
+- With reduced motion, `noSweep` stops the `animate` calls. The `prefers-reduced-motion` rule for `*` in `style.css` stops the CSS motion.
+
 ## Security
 - Transcript text is untrusted. Use `textContent` only, never `innerHTML`, and never put content in `href`.
 - A web link is a `span` with `role="link"` that calls `open_external_url`. It takes only `http` and `https`.
@@ -290,7 +299,9 @@ Claude Code 2.1.358 writes these lines. `classify` in `transcript.rs` hides all 
 - `invokeSafe` hides the error code. Image loads use `invoke`, because the view reads `code`.
 
 ## Model and effort
-- The label shows `message.model` and `effort` of the last reply. The answers of `/model` and `/effort` in the transcript change it before the next reply. Before the first reply, it uses the status line data (`usagePayload`), if there is any. Else it hides.
+- The label shows `message.model` and `effort` of the last reply. The answers of `/model` and `/effort` in the transcript change it before the next reply. Before the first reply, it uses the status line data (`usagePayload`), if there is any. Else it shows "Model" with no name, and the menu still opens.
+- A `/clear` from Chat keeps the model and the effort in the label, because Claude keeps them. Each other change of the session forgets them.
+- A tap script without the line `herdr-usage-tap v3` writes no session file. Then the status line data names no model. See [[usage-statusline]].
 - `slim` in `transcript.rs` keeps only the listed fields. Add a field there when the page starts to read it, and test with the real `transcript_read`.
 - After a change of the model, the effort is not known until the next reply. Then the label has no bars.
 - A choice runs the op `set_claude` of `herdr_cli`. It types `/model <id>` or `/effort <level>` in an empty prompt of a Claude that does no turn. It waits up to 6 seconds for the answer below that command.

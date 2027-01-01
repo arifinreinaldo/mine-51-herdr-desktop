@@ -17,10 +17,14 @@ if [ "${1:-}" != "--skip-build" ]; then
 fi
 [ -x "$BIN" ] || { echo "no build at $APP" >&2; exit 1; }
 
-if pgrep -f "$DEST/Contents/MacOS" >/dev/null; then
+# macOS pgrep skips the parents of this shell, and Cowbell is a parent when you run this in a
+# Cowbell pane. `-a` keeps the parents. `^` skips a shell that only names the path.
+running() { pgrep -af "^$DEST/Contents/MacOS" >/dev/null; }
+
+if running; then
   osascript -e 'tell application "Cowbell" to quit' || true
-  for _ in $(seq 20); do pgrep -f "$DEST/Contents/MacOS" >/dev/null || break; sleep 0.5; done
-  pgrep -f "$DEST/Contents/MacOS" >/dev/null && { echo "Cowbell did not quit" >&2; exit 1; }
+  for _ in $(seq 20); do running || break; sleep 0.5; done
+  running && { echo "Cowbell did not quit" >&2; exit 1; }
 fi
 
 rm -rf "$DEST"
