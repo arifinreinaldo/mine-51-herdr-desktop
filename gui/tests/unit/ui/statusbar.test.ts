@@ -58,7 +58,7 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
   it("opens on hover, closes on leave, and can open again after several re-renders", () => {
     renderUsageStatusItem(el, overlayRoot, usage(), NOW);
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     expect(popoverCount()).toBe(1);
 
     el.dispatchEvent(new MouseEvent("mouseleave"));
@@ -72,21 +72,21 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
     renderUsageStatusItem(el, overlayRoot, usage(), NOW + 90);
 
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     expect(popoverCount()).toBe(1); // must still open -- the pre-fix bug made this a no-op
   });
 
   it("re-rendering does not accumulate duplicate listeners (opening twice never opens two popovers)", () => {
     for (let i = 0; i < 5; i++) renderUsageStatusItem(el, overlayRoot, usage(), NOW + i);
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     expect(popoverCount()).toBe(1);
   });
 
   it("closes 150ms after the pointer leaves the item, even without entering the popover", () => {
     renderUsageStatusItem(el, overlayRoot, usage(), NOW);
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     expect(popoverCount()).toBe(1);
 
     el.dispatchEvent(new MouseEvent("mouseleave"));
@@ -99,7 +99,7 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
   it("does not close if the pointer enters the popover before the 150ms leave timer fires", () => {
     renderUsageStatusItem(el, overlayRoot, usage(), NOW);
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     const popover = overlayRoot.querySelector(".usage-popover")!;
 
     el.dispatchEvent(new MouseEvent("mouseleave"));
@@ -120,7 +120,7 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
   it("focus alone opens nothing; Enter opens it pinned with focus inside", () => {
     renderUsageStatusItem(el, overlayRoot, usage(), NOW);
     el.focus();
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     expect(popoverCount()).toBe(0);
     expect(el.getAttribute("aria-expanded")).toBe("false");
 
@@ -141,7 +141,7 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
   it("a pinned popover ignores mouseleave; an outside mousedown closes it", () => {
     renderUsageStatusItem(el, overlayRoot, usage(), NOW);
     el.dispatchEvent(new MouseEvent("click"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     el.dispatchEvent(new MouseEvent("mouseleave"));
     popover().dispatchEvent(new MouseEvent("mouseleave"));
     vi.advanceTimersByTime(500);
@@ -154,7 +154,7 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
   it("hover then click pins instead of closing", () => {
     renderUsageStatusItem(el, overlayRoot, usage(), NOW);
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     el.dispatchEvent(new MouseEvent("click"));
     el.dispatchEvent(new MouseEvent("mouseleave"));
     vi.advanceTimersByTime(150);
@@ -162,7 +162,7 @@ describe("renderUsageStatusItem: open/close across many re-renders (finding #10)
 
     // Hovering back keeps it pinned, so the next click still closes it.
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.runAllTimers();
+    vi.runOnlyPendingTimers();
     el.dispatchEvent(new MouseEvent("click"));
     expect(popoverCount()).toBe(0);
   });

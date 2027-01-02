@@ -160,9 +160,14 @@ export function formatFiveHourStatusBarLabel(window: UsageWindow | null, now: nu
 
 type WindowKey = "five_hour" | "seven_day";
 
-/** When a window resets: `"in 1h39m"` for the 5-hour one, `"Sat 08:00"` (local time) for the weekly one. */
+/** Under this many seconds both windows count down, and the popover marks the line. */
+export const RESET_SOON_S = 3600;
+
+/** When a window resets: `"in 1h39m"` for the 5-hour one, `"Sat 08:00"` (local time) for the weekly one until its last hour. */
 export function formatReset(key: WindowKey, window: UsageWindow, now: number): string {
-  return key === "five_hour" ? `in ${formatDuration(window.resets_at - now)}` : formatClockTime(window.resets_at);
+  const left = window.resets_at - now;
+  if (key === "seven_day" && left >= RESET_SOON_S) return formatClockTime(window.resets_at);
+  return `in ${left < 60 ? "<1m" : formatDuration(left)}`;
 }
 
 /** `"as of N m ago"` (spec §7 "the title 'Claude usage' + 'as of N m ago'"). */

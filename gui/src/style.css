@@ -1541,6 +1541,12 @@ body.has-workspace-colors #tab-strip {
   font-variant-numeric: tabular-nums;
 }
 
+/* The last hour before a reset. The warning tile rule below wins, so the line stays white there. */
+.usage-popover__tile span.is-soon {
+  color: #e2a54a;
+  font-weight: 600;
+}
+
 /* Old data: only the number goes quiet. An opacity on the tile made the labels unreadable. */
 .usage-popover__tiles.is-stale b {
   color: var(--descriptionForeground);

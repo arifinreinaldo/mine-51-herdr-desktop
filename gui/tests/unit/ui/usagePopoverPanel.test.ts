@@ -200,6 +200,21 @@ describe("limit states", () => {
     expect(tiles(100)).toEqual(["5-hour limit reached100%resets in 1h12m"]);
   });
 
+  it("the last hour counts down in both tiles, also while the popover stays open", async () => {
+    const { popover } = open(usage({ seven_day: { used_pct: 41, resets_at: NOW + 3620 } }));
+    const weekly = (): HTMLElement => popover.querySelectorAll<HTMLElement>(".usage-popover__tile")[1];
+    expect(weekly().textContent).toMatch(/resets \w{3} \d\d:\d\d$/);
+    expect(popover.querySelector(".is-soon")).toBeNull();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(weekly().textContent).toBe("Weekly41%resets in 1h0m");
+    expect(weekly().querySelector(".is-soon")).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(3_570_000);
+    expect(weekly().textContent).toBe("Weekly41%resets in <1m");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(weekly().textContent).toBe("Weekly--reset");
+    expect(popover.querySelectorAll(".usage-popover__tile")[1].querySelector(".is-soon")).toBeNull();
+  });
+
   it("a window past its reset shows no old figure and no warning", () => {
     const { popover } = open(usage({ five_hour: { used_pct: 92, resets_at: NOW - 1 } }));
     expect(texts(popover, ".usage-popover__tile")[0]).toBe("5-hour--reset");

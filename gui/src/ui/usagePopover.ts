@@ -7,6 +7,7 @@ import {
   formatPct,
   formatReset,
   isUsageStale,
+  RESET_SOON_S,
   USAGE_WARN_PCT,
   type UsageState,
   type UsageWindow,
@@ -26,6 +27,8 @@ const PERIODS: readonly [CostPeriod, string, string][] = [
   [30, "30d", "30 days"],
 ];
 const TOP_PROJECTS = 3;
+/** The countdown moves in an open popover too. */
+const REPAINT_MS = 30_000;
 
 // Both live for the app run: a reopen shows the last reply at once and keeps the chosen period.
 let lastReply: HistoryReply | null = null;
@@ -65,23 +68,30 @@ function add<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** One plan limit. The number is the reading, so there is no bar. */
-function addLimitTile(tiles: HTMLElement, key: "five_hour" | "seven_day", window: UsageWindow, now: number): void {
-  const name = key === "five_hour" ? "5-hour" : "Weekly";
-  const over = window.resets_at < now;
-  const pct = over ? 0 : window.used_pct;
-  const value = over ? "--" : `${formatPct(pct)}%`;
-  const reset = over ? "reset" : `resets ${formatReset(key, window, now)}`;
-  const tile = add(tiles, "div", pct >= USAGE_WARN_PCT ? "usage-popover__tile is-warning" : "usage-popover__tile");
-  add(tile, "span", "", pct >= 100 ? `${name} limit reached` : name);
-  add(tile, "b", "", value);
-  add(tile, "span", "", reset);
+/** One plan limit. The number is the reading, so there is no bar. Returns the repaint for a later `now`. */
+function addLimitTile(tiles: HTMLElement, key: "five_hour" | "seven_day", window: UsageWindow): (now: number) => void {
+  const tile = add(tiles, "div", "");
+  const title = add(tile, "span", "");
+  const number = add(tile, "b", "");
+  const line = add(tile, "span", "");
   tile.setAttribute("role", "meter");
   tile.setAttribute("aria-valuemin", "0");
   tile.setAttribute("aria-valuemax", "100");
-  tile.setAttribute("aria-valuenow", String(pct));
-  tile.setAttribute("aria-valuetext", `${value}, ${reset}`);
-  tile.setAttribute("aria-label", `${name} used`);
+  return (now) => {
+    const name = key === "five_hour" ? "5-hour" : "Weekly";
+    const over = window.resets_at < now;
+    const pct = over ? 0 : window.used_pct;
+    const value = over ? "--" : `${formatPct(pct)}%`;
+    const reset = over ? "reset" : `resets ${formatReset(key, window, now)}`;
+    tile.className = pct >= USAGE_WARN_PCT ? "usage-popover__tile is-warning" : "usage-popover__tile";
+    title.textContent = pct >= 100 ? `${name} limit reached` : name;
+    number.textContent = value;
+    line.textContent = reset;
+    line.className = !over && window.resets_at - now < RESET_SOON_S ? "is-soon" : "";
+    tile.setAttribute("aria-valuenow", String(pct));
+    tile.setAttribute("aria-valuetext", `${value}, ${reset}`);
+    tile.setAttribute("aria-label", `${name} used`);
+  };
 }
 
 function renderCostBody(body: HTMLElement, load: CostLoad, onRetry: () => void): void {
@@ -150,11 +160,19 @@ export function openUsagePopover(
   popover.style.right = `${rootRect.right - anchorRect.right}px`;
   popover.style.bottom = `${rootRect.bottom - anchorRect.top}px`;
 
+  const limits: ((now: number) => void)[] = [];
+  const openedAt = Date.now();
+  const paintLimits = (): void => {
+    const at = now + Math.floor((Date.now() - openedAt) / 1000);
+    limits.forEach((paint) => paint(at));
+  };
+
   if (usage.status === "ok" && (usage.five_hour || usage.seven_day)) {
     const stale = isUsageStale(usage.captured_at, now);
     const tiles = add(popover, "div", stale ? "usage-popover__tiles is-stale" : "usage-popover__tiles");
-    if (usage.five_hour) addLimitTile(tiles, "five_hour", usage.five_hour, now);
-    if (usage.seven_day) addLimitTile(tiles, "seven_day", usage.seven_day, now);
+    if (usage.five_hour) limits.push(addLimitTile(tiles, "five_hour", usage.five_hour));
+    if (usage.seven_day) limits.push(addLimitTile(tiles, "seven_day", usage.seven_day));
+    paintLimits();
     if (stale) add(popover, "div", "usage-popover__hint", `Limits ${formatAsOfLabel(usage.captured_at, now)}`);
   } else {
     const tile = add(add(popover, "div", "usage-popover__tiles"), "div", "usage-popover__tile");
@@ -245,9 +263,11 @@ export function openUsagePopover(
     if (!popover.contains(target) && !anchor.contains(target)) dispose();
   };
   let outsideTimer: number | undefined;
+  const repaintTimer = window.setInterval(paintLimits, REPAINT_MS);
 
   function dispose(): void {
     window.clearTimeout(outsideTimer);
+    window.clearInterval(repaintTimer);
     document.removeEventListener("mousedown", onOutsideMousedown);
     popover.remove();
     notifyOverlayClosed(dispose);

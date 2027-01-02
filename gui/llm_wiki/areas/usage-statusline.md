@@ -41,6 +41,7 @@ The status bar shows Claude plan usage and the context use of the focused pane. 
 - The ctx rule: `renderUsageStatusItem` shows `ctx NN%` for kinds `pane` and `cwd`. It hides ctx for kind `latest`, and when `context.used_pct` is `null`.
 - The model rule: `renderUsageStatusItem` shows `model.display_name` (for example `Opus 5.5`) as a `.usage-model` badge. The badge is the first child, left of the pulse icon. It uses the same kinds as ctx. It hides when the trimmed name is empty.
 - The popover has two tiles, `5-hour` and `Weekly`: the percentage and the reset time. A tile is amber from `USAGE_WARN_PCT`. It has no bar.
+- The weekly tile shows the clock time of the reset. In the last hour (`RESET_SOON_S`) it counts down, as the 5-hour tile does, and the line of both tiles is amber. An open popover repaints the tiles every 30 s.
 - Data older than 15 min mutes the percentages and adds the line `Limits as of N m ago`. Fresh data shows no age.
 - Below the tiles: the total cost of the period, the period buttons `Today`, `7d` and `30d`, and one strip with the share of each project. The default is 30 days. Cowbell remembers the choice until the app quits.
 - The rows below the strip have the same order and colours. A hover on a row dims the other parts of the strip.
