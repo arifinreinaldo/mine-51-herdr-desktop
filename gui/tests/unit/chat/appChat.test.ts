@@ -1647,11 +1647,13 @@ describe("turn state", () => {
       expect([answer(), busy()]).toEqual([null, false]);
     });
 
-    it("shows none for another command than the one on the card", async () => {
+    it("shows the command of the screen when it is another one than in the transcript", async () => {
       shown = menu("rm -r src");
       await settle(1500);
-      expect(answer()).toBeNull();
-      expect(title()).toBe("Claude wants to run this command");
+      expect(answer()?.dialog).toBe(menu("rm -r src").dialog);
+      expect(title()).toBe("Claude asks this in the terminal");
+      expect(JSON.stringify(view().setFooter.mock.lastCall?.[1])).toContain("rm -r src");
+      expect(JSON.stringify(view().setFooter.mock.lastCall?.[1])).not.toContain("rm -r build");
     });
 
     it("says when no key went", async () => {

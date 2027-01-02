@@ -116,14 +116,16 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 
 ## Answer in Chat
 1. After each read of a blocked Chat, `readMenu` asks for the menu on the screen (`claude_menu`).
-2. `answerOf` compares the screen with the waiting calls of the transcript. If they agree, the card shows the options.
+2. `answerOf` compares the screen with the waiting calls of the transcript. If they agree, the card shows the request of the transcript with the options.
+   If they do not agree, the card shows the text of the prompt on the screen with the options.
 3. A click sends `answer_claude` with the text of the dialog. Rust reads the screen again and sends the key only if the text is the same. Else the code is `menu_changed`, and no key went.
 - The compare is necessary: a background agent can ask for one command while the transcript shows another one.
 - The numbers have no fixed meaning. "3" can be "No" or "switch to auto mode". Never send a number that does not come from the screen. The only exception is 0 (`DISMISS`), which sends Escape.
-- Chat offers options for `Bash`, `Write`, `Edit`, `AskUserQuestion` and `ExitPlanMode`. For another tool, a long diff or an unknown form, the user answers in the terminal.
+- Chat shows the request of the transcript for `Bash`, `Write`, `Edit`, `AskUserQuestion` and `ExitPlanMode`. For another tool, a long diff or an unknown form, the card shows the prompt of the screen.
+- If `parse_menu` cannot read the menu, the user answers in the terminal. Each blocked footer has the "Answer in Terminal" button.
 - "Type something else" and "Tell Claude what to change" open a box in Chat. `type_answer` (`agent_suspend.rs`) sends the number, waits for the cursor, sends the text with `pane send-text`, and sends Enter only when the screen shows the text. The same option with a checkbox opens the terminal.
 - A new question takes no click for 400 ms (`ARM_MS`), so a double click does not answer two questions.
-- Claude Code did not always write the waiting call to the transcript (seen with `--setting-sources project`). Then the card says "can't see".
+- Claude Code does not always write the waiting call to the transcript before the answer (seen with `--setting-sources project`, and with a permission prompt for `settings.json`). The card then shows the prompt of the screen. Without a menu it says "can't see".
 - The screens in `src-tauri/tests/fixtures/claude_menu` are from Claude Code 2.1.358.
 - "Dismiss" sends Escape through the same check (number 0, `DISMISS`). It pauses the queue, as a stop does.
 - A named session has its name, and maybe its tasks, below the keys (`is_session_tail`). Other text there means that the menu is old.

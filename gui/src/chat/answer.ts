@@ -1,7 +1,7 @@
 // Chat view: the options that the user can choose in Chat. Pure: no DOM, no Tauri.
-// The options come from the screen of Claude (`claude_menu.rs`), and the request comes from the transcript. A background
-// agent can ask for one command while the transcript shows another one. So Chat offers the options only when the
-// screen shows the same request as the card. Else the user answers in the terminal.
+// The options come from the screen of Claude (`claude_menu.rs`). The request comes from the transcript only when the
+// screen shows the same request. A background agent can ask for one command while the transcript shows another one,
+// and Claude Code can write the waiting call only after the answer. Then the card shows the prompt of the screen.
 
 import { list, obj, str, type ChatItem, type ToolCall } from "./transcript";
 import { requestOf, waitingCalls, type PendingRequest } from "./turn";
@@ -130,7 +130,25 @@ function askAnswer(menu: ClaudeMenu, call: ToolCall): Answer | null {
   return card(title, "question", [str(questions[at].question)], options as AnswerOption[]);
 }
 
-/** `null`: the user answers in the terminal. */
+const screenOptions = ({ options }: ClaudeMenu): AnswerOption[] =>
+  options.map((o) => {
+    const typed = Array.from(TYPED).find((label) => o.text.startsWith(label));
+    return option(o.number, typed ?? o.text, "", o.checked);
+  });
+
+/** The card shows the prompt of the screen itself, so the user sees what a button answers. */
+function screenAnswer(menu: ClaudeMenu): Answer {
+  const { dialog, submit } = menu;
+  const lines = dialog.split("\n");
+  // The last "1.": a command or a plan above the menu can hold a list of its own. As `parse_menu`.
+  const first = lines.map((line) => /^\s*1\. /.test(line)).lastIndexOf(true);
+  const title = "Claude asks this in the terminal";
+  const text = lines.slice(0, first < 0 ? lines.length : first).join("\n").trimEnd();
+  const request: PendingRequest = { title, calls: [{ title, parts: [{ kind: "code", text }] }] };
+  return { request, options: screenOptions(menu), submit, key: dialog, dialog };
+}
+
+/** `null`: the screen has no menu, so the user answers in the terminal. */
 export function answerOf(items: readonly ChatItem[], menu: ClaudeMenu | null): Answer | null {
   if (menu === null) return null;
   for (const call of waitingCalls(items)) {
@@ -138,12 +156,8 @@ export function answerOf(items: readonly ChatItem[], menu: ClaudeMenu | null): A
       const answer = askAnswer(menu, call);
       if (answer) return answer;
     } else if (shows(menu.dialog, call)) {
-      const options = menu.options.map((o) => {
-        const typed = Array.from(TYPED).find((label) => o.text.startsWith(label));
-        return option(o.number, typed ?? o.text, "", o.checked);
-      });
-      return { request: requestOf(call), options, submit: menu.submit, key: menu.dialog, dialog: menu.dialog };
+      return { request: requestOf(call), options: screenOptions(menu), submit: menu.submit, key: menu.dialog, dialog: menu.dialog };
     }
   }
-  return null;
+  return screenAnswer(menu);
 }

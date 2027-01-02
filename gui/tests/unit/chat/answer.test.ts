@@ -21,6 +21,9 @@ const items = (...calls: [string, unknown][]): ChatItem[] =>
 const COMMAND =
   'mkdir -p alpha && touch alpha/one.txt && echo "a long enough line of text to make the terminal wrap this command over more than one row" > alpha/two.txt';
 const YES_NO = ["Yes", "Yes, and switch to auto mode", "No"];
+const SCREEN = "Claude asks this in the terminal";
+/** The title of the card: `SCREEN` when no call of the transcript is the one on the screen. */
+const title = (calls: ChatItem[], shown: ClaudeMenu) => answerOf(calls, shown)?.request.title;
 
 describe("permission", () => {
   const bash = menu("bash", YES_NO);
@@ -31,13 +34,27 @@ describe("permission", () => {
     expect(answer?.request.title).toBe("Claude wants to run this command");
   });
 
-  it("offers none for another command: a background agent can ask for it", () => {
+  it("shows the screen, not another command: a background agent can ask for it", () => {
     for (const command of ["mkdir -p alpha", `${COMMAND} && ls`, "ls", ""]) {
-      expect(answerOf(items(["Bash", { command }]), bash)).toBeNull();
+      expect(title(items(["Bash", { command }]), bash)).toBe(SCREEN);
     }
-    expect(answerOf(items(["WebFetch", { url: "x" }]), bash)).toBeNull();
-    expect(answerOf([], bash)).toBeNull();
+    expect(title(items(["WebFetch", { url: "x" }]), bash)).toBe(SCREEN);
+  });
+
+  it("shows the prompt of the screen when the transcript has no waiting call", () => {
+    const answer = answerOf([], bash);
+    const [part] = answer!.request.calls[0].parts;
+    expect(answer?.request.title).toBe(SCREEN);
+    expect(part.text).toContain("Bash command");
+    expect(part.text).toContain("mkdir -p alpha");
+    expect(part.text).not.toContain("1. Yes"); // the options are buttons
+    expect(answer?.options.map((o) => o.label)).toEqual(YES_NO);
+    expect(answer?.dialog).toBe(bash.dialog); // Rust compares it before it sends a key
+  });
+
+  it("offers nothing without a menu on the screen", () => {
     expect(answerOf(items(["Bash", { command: COMMAND }]), null)).toBeNull();
+    expect(answerOf([], null)).toBeNull();
   });
 
   it("names the one call on the screen when more calls wait", () => {
@@ -47,22 +64,22 @@ describe("permission", () => {
   });
 
   it("checks the path and the text of a file", () => {
-    const write = (file_path: string, content: string) => answerOf(items(["Write", { file_path, content }]), menu("write", YES_NO));
-    expect(write("/p/hi.md", "hello,\nworld.\n")).not.toBeNull();
-    expect(write("/p/not-hi.md", "hello,\nworld.\n")).toBeNull();
-    expect(write("/p/hi.md", "hello,\nworld.\nrm")).toBeNull();
+    const write = (file_path: string, content: string) => title(items(["Write", { file_path, content }]), menu("write", YES_NO));
+    expect(write("/p/hi.md", "hello,\nworld.\n")).not.toBe(SCREEN);
+    expect(write("/p/not-hi.md", "hello,\nworld.\n")).toBe(SCREEN);
+    expect(write("/p/hi.md", "hello,\nworld.\nrm")).toBe(SCREEN);
     const edit = (file_path: string, old_string: string, new_string: string) =>
-      answerOf(items(["Edit", { file_path, old_string, new_string }]), menu("edit", YES_NO));
-    expect(edit("/p/hi.md", "hello", "goodbye")).toBeNull(); // only a part of the line: the terminal answers
-    expect(edit("/p/hi.md", "hello,", "goodbye,")).not.toBeNull();
-    expect(edit("/p/hi.md", "hello,", "other")).toBeNull();
-    expect(edit("/p/other.md", "hello,", "goodbye,")).toBeNull();
+      title(items(["Edit", { file_path, old_string, new_string }]), menu("edit", YES_NO));
+    expect(edit("/p/hi.md", "hello", "goodbye")).toBe(SCREEN); // only a part of the line
+    expect(edit("/p/hi.md", "hello,", "goodbye,")).not.toBe(SCREEN);
+    expect(edit("/p/hi.md", "hello,", "other")).toBe(SCREEN);
+    expect(edit("/p/other.md", "hello,", "goodbye,")).toBe(SCREEN);
   });
 
   it("offers the ways to start a plan, and the terminal for feedback", () => {
     const plan = menu("plan", ["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change shift+tab to approve with this feedback"]);
     expect(answerOf(items(["ExitPlanMode", { plan: "# P" }]), plan)?.options.map((o) => o.typed)).toEqual([false, false, true]);
-    expect(answerOf(items(["ExitPlanMode", { plan: "# P" }]), bash)).toBeNull();
+    expect(title(items(["ExitPlanMode", { plan: "# P" }]), bash)).toBe(SCREEN);
   });
 });
 
@@ -90,9 +107,9 @@ describe("question", () => {
     expect(answer?.options.map((o) => o.label)).toEqual(["Submit answers", "Cancel"]);
   });
 
-  it("offers none for another question or other options", () => {
-    expect(answerOf(items(["AskUserQuestion", { questions: [color] }]), tabs)).toBeNull();
+  it("shows the screen for another question or other options", () => {
+    expect(title(items(["AskUserQuestion", { questions: [color] }]), tabs)).toBe(SCREEN);
     const other = { ...fruits, options: [{ label: "Pear" }, { label: "Lime" }] };
-    expect(answerOf(items(["AskUserQuestion", { questions: [other] }]), tabs)).toBeNull();
+    expect(title(items(["AskUserQuestion", { questions: [other] }]), tabs)).toBe(SCREEN);
   });
 });
