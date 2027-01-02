@@ -25,6 +25,7 @@ One capture-phase router sends every key. It checks the shortcut table, then the
 - Unit tests always use the Windows table because Node has no "Macintosh" agent (`src/shortcuts.ts:493-494`).
 
 ## Edges
+- `pane.find` goes to the file viewer when it shows, then to the Chat of the focused pane, and else to the terminal (`src/appMenuBar.ts`).
 - Find File has no table entry. Only double-Shift opens it. Ctrl+F and Cmd+F inside the viewer open the viewer find bar (`src/appFiles.ts:184-186`).
 - The `run.*` shortcuts are Ctrl+Shift+F5 (Run), Ctrl+Shift+R (Hot Reload) and Alt+Shift+R (Hot Restart). Windows only: they are unbound on macOS. `onShortcut` calls `triggerRunAction`, which presses the toolbar button.
 - Alt+Left/Right and Alt+Up/Down are `altCombos` of `tab.previous`/`tab.next` and `workspace.previous`/`workspace.next`. They work the same on Windows and macOS (Option on macOS). `MAC_ENTRIES` lists them explicitly because it replaces `altCombos`. The four arrow codes are in `ALLOWED_ALT_ONLY_CODES`. `routeKeydown` claims them only while the terminal has focus, so tree, menu and `<select>` widgets keep their own arrow keys. Limit: the shell word-jump on Alt+Left/Right never reaches the terminal, on either platform. Cmd+Option+Arrow stays `pane.focus*`. Alt+Arrow does not cycle file tabs in `#file-viewer`: use Ctrl+Tab there.

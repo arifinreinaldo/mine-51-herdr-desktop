@@ -121,6 +121,8 @@ beforeEach(() => {
     onResume: vi.fn(),
     onOlder: vi.fn(),
     onNewest: vi.fn(),
+    onFind: vi.fn(async () => ({ items: [], more: false })),
+    onFindPage: vi.fn(),
     onSend: vi.fn(),
     onCloseGit: vi.fn(),
     onFixGit: vi.fn(),
@@ -266,6 +268,249 @@ describe("items", () => {
     expect(all("img, b")).toEqual([]);
     expect(one(".chat-request__code").textContent).toBe(HTML);
     expect(one(".chat__queue-text").textContent).toBe(HTML);
+  });
+});
+
+describe("find", () => {
+  let marks: Map<string, { ranges: Range[] }>;
+  const field = (): HTMLInputElement => one(".find-bar__input") as HTMLInputElement;
+  const count = (): string | null => one(".find-bar__count").textContent;
+  const current = (): string | undefined => marks.get("fv-find-current")?.ranges[0].toString();
+  const type = (query: string): void => {
+    field().value = query;
+    field().dispatchEvent(new Event("input"));
+  };
+  /** `found`: what the whole session has for the query. */
+  const search = async (query: string, ...found: ChatItem[]): Promise<void> => {
+    callbacks.onFind.mockResolvedValueOnce({ items: found, more: false });
+    type(query);
+    await vi.advanceTimersByTimeAsync(250);
+  };
+  const diff = (key: string, lines: readonly string[]): ChatItem =>
+    item(key, { kind: "diff", call: { name: "Edit", input: {} }, verb: "Edited", path: "/a.ts", diff: ["@@ -0,0 +1,30 @@", ...lines].join("\n"), added: 30, removed: 0 });
+  const long = (last: string): string[] => [...Array.from({ length: 29 }, (_, i) => `+${i}`), `+${last}`];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    marks = new Map();
+    vi.stubGlobal("CSS", { highlights: marks });
+    vi.stubGlobal(
+      "Highlight",
+      class {
+        ranges: Range[];
+        constructor(...ranges: Range[]) {
+          this.ranges = ranges;
+        }
+      },
+    );
+    Range.prototype.getBoundingClientRect = () => ({ top: 0, left: 0 }) as DOMRect; // jsdom has none
+  });
+
+  it("finds the text that Chat shows, not the text of the file", async () => {
+    const message = text("10:0", "**un**likely [docs](https://x.y/hidden)\n\n- one\n\n```ts\nconst a = 1;\n```");
+    show(message);
+    view.openFind();
+    expect(document.activeElement).toBe(field());
+    await search("Unlikely docs", message);
+    expect(callbacks.onFind).toHaveBeenLastCalledWith("Unlikely docs");
+    expect([count(), current()]).toEqual(["1/1", "unlikely docs"]);
+    await search("const a", message);
+    expect([count(), current()]).toEqual(["1/1", "const a"]);
+    for (const query of ["hidden", "**", "docs one", "Copy"]) {
+      await search(query, message);
+      expect([query, count(), current()]).toEqual([query, "0/0", undefined]);
+    }
+  });
+
+  it("starts at the newest match, and Enter goes to the older ones", async () => {
+    const items = [text("10:0", "cat cat"), item("20:user", { kind: "user", text: "a cat", images: [] })];
+    show(...items);
+    view.openFind();
+    await search("cat", ...items);
+    const at = (): unknown => [count(), marks.get("fv-find-current")?.ranges[0].startOffset];
+    expect(at()).toEqual(["1/3", 2]);
+    expect(marks.get("fv-find")?.ranges).toHaveLength(3);
+    press(field(), "Enter");
+    expect(at()).toEqual(["2/3", 4]);
+    press(field(), "Enter");
+    expect(at()).toEqual(["3/3", 0]);
+    press(field(), "Enter", { shiftKey: true });
+    expect(at()).toEqual(["2/3", 4]);
+    // Up goes to an older match, as Enter does. Down goes back.
+    one('.find-bar [aria-label^="Previous match"]').click();
+    expect(at()).toEqual(["3/3", 0]);
+    press(field(), "ArrowDown");
+    expect(at()).toEqual(["2/3", 4]);
+    one('.find-bar [aria-label^="Next match"]').click();
+    expect(at()).toEqual(["1/3", 2]);
+    press(field(), "ArrowUp");
+    expect(at()).toEqual(["2/3", 4]);
+  });
+
+  it("opens the part that hides a match, and does not search the output of a command", async () => {
+    const command = [...Array(29).fill("echo"), "needle"].join("\n");
+    const output = Array(30).fill("needle").join("\n");
+    const items = [tool("10:0", { input: command, detail: command, output }), diff("20:0", long("needle"))];
+    show(...items);
+    view.openFind();
+    await search("needle", ...items);
+    expect([count(), current()]).toEqual(["1/2", "needle"]);
+    expect(all("details").map((node) => (node as HTMLDetailsElement).open)).toEqual([false, true]);
+    press(field(), "Enter");
+    expect([count(), current()]).toEqual(["2/2", "needle"]);
+    expect(one(".chat-tool__command").textContent).toBe(command);
+    expect(one(".chat-tool .chat-short__more span").textContent).toBe("Showing 16 of 30 lines"); // the output
+    await search("@@", ...items); // the head of a hunk is not a line of the file
+    expect(count()).toBe("0/0");
+  });
+
+  it("marks a match again after the user opens its row or all of its lines", async () => {
+    const items = [tool("10:0", { input: "needle" }), text("20:0", ["```", ...Array(29).fill("x"), "needle", "```"].join("\n")), text("30:0", "needle")];
+    show(...items);
+    view.openFind();
+    await search("needle", ...items);
+    const marked = (): number | undefined => marks.get("fv-find")?.ranges.length;
+    expect([count(), marked()]).toEqual(["1/3", 1]);
+    const row = one("details") as HTMLDetailsElement;
+    row.open = true;
+    row.dispatchEvent(new Event("toggle"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(marked()).toBe(2);
+    one(".chat-short__more button").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(marked()).toBe(3);
+  });
+
+  it("puts the match in the middle, and a long line of code too", async () => {
+    Range.prototype.getBoundingClientRect = () => ({ top: 500, left: 400 }) as DOMRect;
+    const message = text("10:0", "```\nneedle\n```");
+    show(message);
+    view.openFind();
+    await search("needle", message);
+    expect(one(".chat__log").scrollTop).toBe(500 - 62.5 / 2); // the log is 62.5 px high and 100 px wide
+    expect(one(".chat-code__body").scrollLeft).toBe(400 - 50);
+  });
+
+  it("gives the time back during a long search, and stops when the query changes", async () => {
+    const items = [text("10:0", "cat"), text("20:0", "cat"), text("30:0", "cat")];
+    show(...items);
+    view.openFind();
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 20)); // each row takes too long
+    callbacks.onFind.mockResolvedValueOnce({ items, more: false });
+    type("cat");
+    await vi.advanceTimersByTimeAsync(249);
+    await vi.advanceTimersToNextTimerAsync();
+    expect(count()).toBe("Searching…");
+    await search("dog");
+    expect(count()).toBe("0/0");
+    await search("cat", ...items);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(count()).toBe("1/3");
+    clock.mockRestore();
+  });
+
+  it("asks once for the page of a match outside the lines, and goes there when it comes", async () => {
+    view.setItems([text("500:0", "new")], { older: true, newer: false });
+    view.openFind();
+    await search("needle", text("100:0", "needle"));
+    expect(callbacks.onFindPage.mock.calls).toEqual([[100]]);
+    expect(count()).toBe("Loading…");
+    view.setItems([text("500:0", "new"), text("600:0", "newer")], { older: true, newer: false });
+    expect(callbacks.onFindPage).toHaveBeenCalledTimes(1);
+    view.pageFailed();
+    expect(count()).toBe("Can't load");
+    press(field(), "Enter");
+    expect(count()).toBe("Loading…");
+    expect(callbacks.onFindPage.mock.calls).toEqual([[100], [100]]);
+    view.setItems([text("90:0", "a"), text("100:0", "needle"), text("110:0", "b")], { older: true, newer: true });
+    expect([count(), current()]).toEqual(["1/1", "needle"]);
+  });
+
+  it("drops the page of a match that the user left", async () => {
+    const wait = async (): Promise<void> => {
+      view.setItems([text("500:0", "new")], { older: true, newer: false });
+      view.openFind();
+      await search("needle", text("100:0", "needle"));
+      expect(callbacks.onFindPage).toHaveBeenLastCalledWith(100);
+    };
+    for (const leave of [() => press(field(), "Escape"), () => type("other"), () => view.sent(""), () => view.place(null)]) {
+      await wait();
+      leave();
+      expect(callbacks.onFindPage).toHaveBeenLastCalledWith(null);
+    }
+  });
+
+  it("does not come back to a match after the user went to the newest messages", async () => {
+    view.setItems([text("500:0", "new")], { older: true, newer: true });
+    view.openFind();
+    await search("needle", text("100:0", "needle"));
+    const place = vi.spyOn(Range.prototype, "getBoundingClientRect");
+    one(".chat__pill").click();
+    expect(count()).toBe("1/1");
+    view.setItems([text("100:0", "needle")], { older: true, newer: true });
+    expect(place).not.toHaveBeenCalled(); // no scroll to the match
+  });
+
+  it("drops a match that Chat does not show", async () => {
+    show(text("500:0", "clear"));
+    view.openFind();
+    await search("clear", item("0:user", { kind: "user", text: "/clear", images: [] }), text("500:0", "clear"));
+    press(field(), "Enter");
+    expect([count(), current()]).toEqual(["1/1", "clear"]);
+    expect(callbacks.onFindPage).not.toHaveBeenCalled();
+  });
+
+  it("asks for the page of the next match after one that Chat does not show", async () => {
+    const tail = text("500:0", "clear");
+    view.setItems([tail], { older: true, newer: false });
+    view.openFind();
+    await search("clear", item("0:user", { kind: "user", text: "/clear", images: [] }), tail);
+    press(field(), "Enter");
+    expect(callbacks.onFindPage.mock.calls).toEqual([[0]]);
+    view.setItems([text("10:0", "first")], { older: false, newer: true }); // the page has the line, but not as a row
+    expect(callbacks.onFindPage).toHaveBeenLastCalledWith(500);
+    view.setItems([tail], { older: true, newer: false });
+    expect([count(), current()]).toEqual(["1/1", "clear"]);
+  });
+
+  it("drops the answer to an older query, and tells a failure", async () => {
+    show(text("10:0", "one two"));
+    view.openFind();
+    let late!: (value: object) => void;
+    callbacks.onFind.mockReturnValueOnce(new Promise((resolve) => (late = resolve)));
+    type("one");
+    await vi.advanceTimersByTimeAsync(250);
+    await search("two", text("10:0", "one two"));
+    late({ items: [text("10:0", "one two")], more: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect([count(), current()]).toEqual(["1/1", "two"]);
+    callbacks.onFind.mockRejectedValueOnce({ code: "io_error" });
+    type("x");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(count()).toBe("Can't search");
+  });
+
+  it("closes with Esc, and when the Chat leaves the screen or changes its session", async () => {
+    const open = async (): Promise<void> => {
+      show(text("10:0", "needle"));
+      view.openFind();
+      await search("needle", text("10:0", "needle"));
+      expect(current()).toBe("needle");
+    };
+    const isClosed = (): void => expect([all(".find-bar").length, marks.size]).toEqual([0, 0]);
+    await open();
+    press(field(), "Escape");
+    isClosed();
+    expect(document.activeElement).toBe(one(".chat__composer textarea"));
+    await open();
+    show();
+    isClosed();
+    await open();
+    view.place(null);
+    isClosed();
+    view.openFind(); // hidden
+    isClosed();
   });
 });
 
@@ -1269,6 +1514,29 @@ describe("scroll place", () => {
     one(".chat__log").dispatchEvent(new Event("scroll"));
   };
 
+  it("keeps a match near the end in place, and follows again after Find closes", async () => {
+    vi.useFakeTimers();
+    Range.prototype.getBoundingClientRect = () => ({ top: 150, left: 0 }) as DOMRect; // the middle: no scroll
+    const find = async (): Promise<void> => {
+      view.openFind();
+      const field = one(".find-bar__input") as HTMLInputElement;
+      callbacks.onFind.mockResolvedValueOnce({ items: range(0, 10), more: false });
+      field.value = "m9";
+      field.dispatchEvent(new Event("input"));
+      await vi.advanceTimersByTimeAsync(250);
+    };
+    show(...range(0, 10));
+    await find();
+    press(one(".find-bar__input"), "Escape");
+    show(...range(0, 12));
+    expect(scrollTop).toBe(900);
+
+    await find();
+    scrollTo(900); // the event of the scroll to the match
+    show(...range(0, 14));
+    expect(scrollTop).toBe(900);
+  });
+
   beforeEach(() => {
     scrollTop = 0;
     layout();
@@ -1315,6 +1583,13 @@ describe("scroll place", () => {
     show(...items(5, 20));
     expect(all(".chat-text")[5]).toBe(first);
     expect(first.getBoundingClientRect().top).toBe(40);
+  });
+
+  it("counts no new messages when a page of old ones reaches the end", () => {
+    view.setItems(range(10, 20), { older: true, newer: true });
+    scrollTo(350);
+    view.setItems(range(15, 30), { older: true, newer: false });
+    expect(one(".chat__pill").hidden).toBe(true);
   });
 
   it("clears the count when the user scrolls to the end", () => {

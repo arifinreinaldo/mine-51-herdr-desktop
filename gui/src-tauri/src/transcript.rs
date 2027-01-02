@@ -4,7 +4,7 @@
 //! Transcript text is private and untrusted. This module never logs it, and it cuts large data
 //! before IPC: the page gets image positions, not image bytes.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -22,6 +22,8 @@ use crate::usage_history::{at_line_start, read_new_lines};
 
 /// The most lines in one answer.
 const PAGE_LINES: usize = 200;
+/// The most lines in the answer of a search.
+const MAX_FOUND: usize = 1000;
 const MAX_STRING_BYTES: usize = 256 * 1024;
 const HOOK_CHARS: usize = 1000;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -68,6 +70,8 @@ pub struct TranscriptChunk {
     pub replace: bool,
     /// The file has older lines that are not in this answer.
     pub more: bool,
+    /// The file has newer lines that are not in this answer. Only a page around a line has this.
+    pub newer: bool,
     /// The offset after the last complete line: the next `after`.
     pub end: u64,
     pub lines: Vec<TranscriptLine>,
@@ -397,6 +401,121 @@ fn read_window(
     Ok(TranscriptChunk {
         replace: after.is_some() && (resume.is_none() || more),
         more,
+        newer: false,
+        end,
+        lines,
+    })
+}
+
+/// The page that has the line at `around` in its middle.
+fn read_around(path: &Path, around: u64) -> Result<TranscriptChunk, ApiError> {
+    let mut offset = around;
+    let mut end = around;
+    let mut wanted = 0;
+    let mut stop = None;
+    read_new_lines(path, &mut end, |line| {
+        if stop.is_none() && classify(line) != Class::Skip {
+            wanted += 1;
+            if wanted > PAGE_LINES / 2 {
+                stop = Some(offset);
+            }
+        }
+        offset += line.len() as u64;
+    })
+    .map_err(read_error)?;
+    let chunk = read_window(path, None, stop)?;
+    Ok(TranscriptChunk {
+        newer: stop.is_some(),
+        ..chunk
+    })
+}
+
+/// Whether the messages, the commands and the diffs of a line have all the words. It compares only
+/// letters and digits, because the marks of Markdown do not show.
+fn may_show(entry: &Value, words: &[String]) -> bool {
+    let mut text = String::new();
+    for pointer in ["/message/content", "/attachment/prompt", "/content"] {
+        let content = entry.pointer(pointer);
+        text.push_str(content.and_then(Value::as_str).unwrap_or_default());
+        for block in content.and_then(Value::as_array).into_iter().flatten() {
+            for part in ["/text", "/input/command", "/input/content"] {
+                let part = block.pointer(part).and_then(Value::as_str);
+                text.push_str(part.unwrap_or_default());
+            }
+        }
+    }
+    let patch = entry.pointer("/toolUseResult/structuredPatch");
+    for hunk in patch.and_then(Value::as_array).into_iter().flatten() {
+        text.push_str(&hunk["lines"].to_string());
+    }
+    // The output of a tool has no text that Find covers.
+    if text.is_empty() {
+        return false;
+    }
+    let text = text.to_lowercase();
+    let text: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    words.iter().all(|word| text.contains(word.as_str()))
+}
+
+/// The newest lines that can show `query`. The page decides, because only it knows what Chat shows.
+/// An edit gives the line of its call and the line of its result: the page needs both for a diff.
+// ponytail: a query without a letter or a digit gives the newest lines, and a word that goes on
+// after a link is not found.
+fn search_lines(path: &Path, query: &str) -> Result<TranscriptChunk, ApiError> {
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut found: BTreeMap<u64, Value> = BTreeMap::new();
+    // The edits without a result yet, by id.
+    let mut edits: HashMap<String, (u64, Value)> = HashMap::new();
+    let mut more = false;
+    let mut offset = 0;
+    let mut end = 0;
+    read_new_lines(path, &mut end, |line| {
+        let at = offset;
+        offset += line.len() as u64;
+        if classify(line) != Class::Show {
+            return;
+        }
+        let Ok(entry) = serde_json::from_slice(line).map(slim) else {
+            return;
+        };
+        let mut wanted = may_show(&entry, &words);
+        let blocks = entry["message"]["content"].as_array();
+        for block in blocks.into_iter().flatten() {
+            let id = |key: &str| block[key].as_str().unwrap_or_default().to_string();
+            if matches!(block["name"].as_str(), Some("Edit" | "Write")) {
+                edits.insert(id("id"), (at, entry.clone()));
+            } else if let Some((call_at, call)) = edits.remove(&id("tool_use_id")) {
+                if wanted || may_show(&call, &words) {
+                    found.insert(call_at, call);
+                    wanted = true;
+                }
+            }
+        }
+        if wanted {
+            found.insert(at, entry);
+        }
+        while found.len() > MAX_FOUND {
+            found.pop_first();
+            more = true;
+        }
+    })
+    .map_err(read_error)?;
+    let lines = found
+        .into_iter()
+        .map(|(offset, entry)| TranscriptLine {
+            offset,
+            entry: Some(entry),
+        })
+        .collect();
+    Ok(TranscriptChunk {
+        replace: false,
+        more,
+        newer: false,
         end,
         lines,
     })
@@ -738,10 +857,26 @@ pub async fn transcript_read(
     session_id: String,
     after: Option<u64>,
     before: Option<u64>,
+    around: Option<u64>,
 ) -> Result<TranscriptChunk, ApiError> {
     blocking(move || {
         let path = find_transcript(&default_projects_dir(), &session_id)?;
-        read_window(&path, after, before)
+        match around {
+            Some(at) => read_around(&path, at),
+            None => read_window(&path, after, before),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn transcript_search(
+    session_id: String,
+    query: String,
+) -> Result<TranscriptChunk, ApiError> {
+    blocking(move || {
+        let path = find_transcript(&default_projects_dir(), &session_id)?;
+        search_lines(&path, &query)
     })
     .await
 }
@@ -960,6 +1095,94 @@ mod tests {
         // More new lines than one page: the page must drop what it holds.
         let jump = read_window(&path, Some(0), None).unwrap();
         assert!(jump.replace && jump.more);
+    }
+
+    #[test]
+    fn a_page_around_a_line_has_it_in_the_middle() {
+        let all: Vec<String> = (0..450).map(|i| user(&i.to_string())).collect();
+        let path = write("around", &all.concat());
+        let page = |i: usize| read_around(&path, all[..i].concat().len() as u64).unwrap();
+
+        let middle = page(200);
+        assert_eq!(middle.lines.len(), PAGE_LINES);
+        assert_eq!((texts(&middle)[0], texts(&middle)[100]), ("100", "200"));
+        assert!(middle.more && middle.newer && !middle.replace);
+
+        let first = page(0);
+        assert_eq!((first.lines.len(), texts(&first)[0]), (100, "0"));
+        assert!(!first.more && first.newer);
+
+        // The page has the end of the file, so Chat can follow it from here.
+        let last = page(449);
+        assert_eq!((last.lines.len(), texts(&last)[199]), (PAGE_LINES, "449"));
+        assert!(last.more && !last.newer);
+        assert_eq!(last.end, all.concat().len() as u64);
+    }
+
+    #[test]
+    fn a_search_gives_the_lines_that_can_show_the_words() {
+        let line = |v: Value| v.to_string() + "\n";
+        let claude = |block: Value| {
+            line(
+                json!({ "type": "assistant", "message": { "role": "assistant", "model": "opus", "content": [block] } }),
+            )
+        };
+        let result = |id: &str, extra: Value| {
+            line(
+                json!({ "type": "user", "toolUseResult": extra, "message": { "role": "user", "content": [
+                    { "type": "tool_result", "tool_use_id": id, "content": [{ "type": "text", "text": "output" }] },
+                ] } }),
+            )
+        };
+        let call = |id: &str, name: &str, input: Value| {
+            claude(json!({ "type": "tool_use", "id": id, "name": name, "input": input }))
+        };
+        let lines = [
+            user("Fix the **un**likely bug"),
+            claude(json!({ "type": "text", "text": "See [the docs](http://x), please" })),
+            call("b", "Bash", json!({ "command": "ls Folder" })),
+            result("b", json!({})),
+            call("e", "Edit", json!({ "file_path": "/a", "new_string": "x" })),
+            result(
+                "e",
+                json!({ "structuredPatch": [{ "oldStart": 1, "lines": [" near", "+x"] }] }),
+            ),
+            call("w", "Write", json!({ "content": "fresh" })),
+            result("w", json!({ "type": "create" })),
+        ];
+        let path = write("search", &lines.concat());
+        let found = |query: &str| -> Vec<usize> {
+            let chunk = search_lines(&path, query).unwrap();
+            assert!(!chunk.more);
+            let index =
+                |at: u64| (0..lines.len()).find(|&i| lines[..i].concat().len() as u64 == at);
+            chunk
+                .lines
+                .iter()
+                .map(|l| index(l.offset).unwrap())
+                .collect()
+        };
+        assert_eq!(found("UNLIKELY bug"), [0]);
+        assert_eq!(found("docs, please"), [1]);
+        assert_eq!(found("folder"), [2]);
+        // The call and the result of an edit, also when only one of them has the word.
+        assert_eq!(found("near"), [4, 5]);
+        assert_eq!(found("fresh"), [6, 7]);
+        for none in ["output", "assistant", "opus", "unlikely docs"] {
+            assert!(found(none).is_empty(), "{none}");
+        }
+        // No letter or digit: the page checks each line that has text. The output of Bash has none.
+        assert_eq!(found("=>"), [0, 1, 2, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn a_search_keeps_the_newest_lines() {
+        let all: String = (0..=MAX_FOUND)
+            .map(|i| user(&format!("word {i}")))
+            .collect();
+        let chunk = search_lines(&write("search-many", &all), "word").unwrap();
+        assert_eq!((chunk.lines.len(), chunk.more), (MAX_FOUND, true));
+        assert_eq!(texts(&chunk)[0], "word 1");
     }
 
     #[test]

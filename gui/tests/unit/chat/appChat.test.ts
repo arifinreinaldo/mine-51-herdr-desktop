@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   closeFindBar: vi.fn(),
   sendBoxes: { current: (_: PaneBox[]): void => {} },
   views: [] as unknown[],
+  /** The tests with the real view set it. */
+  realView: { current: null as ((callbacks: ChatCallbacks) => ChatView) | null },
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke, Channel: class {} }));
@@ -65,6 +67,7 @@ vi.mock("../../../src/paneChrome/paneChrome", () => ({
 vi.mock("../../../src/ui/chatView", async (original) => ({
   ...(await original<typeof import("../../../src/ui/chatView")>()),
   createChatView: (callbacks: ChatCallbacks) => {
+    if (mocks.realView.current) return mocks.realView.current(callbacks);
     const el = document.createElement("section");
     el.tabIndex = -1;
     el.hidden = true;
@@ -83,6 +86,9 @@ vi.mock("../../../src/ui/chatView", async (original) => ({
       reveal: vi.fn(),
       showSessions: vi.fn(),
       setItems: vi.fn(),
+      openFind: vi.fn(),
+      closeFind: vi.fn(),
+      pageFailed: vi.fn(),
       // jsdom keeps the focus on a hidden element; a browser moves it to `body`.
       place: vi.fn((box: PaneBox | null) => {
         el.hidden = box === null;
@@ -106,7 +112,7 @@ vi.mock("../../../src/ui/chatView", async (original) => ({
   },
 }));
 
-import { addFilesToChat, applyChatZoom, initChat, showChatDrop, toggleChat } from "../../../src/appChat";
+import { addFilesToChat, applyChatZoom, findInChat, initChat, showChatDrop, toggleChat } from "../../../src/appChat";
 import { chatLayerEl, diffViewEl, fileViewerEl, kanbanViewEl, keyboardCapture, mainEl } from "../../../src/appDom";
 import { appState } from "../../../src/appState";
 import { sendTextCommit } from "../../../src/appTerminalInput";
@@ -223,6 +229,210 @@ afterEach(async () => {
   publish({ panes: ["last"], agents: {}, focused: "last" }); // every Chat goes with its pane
   await settle();
   vi.useRealTimers();
+});
+
+describe("find", () => {
+  it("opens the bar of the focused Chat, but not under another view", async () => {
+    await open();
+    findInChat();
+    expect(view().openFind).toHaveBeenCalledTimes(1);
+    kanbanViewEl.hidden = false;
+    findInChat();
+    expect(view().openFind).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the items of the lines that can match, but not of a line that Chat did not read yet", async () => {
+    mocks.invoke.mockResolvedValueOnce(chunk([30]));
+    await open();
+    mocks.invoke.mockReturnValueOnce(deferred<object>().promise); // a read that takes long
+    await settle(1500);
+    mocks.invoke.mockResolvedValueOnce(chunk([30, 31], { more: true }));
+    const found = await view().callbacks.onFind("m3");
+    expect(mocks.invoke).toHaveBeenLastCalledWith("transcript_search", { sessionId: "s-p1", query: "m3" });
+    expect(found).toMatchObject({ more: true, items: [{ key: "30:user" }] });
+  });
+
+  it("drops a page that the user left, in the queue or on its way, and then reads the new lines", async () => {
+    mocks.invoke.mockResolvedValueOnce(chunk([900]));
+    await open();
+    const poll = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(poll.promise);
+    await settle(1500);
+    view().callbacks.onFindPage(0);
+    view().callbacks.onFindPage(null);
+    poll.resolve(chunk([], { end: 901 }));
+    await settle();
+    expect(reads()).toHaveLength(2);
+
+    const page = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(page.promise);
+    view().callbacks.onFindPage(0);
+    view().callbacks.onFindPage(null);
+    publish({ agents: { p1: { status: "working" }, p2: {} } }); // it asks for the new lines
+    page.resolve(chunk([0], { newer: true }));
+    mocks.invoke.mockImplementation(async (cmd: string) => (cmd === "transcript_read" ? chunk([901]) : undefined));
+    await settle();
+    expect(drawn()).toEqual(["m900", "m901"]);
+    expect(flags()).toMatchObject({ newer: false });
+  });
+
+  it("tells the view about a page that failed, and closes the bar when the file was replaced", async () => {
+    mocks.invoke.mockResolvedValueOnce(chunk([900]));
+    await open();
+    mocks.invoke.mockRejectedValueOnce({ code: "io_error" });
+    view().callbacks.onFindPage(0);
+    await settle();
+    expect(view().pageFailed).toHaveBeenCalledTimes(1);
+    expect(view().closeFind).not.toHaveBeenCalled();
+    mocks.invoke.mockResolvedValueOnce(chunk([5], { replace: true }));
+    await settle(1500);
+    expect(view().closeFind).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the bar open when the read only jumps forward over many new lines", async () => {
+    mocks.invoke.mockResolvedValueOnce(chunk([900], { end: 901 }));
+    await open();
+    mocks.invoke.mockResolvedValueOnce(chunk([5000], { replace: true, more: true }));
+    await settle(1500);
+    expect(view().closeFind).not.toHaveBeenCalled();
+  });
+
+  it("loads the page around a match, also at offset 0 and after the read that runs", async () => {
+    mocks.invoke.mockResolvedValueOnce(chunk([900, 910], { more: true }));
+    await open();
+    const poll = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(poll.promise);
+    await settle(1500);
+    view().callbacks.onFindPage(0);
+    expect(reads()).toHaveLength(2);
+    mocks.invoke.mockResolvedValueOnce(chunk([0, 10], { newer: true, end: 911 }));
+    poll.resolve(chunk([], { end: 911 }));
+    await settle();
+    expect(reads()[2]).toEqual({ sessionId: "s-p1", after: null, before: null, around: 0 });
+    expect(drawn()).toEqual(["m0", "m10"]);
+    expect(flags()).toMatchObject({ older: false, newer: true });
+    await settle(6000);
+    expect(reads()).toHaveLength(3); // a window of old lines does not follow the file
+
+    // A page that has the end of the file follows it again.
+    mocks.invoke.mockResolvedValueOnce(chunk([900, 910], { more: true, newer: false, end: 911 }));
+    view().callbacks.onFindPage(910);
+    await settle();
+    expect(flags()).toMatchObject({ older: true, newer: false });
+    await settle(1500);
+    expect(reads()[4]).toEqual({ sessionId: "s-p1", after: 911, before: null });
+  });
+
+  it("adds no new lines after a page of old lines", async () => {
+    mocks.invoke.mockResolvedValueOnce(chunk([900], { more: true }));
+    await open();
+    const page = deferred<object>();
+    mocks.invoke.mockReturnValueOnce(page.promise);
+    view().callbacks.onFindPage(0);
+    publish({ agents: { p1: { status: "working" }, p2: {} } }); // it asks for the new lines
+    page.resolve(chunk([0], { newer: true }));
+    await settle();
+    expect(reads()).toHaveLength(2);
+    expect(drawn()).toEqual(["m0"]);
+
+    publish({ agents: { p1: { status: "blocked" }, p2: {} } });
+    mocks.claimPane.mockReturnValueOnce(mocks.release);
+    view().callbacks.onAnswer({ dialog: "d" } as never, 1); // it reads too
+    await settle();
+    expect(mocks.release).toHaveBeenCalled();
+    expect(reads()).toHaveLength(2);
+  });
+});
+
+describe("find with the real view", () => {
+  const needle = (offset: number) => user(offset, "needle");
+  const el = <T extends HTMLElement>(selector: string): T => chatLayerEl.querySelector<T>(selector)!;
+  const shown = (): (string | null)[] => Array.from(chatLayerEl.querySelectorAll(".chat-user__text")).map((n) => n.textContent);
+  const count = (): string | null => el(".find-bar__count").textContent;
+  const press = (selector: string, key: string): boolean =>
+    el(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  /** The lines that the file gets after the first read, and the lines of the search. */
+  let added: ReturnType<typeof user>[] = [];
+  let found: ReturnType<typeof user>[] = [];
+  let page = deferred<object>();
+
+  beforeEach(async () => {
+    const real = await vi.importActual<typeof import("../../../src/ui/chatView")>("../../../src/ui/chatView");
+    mocks.realView.current = real.createChatView;
+    for (const name of ["IntersectionObserver", "ResizeObserver"]) {
+      vi.stubGlobal(name, class { observe() {} unobserve() {} disconnect() {} });
+    }
+    Range.prototype.getBoundingClientRect = () => ({ top: 0, left: 0 }) as DOMRect; // jsdom has none
+    added = [];
+    found = [needle(0), needle(910)];
+    page = deferred<object>();
+    mocks.invoke.mockImplementation(async (cmd: string, args?: { after?: number | null; around?: number }) => {
+      if (cmd === "transcript_search") return chunk([], { lines: found });
+      if (cmd !== "transcript_read") return undefined;
+      if (args?.around !== undefined) return page.promise;
+      const after = args?.after;
+      if (after == null) return chunk([], { lines: [user(900), needle(910)], more: true, end: 911 });
+      const lines = added.filter((line) => line.offset >= after);
+      return chunk([], { lines, end: lines.length > 0 ? lines[lines.length - 1].offset + 1 : after });
+    });
+    await open();
+    findInChat();
+    el<HTMLInputElement>(".find-bar__input").value = "needle";
+    el(".find-bar__input").dispatchEvent(new Event("input"));
+    await settle(250);
+  });
+
+  afterEach(() => {
+    mocks.realView.current = null;
+    vi.unstubAllGlobals();
+  });
+
+  const stepToOldPage = (): void => {
+    expect(count()).toBe("1/2");
+    press(".find-bar__input", "Enter");
+    expect(count()).toBe("Loading…");
+  };
+  const sendOldPage = async (): Promise<void> => {
+    page.resolve(chunk([], { lines: [needle(0), user(10)], newer: true, end: 911 }));
+    await settle();
+  };
+
+  it("goes to an old match", async () => {
+    stepToOldPage();
+    await sendOldPage();
+    expect([count(), shown()]).toEqual(["2/2", ["needle", "m10"]]);
+    expect(el(".chat__pill").textContent).toBe("Newest messages");
+  });
+
+  it("stays at the newest messages after Esc", async () => {
+    stepToOldPage();
+    press(".find-bar__input", "Escape");
+    await sendOldPage();
+    expect(shown()).toEqual(["m900", "needle"]);
+    added = [user(911, "later")];
+    await settle(1500);
+    expect(shown()).toEqual(["m900", "needle", "later"]);
+  });
+
+  it("shows a message that the user sends while an old page loads", async () => {
+    stepToOldPage();
+    const box = el<HTMLTextAreaElement>(".chat__composer textarea");
+    box.value = "hello";
+    box.dispatchEvent(new Event("input"));
+    added = [user(911, "hello")];
+    press(".chat__composer textarea", "Enter");
+    await settle();
+    await sendOldPage();
+    expect(shown()).toEqual(["m900", "needle", "hello"]);
+  });
+
+  it("finds the newest message before the next poll", async () => {
+    added = [needle(911)];
+    found = [needle(910), needle(911)];
+    findInChat();
+    await settle(250);
+    expect([count(), shown()]).toEqual(["1/2", ["m900", "needle", "needle"]]);
+  });
 });
 
 describe("polling", () => {

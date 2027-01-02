@@ -69,12 +69,15 @@ const WAIT_NOTE = "Wait until Claude finishes.";
 interface TranscriptChunk {
   replace: boolean;
   more: boolean;
+  /** Only for a page around a line: the file has newer lines than these. */
+  newer?: boolean;
   end: number;
   lines: TranscriptLine[];
 }
 
-/** follow: the new lines. older: the page before the first line. newest: the tail again. */
-type ReadKind = "follow" | "older" | "newest";
+/** follow: the new lines. older: the page before the first line. newest: the tail again. A number: the page around the
+ * line at this offset, and it can be 0. */
+type ReadKind = "follow" | "older" | "newest" | number;
 
 interface Chat {
   paneId: string;
@@ -130,6 +133,8 @@ interface Chat {
   queued: boolean;
   /** A read that waits for the current one. */
   next: ReadKind | null;
+  /** The place of the match that Find waits for. The page around another place comes too late. */
+  page: number | null;
 }
 
 /** The code of a failed send. The message stays in the box or in the queue. */
@@ -491,25 +496,32 @@ function trimHidden(chat: Chat): void {
 
 async function read(chat: Chat, kind: ReadKind): Promise<void> {
   const { sessionId, lines } = chat;
-  if (sessionId === null) return;
+  // New lines after a window of old lines would leave a gap.
+  if (sessionId === null || (kind === "follow" && chat.newer)) return;
   if (chat.reading) {
-    if (kind !== "follow" || chat.next === null) chat.next = kind;
+    // "older" must not drop the page that Find waits for.
+    const keepsPage = kind === "older" && typeof chat.next === "number";
+    if (chat.next === null || (kind !== "follow" && !keepsPage)) chat.next = kind;
     return;
   }
   const after = kind === "follow" ? chat.end : null;
   const before = kind === "older" ? (lines[0]?.offset ?? null) : null;
+  const around = typeof kind === "number" ? { around: kind } : {};
   const { changes } = chat;
   chat.reading = true;
   let chunk: TranscriptChunk | null = null;
   let code: unknown;
   try {
-    chunk = await invoke<TranscriptChunk>("transcript_read", { sessionId, after, before });
+    chunk = await invoke<TranscriptChunk>("transcript_read", { sessionId, after, before, ...around });
   } catch (err) {
     code = (err as { code?: unknown } | null)?.code;
   }
   chat.reading = false;
   if (!isOpen(chat)) return;
-  if (chat.sessionId === sessionId) {
+  const isLate = typeof kind === "number" && kind !== chat.page;
+  if (chat.sessionId === sessionId && !isLate) {
+    // `replace` without a jump forward: another file, so the matches are wrong. A long catch-up keeps them.
+    if (kind === "follow" && chunk?.replace && !((chunk.lines[0]?.offset ?? 0) >= (chat.end ?? 0))) chat.view.closeFind();
     const first = !chat.answered;
     const wasFailed = chat.failed;
     chat.answered = true;
@@ -517,14 +529,15 @@ async function read(chat: Chat, kind: ReadKind): Promise<void> {
     if (chunk) store(chat, kind, chunk);
     const changed = chunk !== null && (kind !== "follow" || chunk.replace || chunk.lines.length > 0);
     // An older page does not have the end of the file.
-    const fresh = chunk !== null && kind !== "older" && changes === chat.changes && !chat.fresh;
+    const fresh = chunk !== null && kind !== "older" && !chat.newer && changes === chat.changes && !chat.fresh;
     if (fresh) chat.fresh = true;
     if (first || changed || fresh || wasFailed !== chat.failed) draw(chat);
+    if (chunk === null && typeof kind === "number") chat.view.pageFailed();
     void readMenu(chat);
   }
   const { next } = chat;
   chat.next = null;
-  if (next) void read(chat, next);
+  if (next !== null) void read(chat, next); // 0 is a place too
 }
 
 function store(chat: Chat, kind: ReadKind, chunk: TranscriptChunk): void {
@@ -537,12 +550,12 @@ function store(chat: Chat, kind: ReadKind, chunk: TranscriptChunk): void {
     }
     return;
   }
-  const fresh = kind === "newest" || chat.end === null || chunk.replace;
+  const fresh = kind !== "follow" || chat.end === null || chunk.replace;
   chat.end = chunk.end;
   if (fresh) {
     chat.lines = chunk.lines;
     chat.older = chunk.more;
-    chat.newer = false;
+    chat.newer = chunk.newer ?? false;
     return;
   }
   chat.lines = [...chat.lines, ...chunk.lines];
@@ -1075,6 +1088,18 @@ function openChat(paneId: string, focus = true): void {
     onResume: () => void requestResume(paneId),
     onOlder: () => void read(chat, "older"),
     onNewest: () => void read(chat, "newest"),
+    onFind: async (query) => {
+      const { lines, more } = await invoke<TranscriptChunk>("transcript_search", { sessionId: chat.sessionId, query });
+      await read(chat, "follow"); // the newest match can be in a line that Chat did not read yet
+      // Another read can run now, so some lines still wait. Find would take them for lines that Chat does not show.
+      const known = chat.newer ? lines : lines.filter((line) => line.offset < (chat.end ?? 0));
+      return { items: parseTranscript(known, false), more };
+    },
+    onFindPage: (offset) => {
+      chat.page = offset;
+      if (offset !== null) void read(chat, offset);
+      else if (typeof chat.next === "number") chat.next = null; // the place is free for the read after a send
+    },
     onSend: (text) => void sendMessage(paneId, text),
     onCloseGit: (key) => closeGit(chat, key),
     onFixGit: (key, text) => {
@@ -1165,6 +1190,7 @@ function openChat(paneId: string, focus = true): void {
     reading: false,
     queued: false,
     next: null,
+    page: null,
   };
   view.el.addEventListener("pointerdown", () => {
     if (paneId !== focusedPaneId()) void api("pane.focus", { pane_id: paneId });
@@ -1221,6 +1247,14 @@ export function toggleChat(): void {
   closeFindBar();
   if (!chat) openChat(paneId);
   else if (chat.visible) chat.view.focus();
+}
+
+/** `pane.find` while the focused pane shows its Chat. */
+export function findInChat(): void {
+  const chat = chats.get(focusedPaneId() ?? "");
+  if (!chat || isCovered() || document.querySelector(DIALOGS)) return;
+  closeFindBar(); // an open terminal find bar would cover the bar of the Chat
+  chat.view.openFind();
 }
 
 /** App zoom: the Chat text grows as the terminal text does. */

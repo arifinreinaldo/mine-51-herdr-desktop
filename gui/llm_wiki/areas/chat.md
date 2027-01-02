@@ -5,8 +5,10 @@ Chat shows the Claude Code session of a pane as messages, over the terminal of t
 The user answers the questions and the permission prompts of Claude with buttons in Chat, or in the terminal.
 
 ## Key files
-- `src-tauri/src/transcript.rs` - five commands. The first three only read.
-  - `transcript_read(sessionId, after, before)` returns `{ replace, more, end, lines }`.
+- `src-tauri/src/transcript.rs` - seven commands. The first five only read.
+  - `transcript_read(sessionId, after, before, around)` returns `{ replace, more, newer, end, lines }`. With `around`, the page has that line in the middle. `newer` says that the file goes on after the page.
+  - `transcript_search(sessionId, query)` returns the newest 1,000 lines that can show the query. See "Find".
+  - `transcript_sessions(sessionId, cwd)` returns the other sessions of the folder, for `/resume`.
   - `transcript_image(sessionId, offset, index)` returns a data URL.
   - `chat_image_file(root, path)` returns the bytes of an image file.
   - `chat_save_pasted_image` takes the image as a raw body and returns the path of the saved file.
@@ -208,12 +210,30 @@ The line above the message box shows what Claude does (`docs/working-line-spec.m
 ## Focus and input
 - `appState.chatPanes` holds the panes whose Chat is visible. Only `appChat.ts` changes it.
 - `focusedPaneShowsChat()` guards each path that sends input to the terminal: keys, paste, file drop, scroll and clear. A new input path needs the same guard.
-- Find and Copy Mode do nothing on a pane that shows Chat.
+- Copy Mode does nothing on a pane that shows Chat. Find opens the find bar of the Chat.
 - `place()` adds the pane to `chatPanes` before it moves the focus. A blur can end an IME composition, and that text must not reach the terminal.
 - Menus and dialogs give the focus to the keyboard capture when they close. `syncFocus` then moves it to the visible Chat.
 - `syncFocus` does not take the focus from a text field, a dialog or a view that covers the pane.
 - A notice shows above the message box and its trays (`placeNotices` in `src/appApi.ts`).
 - `initChat` runs after `initSourceControl`, `initFiles` and `initKanban`. Their focus listeners must run first.
+
+## Find
+- The bar is in the Chat header, left of the Chat | Terminal switch. The file viewer has it at its top right.
+- `pane.find` (Cmd+F, Ctrl+Shift+F) opens the bar in the Chat of the focused pane (`findInChat`, `openFind`). It is the bar of the file viewer (`createFindBar` in `src/ui/viewerFind.ts`).
+- Find covers the whole session: the text of the user and of Claude, commands and diffs. It does not cover the output of tools, other tool rows, notes or the `@@` line of a hunk.
+- The newest match is number 1. Enter, ↑ and the up button go to an older match. Shift+Enter, ↓ and the down button go to a newer one.
+- The file has Markdown marks, and the screen does not. So `search_lines` (Rust) only picks the lines that can match, by letters and digits.
+- `hitsIn` (`src/ui/chatView.ts`) builds the row of each item as Chat shows it, and finds the matches there. `FIND_BLOCKS` names the searched parts. It works 12 ms at a time (`SLICE_MS`), and it stops when the query changes.
+- A match is the key of its item and a place in a block. The keys come from file offsets, so new messages do not change them.
+- A match outside the lines in memory asks for the page around it (`onFindPage`), and the count shows "Loading…". `setItems` then goes to the match (`hitWaits`). "Newest messages" leaves that page.
+- Esc, a new query and a sent message also leave the match. `onFindPage(null)` clears `chat.page`, and `read` drops a page that comes late. Else the old page replaces the newest messages.
+- A window of old lines takes no new lines. `read` ignores "follow" when `chat.newer` is true.
+- `onFind` reads the new lines after the search, so the newest match is in Chat. If another read runs then, `onFind` drops the lines that Chat did not read yet. Else Find takes them for lines that Chat hides.
+- Find opens the row of the current match. It presses "Show all" only when the match is in the cut part.
+- When the user opens a row or presses "Show all", a listener on the log marks the matches again. It waits for one task, because the row adds its text after the listener runs.
+- Memory: the bar keeps at most 1,000 matches and no text. Esc, another session, a replaced file, or a Chat that leaves the screen closes the bar and drops them.
+- The marks are one registry for the page, so a new find bar closes the open one.
+- Limits: new messages count after the next change of the text, or after Cmd+F again. A query without a letter or a digit covers the newest 1,000 lines.
 
 ## Width
 - The messages and the message box use the full width of the pane, with 16 px at each side.

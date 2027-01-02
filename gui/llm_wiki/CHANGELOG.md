@@ -2,6 +2,9 @@
 
 > One line per wiki update. Newest on top.
 
+## 2027-01-02 — Find in Chat
+- Cmd+F in a Chat searches the whole session. New command `transcript_search`, and `transcript_read` takes `around`. See [[chat]].
+
 ## 2027-01-01 — `install:mac` finds Cowbell from a Cowbell pane
 - macOS `pgrep` skips the parents of the shell. The script uses `pgrep -a`, so it quits the app before it replaces the bundle.
 

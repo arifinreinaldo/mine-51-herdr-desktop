@@ -2,6 +2,7 @@
 // close. The viewer renders only the rows near the viewport, so the search runs over the file, not over the DOM:
 // over the lines in memory (text mode), or through the backend `fs_search` after a pause in typing (paged mode).
 // The CSS Custom Highlight API marks the matches of the rendered rows, again after each row change.
+// Chat uses the same bar and the same marks for its own search (chatView.ts, "Find").
 
 import type { SearchResult } from "../files/filesApi";
 import { onViewerRows, viewerText, type ViewerText } from "./fileViewer";
@@ -35,12 +36,21 @@ export function stepIndex(current: number, count: number, step: 1 | -1): number 
 
 const ALL = "fv-find";
 const CURRENT = "fv-find-current";
-/** Paged mode: the pause after the last key before the backend search starts. */
-const SEARCH_DELAY_MS = 250;
+/** The pause after the last key before a backend search starts. */
+export const SEARCH_DELAY_MS = 250;
 
-let barEl: HTMLDivElement | null = null;
-let inputEl: HTMLInputElement | null = null;
-let countEl: HTMLSpanElement | null = null;
+export interface FindBar {
+  el: HTMLElement;
+  input: HTMLInputElement;
+  count: HTMLElement;
+  /** Takes the bar and its marks off the screen. */
+  remove(): void;
+}
+
+/** The marks are one registry for the page, so a new bar closes the open one. */
+let closeOpenBar: (() => void) | null = null;
+
+let bar: FindBar | null = null;
 let matches: LineMatch[] = [];
 let truncated = false; // paged mode: the backend stopped at its match limit
 let index = -1;
@@ -64,8 +74,87 @@ function highlights(): Registry | null {
     : null;
 }
 
+/** Marks all matches, and the current one in a stronger colour. */
+export function paintMarks(all: readonly Range[], current: Range | null): void {
+  const registry = highlights();
+  if (!registry) return;
+  registry.set(ALL, new Highlight(...all));
+  if (current) registry.set(CURRENT, new Highlight(current));
+  else registry.delete(CURRENT);
+}
+
+/** The bar: an input, a count, and buttons for up, down and close. `onClose(true)`: the user closed it, so the caller
+ * moves the focus. `up` is the step that goes up the page: Chat counts from the newest match, so there it is 1. */
+export function createFindBar(
+  label: string,
+  onInput: () => void,
+  onStep: (step: 1 | -1) => void,
+  onClose: (byKey: boolean) => void,
+  up: 1 | -1 = -1,
+): FindBar {
+  closeOpenBar?.();
+  const close = (): void => onClose(false);
+  closeOpenBar = close;
+  const el = document.createElement("div");
+  el.className = "find-bar fv-find-bar";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "find-bar__input";
+  input.placeholder = label;
+  input.setAttribute("aria-label", label);
+  const count = document.createElement("span");
+  count.className = "find-bar__count";
+  const button = (icon: string, title: string, run: () => void): HTMLButtonElement => {
+    const node = document.createElement("button");
+    node.type = "button";
+    node.className = "find-bar__btn";
+    node.title = title;
+    node.setAttribute("aria-label", title);
+    const glyph = document.createElement("i");
+    glyph.className = `codicon codicon-${icon}`;
+    node.append(glyph);
+    node.addEventListener("mousedown", (event) => event.preventDefault()); // the focus stays in the input
+    node.addEventListener("click", run);
+    return node;
+  };
+  el.append(
+    input,
+    count,
+    button("arrow-up", `Previous match (${up === 1 ? "Enter" : "Shift+Enter"})`, () => onStep(up)),
+    button("arrow-down", `Next match (${up === 1 ? "Shift+Enter" : "Enter"})`, () => onStep(up === 1 ? -1 : 1)),
+    button("close", "Close (Esc)", () => onClose(true)),
+  );
+  input.addEventListener("input", onInput);
+  el.addEventListener("keydown", (event) => {
+    event.stopPropagation(); // Esc must not also hide the viewer; keys must not reach the terminal
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose(true);
+    } else if (event.target !== input) {
+      return; // Enter on a button presses it
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      onStep(event.shiftKey ? -1 : 1);
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      onStep(event.key === "ArrowUp" ? up : up === 1 ? -1 : 1);
+    }
+  });
+  return {
+    el,
+    input,
+    count,
+    remove() {
+      el.remove();
+      highlights()?.delete(ALL);
+      highlights()?.delete(CURRENT);
+      if (closeOpenBar === close) closeOpenBar = null; // it would hold a closed Chat in memory
+    },
+  };
+}
+
 /** A DOM range over `[start, end)` of a line element's text, across its token spans. */
-function rangeIn(lineEl: Element, start: number, end: number): Range | null {
+export function rangeIn(lineEl: Element, start: number, end: number): Range | null {
   const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let offset = 0;
@@ -86,9 +175,9 @@ function rangeIn(lineEl: Element, start: number, end: number): Range | null {
 }
 
 function showCount(): void {
-  if (!countEl) return;
+  if (!bar) return;
   const counted = `${matches.length === 0 ? 0 : index + 1}/${matches.length}${truncated ? "+" : ""}`;
-  countEl.textContent = pending ? "Searching…" : (failure ?? (inputEl?.value ? counted : ""));
+  bar.count.textContent = pending ? "Searching…" : (failure ?? (bar.input.value ? counted : ""));
 }
 
 /** Marks the matches of the rendered rows. The viewer calls it after each row change (`onViewerRows`). */
@@ -99,14 +188,13 @@ function mark(): void {
     // keeps its matches: a backend search on each refresh of a growing log would not end before the next refresh.
     searched = text;
     if (text?.lines) {
-      matches = findMatches(text.lines, inputEl?.value ?? "");
+      matches = findMatches(text.lines, bar?.input.value ?? "");
       index = matches.length === 0 ? -1 : Math.min(Math.max(index, 0), matches.length - 1);
       showCount();
     }
   }
-  const registry = highlights();
-  if (!registry) return;
-  const rows = Array.from(barEl?.parentElement?.querySelectorAll<HTMLElement>(".fv-line") ?? []);
+  if (!highlights()) return;
+  const rows = Array.from(bar?.el.parentElement?.querySelectorAll<HTMLElement>(".fv-line") ?? []);
   // The rows are consecutive lines, and the matches are in line order: find the first match of the first row.
   const first = rows.length > 0 ? Number(rows[0].dataset.line) : 0;
   let k = 0;
@@ -128,9 +216,7 @@ function mark(): void {
       if (k === index) current = range;
     }
   }
-  registry.set(ALL, new Highlight(...all));
-  if (current) registry.set(CURRENT, new Highlight(current));
-  else registry.delete(CURRENT);
+  paintMarks(all, current);
 }
 
 /** Updates the count. With `scroll`, puts the line of the current match in the middle of the viewport. */
@@ -155,7 +241,7 @@ function cancelBackend(): void {
 
 function search(): void {
   const text = viewerText();
-  const query = inputEl?.value ?? "";
+  const query = bar?.input.value ?? "";
   const backend = text?.search;
   searched = text;
   clearTimeout(searchTimer);
@@ -190,59 +276,40 @@ function search(): void {
   }, SEARCH_DELAY_MS);
 }
 
+function step(by: 1 | -1): void {
+  if (pending) return; // the matches of the last query are gone
+  index = stepIndex(index, matches.length, by);
+  show(true);
+}
+
 export function isViewerFindOpen(): boolean {
-  return barEl !== null;
+  return bar !== null;
 }
 
 /** Opens (or refocuses) the bar in `viewer`; with text selected in the viewer, searches for it. */
 export function openViewerFind(viewer: HTMLElement): void {
   const selected = window.getSelection()?.toString() ?? "";
-  if (!barEl || !viewer.contains(barEl)) {
+  if (!bar || !viewer.contains(bar.el)) {
     closeViewerFind();
-    const bar = document.createElement("div");
-    bar.className = "find-bar fv-find-bar";
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "find-bar__input";
-    input.placeholder = "Find in file";
-    input.setAttribute("aria-label", "Find in file");
-    const count = document.createElement("span");
-    count.className = "find-bar__count";
-    bar.append(input, count);
-    input.addEventListener("input", search);
-    input.addEventListener("keydown", (event) => {
-      event.stopPropagation(); // Esc must not also hide the viewer; keys must not reach the terminal
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeViewerFind();
-        viewer.focus();
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        if (pending) return; // the matches of the last query are gone
-        index = stepIndex(index, matches.length, event.shiftKey ? -1 : 1);
-        show(true);
-      }
+    bar = createFindBar("Find in file", search, step, (byKey) => {
+      closeViewerFind();
+      if (byKey) viewer.focus();
     });
-    viewer.appendChild(bar);
-    barEl = bar;
-    inputEl = input;
-    countEl = count;
+    viewer.appendChild(bar.el);
     onViewerRows(mark);
   }
-  if (selected && !selected.includes("\n") && inputEl) {
-    inputEl.value = selected;
+  if (selected && !selected.includes("\n")) {
+    bar.input.value = selected;
     search();
   }
-  inputEl?.focus();
-  inputEl?.select();
+  bar.input.focus();
+  bar.input.select();
 }
 
 /** Closes the bar, clears the marks and stops a backend search; called on Esc, on a full render and when the viewer hides. */
 export function closeViewerFind(): void {
-  barEl?.remove();
-  barEl = null;
-  inputEl = null;
-  countEl = null;
+  bar?.remove();
+  bar = null;
   matches = [];
   truncated = false;
   index = -1;
@@ -253,6 +320,4 @@ export function closeViewerFind(): void {
   ++searchSeq;
   cancelBackend();
   onViewerRows(null);
-  highlights()?.delete(ALL);
-  highlights()?.delete(CURRENT);
 }

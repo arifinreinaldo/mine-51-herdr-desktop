@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SearchResult } from "../../../src/files/filesApi";
 import { renderFileViewer, type ViewerContent } from "../../../src/ui/fileViewer";
-import { closeViewerFind, findMatches, isViewerFindOpen, openViewerFind, stepIndex } from "../../../src/ui/viewerFind";
+import { closeViewerFind, createFindBar, findMatches, isViewerFindOpen, openViewerFind, stepIndex } from "../../../src/ui/viewerFind";
 
 describe("findMatches", () => {
   it("finds every case-insensitive match, in line order", () => {
@@ -85,9 +85,9 @@ describe("the bar", () => {
     const input = root.querySelector<HTMLInputElement>(".find-bar__input")!;
     type(root, "return");
     expect(count(root)).toBe("1/2");
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(count(root)).toBe("2/2");
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
     expect(count(root)).toBe("1/2");
     type(root, "zzz");
     expect(count(root)).toBe("0/0");
@@ -152,7 +152,7 @@ describe("the bar", () => {
     type(root, "90");
     expect(queries).toEqual([]);
     expect(count(root)).toBe("Searching…");
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); // no old matches to step
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); // no old matches to step
     expect(count(root)).toBe("Searching…");
     await vi.advanceTimersByTimeAsync(300);
     expect(queries).toEqual(["90"]);
@@ -198,6 +198,18 @@ describe("the bar", () => {
     expect(isViewerFindOpen()).toBe(false);
     expect(root.querySelector(".find-bar")).toBeNull();
     expect(reached).toBe(false);
+  });
+
+  it("a new bar closes the open one, because the marks are for the whole page", () => {
+    const root = viewer(text("x"));
+    openViewerFind(root);
+    const closed = vi.fn();
+    const bar = createFindBar("Find", vi.fn(), vi.fn(), closed);
+    expect(isViewerFindOpen()).toBe(false);
+    openViewerFind(root);
+    expect(closed.mock.calls).toEqual([[false]]);
+    bar.remove();
+    expect(isViewerFindOpen()).toBe(true);
   });
 
   it("opening twice keeps one bar", () => {

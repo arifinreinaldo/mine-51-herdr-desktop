@@ -180,6 +180,7 @@ pub fn run(start: Instant) {
             kanban::kanban_finish,
             transcript::transcript_read,
             transcript::transcript_sessions,
+            transcript::transcript_search,
             transcript::transcript_image,
             transcript::chat_image_file,
             transcript::chat_save_pasted_image,

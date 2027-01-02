@@ -4267,6 +4267,72 @@ body.db-inspector ::selection {
 .fv-find-bar {
   top: 8px;
   right: 16px;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.fv-find-bar:focus-within {
+  border-color: var(--focusBorder);
+}
+
+/* In Chat the bar is part of the header. It shrinks in a narrow pane. */
+.chat__header .fv-find-bar {
+  position: static;
+  min-width: 0;
+  padding: 2px;
+  box-shadow: none;
+}
+
+.chat__header .fv-find-bar .find-bar__input {
+  width: 130px; /* the bar is 75% of the width it has in the file viewer */
+  min-width: 0;
+}
+
+.chat__header .fv-find-bar .find-bar__count {
+  min-width: 6.5em;
+}
+
+.chat__header .find-bar__btn {
+  flex-shrink: 0;
+}
+
+/* One field: the bar is the frame, so the input has none. */
+.fv-find-bar .find-bar__input {
+  width: 220px;
+  padding: 4px 8px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+}
+
+.fv-find-bar .find-bar__count {
+  min-width: 7.5em; /* holds "Searching…", so the bar does not grow */
+  padding-right: 8px;
+  margin-right: 2px;
+  border-right: 1px solid var(--menu-border, rgba(255, 255, 255, 0.15));
+  line-height: 20px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-bar__btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+}
+
+.find-bar__btn:hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+.find-bar__btn:focus-visible {
+  outline: 1px solid var(--focusBorder);
 }
 
 ::highlight(fv-find) {

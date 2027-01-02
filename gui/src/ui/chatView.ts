@@ -25,6 +25,7 @@ import { createModelLabel, type ModelLabelState } from "./modelMenu";
 import { createSlashMenu } from "./slashMenu";
 import { createStatusDotOrSlot, statusWord } from "./statusDot";
 import { createSwitchCard } from "./switchCard";
+import { createFindBar, findMatches, paintMarks, rangeIn, SEARCH_DELAY_MS, stepIndex, type FindBar, type LineMatch } from "./viewerFind";
 import { createZoomImage } from "./zoomImage";
 
 export type ChatStatus = "empty" | "cleared" | "loading" | "unreadable" | "ready";
@@ -40,6 +41,11 @@ export interface ChatCallbacks {
   onResume(): void;
   onOlder(): void;
   onNewest(): void;
+  /** The items of the whole session that can show the query. `more`: older ones are not in the answer. */
+  onFind(query: string): Promise<{ items: readonly ChatItem[]; more: boolean }>;
+  /** Loads the lines around the line at `offset`. Then call `setItems` or `pageFailed`. `null`: the last page is not
+   * needed any more, and it must not replace the lines. */
+  onFindPage(offset: number | null): void;
   /** Call `setSending` and then `sent` or `setNote`. */
   onSend(text: string): void;
   /** Stops the present turn of Claude. */
@@ -114,6 +120,11 @@ export interface ChatView {
   /** `older`: the file has lines before these items. `newer`: the items do not reach the end of the file.
    * `live`: Claude did not end the last turn. */
   setItems(items: readonly ChatItem[], options: { older: boolean; newer: boolean; live?: boolean }): void;
+  /** Opens the find bar, or searches again when it is open. */
+  openFind(): void;
+  closeFind(): void;
+  /** The read for `onFindPage` failed. */
+  pageFailed(): void;
   /** `null` hides the view. */
   place(box: PaneBox | null): void;
   /** Focuses the message box, or the view when the box does not show. */
@@ -148,6 +159,13 @@ const MAX_TILES = 20;
 const ERROR_LINES = 3;
 /** How long a found message has its highlight. */
 const FOUND_MS = 1500;
+/** Find stops at this number of matches. */
+const MAX_HITS = 1000;
+/** Find works this long at a time, so typing and scrolling stay smooth. */
+const SLICE_MS = 12;
+/** What Find searches: the text of the user and of Claude, commands and diffs. A match is always inside one of these. */
+const FIND_BLOCKS =
+  ".chat-user__text, .chat-text :is(p, h1, h2, h3, h4, h5, h6, th, td, pre), .chat-tool__command, .chat-diff .diff-row:not(.diff-row--hunk) .diff-row__text";
 const RESIZE_MS = 200;
 const WIPE_MS = 420;
 /** More new rows than this show with no fade: each fade is a layer for a moment. */
@@ -247,6 +265,9 @@ interface Held {
   /** A head or a day line. It can go, so it holds no scroll place. */
   isMark: boolean;
 }
+
+/** One match of Find. `line` is the number of the block in the row of the item `key`. */
+type Hit = LineMatch & { key: string };
 
 function createSwitch(active: "Chat" | "Terminal", onChat: () => void, onTerminal: () => void): HTMLElement {
   const switcher = el("div", "chat__switch");
@@ -611,7 +632,8 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
 
   log.addEventListener("scroll", () => {
     if (log.clientHeight === 0) return;
-    if (log.scrollHeight - log.scrollTop - log.clientHeight <= BOTTOM_PX) {
+    // A match in the last half screen also ends the scroll at the bottom. The view must stay on it.
+    if (hitIndex < 0 && log.scrollHeight - log.scrollTop - log.clientHeight <= BOTTOM_PX) {
       atBottom = true;
       unseen = 0;
       updatePill();
@@ -886,10 +908,10 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       if (!node.open || node.childElementCount > 1) return;
       const content = el("div", "chat-tool__body");
       if (item.description) content.append(el("div", "chat-tool__description", item.description));
-      for (const text of [item.input, item.output]) {
+      for (const [className, text] of [[item.command ? "chat-tool__command" : "", item.input], ["", item.output]]) {
         if (text === "") continue;
         const lines = text.replace(/\n$/, "").split("\n");
-        content.append(shortened(lines, (part) => el("pre", "", part.join("\n"))));
+        content.append(shortened(lines, (part) => el("pre", className, part.join("\n"))));
       }
       node.append(content);
     });
@@ -1050,11 +1072,13 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     items.forEach((item, i) => {
       if (nodes.has(item.key)) lastKnown = i;
     });
-    if (lastKnown >= 0 && !atBottom) unseen += items.length - 1 - lastKnown;
+    // After a window of old lines (`newer` of the last call), the rows at the end are not new.
+    if (lastKnown >= 0 && !atBottom && !newer) unseen += items.length - 1 - lastKnown;
     if (lastKnown < 0) unseen = 0;
     if (items.length === 0) {
       atBottom = true; // the next items are another chat
       closePreview();
+      closeFind();
     }
 
     const marks = rowMarks(items, new Date());
@@ -1112,6 +1136,187 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     newer = options.newer;
     restorePlace();
     updatePill();
+    if (hitWaits) showHit(false);
+    else markHits();
+  }
+
+  // --- Find ---
+
+  let findBar: FindBar | null = null;
+  /** The newest match is the first. */
+  let hits: Hit[] = [];
+  let hitIndex = -1;
+  /** The session has more matches than `hits`. */
+  let hitsCut = false;
+  /** The lines around the current match are not in the page yet. */
+  let hitWaits = false;
+  /** Drops the answer to an older query. */
+  let findSeq = 0;
+  let findTimer: number | undefined;
+
+  // The user opens a row or presses "Show all". This listener runs before the one that adds the text, so the marks wait.
+  for (const kind of ["toggle", "click"]) {
+    log.addEventListener(kind, () => void (findBar && window.setTimeout(markHits)), true);
+  }
+
+  /** Builds each row as Chat shows it, because the file has the marks of Markdown. Only one row is in memory at a time.
+   * It stops when `seq` is old. */
+  async function hitsIn(items: readonly ChatItem[], query: string, seq: number): Promise<Hit[]> {
+    const found: Hit[] = [];
+    let since = performance.now();
+    for (const item of [...items].reverse()) {
+      if (seq !== findSeq || found.length >= MAX_HITS) break;
+      const isSearched = item.kind === "tool" ? item.command : item.kind === "user" || item.kind === "text" || item.kind === "diff";
+      if (!isSearched) continue;
+      const row = safeBuild(item);
+      openDetails(row);
+      showAll(row);
+      const texts = findBlocks(row).map((block) => block.textContent ?? "");
+      for (const match of findMatches(texts, query).reverse()) found.push({ key: item.key, ...match });
+      release(row);
+      if (performance.now() - since < SLICE_MS) continue;
+      await new Promise((resolve) => window.setTimeout(resolve));
+      since = performance.now();
+    }
+    return found;
+  }
+
+  /** `null`: the row is not in the page, or the match is in a part that is not open. */
+  function rangeOf({ key, line, start, end }: Hit, blocks = new Map<string, HTMLElement[]>()): Range | null {
+    const node = nodes.get(key)?.node;
+    if (!node) return null;
+    if (!blocks.has(key)) blocks.set(key, findBlocks(node));
+    const block = blocks.get(key)?.[line];
+    return block ? rangeIn(block, start, end) : null;
+  }
+
+  function markHits(): void {
+    if (!findBar) return; // the marks can be those of another bar
+    const blocks = new Map<string, HTMLElement[]>();
+    const ranges = hits.map((hit) => rangeOf(hit, blocks));
+    paintMarks(ranges.filter((range) => range !== null), ranges[hitIndex] ?? null);
+  }
+
+  /** Goes to the current match. `ask`: a match outside the lines in memory asks for its page, and `setItems` comes back
+   * here. Any other draw can come first, so that call does not ask again. */
+  function showHit(ask: boolean): void {
+    const hit: Hit | undefined = hits[hitIndex];
+    const node = hit && nodes.get(hit.key)?.node;
+    if (hit && !node) {
+      const at = offsetOf(hit);
+      const isHere = (olderButton.hidden || offsetOf(shownItems[0]) <= at) && (!newer || at <= offsetOf(shownItems[shownItems.length - 1]));
+      if (isHere) {
+        // Chat does not show this line, such as the `/clear` at the start of a session. The next match can need a page.
+        hits.splice(hitIndex, 1);
+        hitIndex = Math.min(hitIndex, hits.length - 1);
+        return showHit(true);
+      }
+      hitWaits = true;
+      if (!ask || !findBar) return;
+      setText(findBar.count, "Loading…");
+      return callbacks.onFindPage(at);
+    }
+    dropPage();
+    if (hit && node) {
+      openDetails(node);
+      let range = rangeOf(hit);
+      if (!range) {
+        showAll(node);
+        range = rangeOf(hit);
+      }
+      const place = (range ?? node).getBoundingClientRect();
+      // A long line of code scrolls in its own box.
+      const code = range?.startContainer.parentElement?.closest("pre, .chat-diff__body, .chat-table");
+      if (code) code.scrollLeft += place.left - code.getBoundingClientRect().left - code.clientWidth / 2;
+      log.scrollTop += place.top - log.getBoundingClientRect().top - log.clientHeight / 2;
+      holdPlace();
+      updateFacts();
+    }
+    showCount();
+    markHits();
+  }
+
+  function showCount(): void {
+    if (findBar) setText(findBar.count, `${hitIndex + 1}/${hits.length}${hitsCut ? "+" : ""}`);
+  }
+
+  /** The row of the match is here, or the user left it. So a page that comes late must not replace the lines. */
+  function dropPage(): void {
+    if (!hitWaits) return;
+    hitWaits = false;
+    callbacks.onFindPage(null);
+    showCount();
+  }
+
+  function pageFailed(): void {
+    if (hitWaits && findBar) setText(findBar.count, "Can't load");
+  }
+
+  function stepHit(step: 1 | -1): void {
+    if (hits.length === 0) return;
+    // The page of this match did not come yet. Its read can have failed, so this asks again.
+    if (!hitWaits) hitIndex = stepIndex(hitIndex, hits.length, step);
+    showHit(true);
+  }
+
+  function findNow(): void {
+    if (!findBar) return;
+    const query = findBar.input.value;
+    const isEmpty = query.trim() === "";
+    const seq = ++findSeq;
+    window.clearTimeout(findTimer);
+    hits = [];
+    hitIndex = -1;
+    dropPage();
+    markHits();
+    setText(findBar.count, isEmpty ? "" : "Searching…");
+    if (isEmpty) return;
+    findTimer = window.setTimeout(async () => {
+      try {
+        const { items, more } = await callbacks.onFind(query);
+        const found = await hitsIn(items, query, seq);
+        if (seq !== findSeq) return;
+        hits = found.slice(0, MAX_HITS);
+        hitsCut = more || found.length >= MAX_HITS;
+        hitIndex = hits.length > 0 ? 0 : -1;
+        showHit(true);
+      } catch {
+        if (seq === findSeq && findBar) setText(findBar.count, "Can't search");
+      }
+    }, SEARCH_DELAY_MS);
+  }
+
+  function openFind(): void {
+    if (root.hidden || log.hidden) return;
+    const selected = selectedIn(log);
+    if (!findBar) {
+      findBar = createFindBar("Find in chat", findNow, stepHit, (byKey) => {
+        closeFind();
+        if (byKey) focus();
+      }, 1);
+      switcher.before(findBar.el); // in the header, left of Chat | Terminal
+    }
+    if (selected && !selected.includes("\n")) findBar.input.value = selected;
+    findNow(); // also for the same text: the chat can have new messages
+    findBar.input.focus();
+    findBar.input.select();
+  }
+
+  function closeFind(): void {
+    const wasOpen = findBar !== null;
+    findBar?.remove();
+    findBar = null;
+    window.clearTimeout(findTimer);
+    findSeq++;
+    hits = [];
+    hitIndex = -1;
+    dropPage();
+    // A match at the end did not scroll, so no event follows. A hidden log has no height.
+    if (wasOpen && log.clientHeight > 0 && log.scrollHeight - log.scrollTop - log.clientHeight <= BOTTOM_PX) {
+      atBottom = true;
+      unseen = 0;
+      updatePill();
+    }
   }
 
   // --- Message box ---
@@ -1138,6 +1343,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
   }
 
   function goToEnd(): void {
+    dropPage();
     atBottom = true;
     unseen = 0;
     if (newer) callbacks.onNewest();
@@ -1844,6 +2050,9 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     reveal,
     showSessions,
     setItems,
+    openFind,
+    closeFind,
+    pageFailed,
     focus,
     draft: () => joinDraft(beforeEdit ?? content()),
     setDraft: (text) => setDraft(splitDraft(text)),
@@ -1897,6 +2106,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
       const shows = root.hidden && box !== null;
       root.hidden = box === null;
       if (!box) {
+        closeFind();
         closeSessions();
         return modelLabel.close(); // these menus are outside the view
       }
@@ -1908,6 +2118,7 @@ export function createChatView(callbacks: ChatCallbacks): ChatView {
     },
     dispose() {
       disposed = true;
+      closeFind();
       closeSessions();
       closePreview();
       modelLabel.close();
@@ -1975,6 +2186,30 @@ function liveMarkOf(kind: LiveState["kind"] | null): Node {
 
 function detailsOf(node: HTMLElement): HTMLDetailsElement | null {
   return node instanceof HTMLDetailsElement ? node : node.querySelector<HTMLDetailsElement>(":scope > details");
+}
+
+/** The place in the file of the line that made the item. */
+function offsetOf(item: { key: string } | undefined): number {
+  return parseInt(item?.key ?? "", 10);
+}
+
+function findBlocks(row: HTMLElement): HTMLElement[] {
+  return Array.from(row.querySelectorAll<HTMLElement>(FIND_BLOCKS));
+}
+
+/** The body of a tool row waits for the event, and the browser sends its own only later. */
+function openDetails(row: HTMLElement): void {
+  const details = detailsOf(row);
+  if (!details) return;
+  details.open = true;
+  details.dispatchEvent(new Event("toggle"));
+}
+
+/** Presses "Show all" where Find searches. The output of a tool stays short. */
+function showAll(row: HTMLElement): void {
+  for (const box of Array.from(row.querySelectorAll(".chat-short"))) {
+    if (box.querySelector(FIND_BLOCKS)) box.querySelector<HTMLElement>(".chat-short__more button")?.click();
+  }
 }
 
 /** The end of the output tells why a step failed. The row already shows the exit code. */

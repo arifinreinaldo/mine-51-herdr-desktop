@@ -25,7 +25,7 @@ import {
 } from "./appSidebarResize";
 import { applySourceControlVisibility } from "./appSourceControl";
 import { findInFileViewer } from "./appFiles";
-import { applyChatZoom, toggleChat } from "./appChat";
+import { applyChatZoom, findInChat, toggleChat } from "./appChat";
 import { toggleKanban } from "./appKanban";
 import { triggerRunAction } from "./appFlutterRun";
 import { focusSidebarForKeyboard } from "./appSidebarPanel";
@@ -474,7 +474,7 @@ const SHORTCUT_HANDLERS: Readonly<Record<string, () => void>> = {
   "pane.paste": onPasteOverride, // P0 #4 "Shift+Insert", same as Ctrl+Shift+V
   "pane.find": () => {
     if (findInFileViewer()) return; // the viewer shows: search the file, not the terminal it covers
-    if (focusedPaneShowsChat()) return; // it would search the terminal under Chat
+    if (focusedPaneShowsChat()) return findInChat(); // not the terminal under it
     openFindBar();
   }, // P1 #7
   "pane.clear": clearFocusedPane, // P1 #12
